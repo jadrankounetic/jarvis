@@ -109,7 +109,7 @@ const password = async () => { await waitFor(() => $('pwModal').dataset.open ===
   pass(rows(card).some(r => r.includes('Kontrolno očitanje') && r.includes(K2)) && rows(card).some(r => r.includes(`Od prethodnog (${K1})`) && r.includes(`${kw} kWh`) && r.includes(`${dnK} dan`)), `Zadnje kontrolno: ${kw} kWh od prethodnog (${K1})`);
   pass(rows(card).some(r => r.includes(`Od obračunskog (${MAIN})`) && r.includes(`${kw1 + kw} kWh`) && r.includes(`${dn} dan`)), `Od obračunskog ukupno ${kw1 + kw} kWh u ${dn} dana`);
   pass(rows(card).some(r => r.includes('Procjena troška struje od obračunskog') && r.includes(eurHr(proc))), `Procjena = zbroj redaka kao u aplikaciji: ${eurHr(proc)}`);
-  pass(lastSpoken() === `Zadnje kontrolno očitanje od ${spokenDate(k2)}: 12300 kilovatsati. Od prethodnog očitanja potrošeno je ${kw} kilovatsati, a od obračunskog ukupno ${kw1 + kw} u ${dn} dana, procjena troška ${eurHr(proc)}.`, 'Glasom: ' + lastSpoken());
+  pass(lastSpoken() === `Zadnje kontrolno očitanje od ${spokenDate(k2)}: 12300 kilovatsati. Od prethodnog očitanja potrošeno je ${kw} kilovatsati, a od obračunskog ukupno ${kw1 + kw} u ${dn} ${dn % 10 === 1 && dn % 100 !== 11 ? 'dan' : 'dana'}, procjena troška ${eurHr(proc)}.`, 'Glasom: ' + lastSpoken());
   await say('stanje brojila');
   card = lastCard('STANJE BROJILA');
   pass(rows(card).some(r => r.includes('Voda') && r.includes('1225')) && rows(card).some(r => r.includes('Kontrolno očitanje')), '"stanje brojila": obračunsko (voda i struja) + kontrolno');

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#000308">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -443,6 +443,29 @@
   .mic-btn:disabled { opacity: 0.4; cursor: not-allowed; animation: none; }
   .mic-hint { font-size: 10px; letter-spacing: 0.2em; color: var(--text-dim); text-transform: uppercase; }
 
+  /* Typed questions — an add-on for when speaking out loud isn't an option; voice stays primary */
+  .hint-row { display: flex; align-items: center; gap: 14px; }
+  .type-btn { background: transparent; border: 1px solid var(--border); border-radius: 3px; color: var(--text-dim);
+    font-family: inherit; font-size: 10px; letter-spacing: 0.15em; text-transform: uppercase; padding: 4px 9px; cursor: pointer; }
+  .type-btn[data-on="true"] { color: var(--gold); border-color: var(--gold); }
+  .text-bar { display: flex; gap: 8px; width: 100%; max-width: 640px; }
+  .text-bar input { flex: 1; min-width: 0; background: rgba(var(--accent-rgb), 0.06); border: 1px solid var(--border-strong); border-radius: 3px;
+    color: var(--text); font-family: inherit; font-size: 16px; padding: 10px 12px; outline: none; }
+  .text-bar input:focus { border-color: var(--cyan); }
+  .text-bar button { flex-shrink: 0; width: 44px; background: transparent; border: 1px solid var(--border-strong); border-radius: 3px;
+    color: var(--cyan-bright); font-size: 16px; cursor: pointer; }
+  .text-bar button[type="submit"] { border-color: var(--cyan); }
+  .text-bar button:disabled { opacity: 0.4; cursor: not-allowed; }
+  /* While typing: smaller reactor and buttons so the answer stays visible above the keyboard */
+  body.typing .reactor-wrap { width: min(84px, 22vw); margin: 0 0 2px; }
+  body.typing .mic-area { padding-top: 10px; gap: 8px; }
+  body.typing .mic-btn { width: 56px; height: 56px; font-size: 22px; }
+  body.typing .camera-btn { width: 42px; height: 42px; font-size: 17px; }
+  /* Phone keyboard open (little height left): only the conversation and the text field */
+  @media (max-height: 560px) {
+    body.typing .reactor-wrap, body.typing .state-label, body.typing .action-row { display: none; }
+  }
+
   .modal-backdrop {
     position: fixed; inset: 0;
     background: rgba(0, 3, 8, 0.85);
@@ -824,13 +847,21 @@
   </div>
 
   <div class="mic-area">
+    <form class="text-bar" id="textBar" autocomplete="off" style="display:none;">
+      <input type="text" id="textInput" placeholder="Napiši upit…" enterkeyhint="send" autocomplete="off" autocapitalize="sentences" spellcheck="true" aria-label="Upit tekstom">
+      <button type="submit" id="textSend" title="Pošalji" aria-label="Pošalji">➤</button>
+      <button type="button" id="textClose" title="Zatvori pisanje" aria-label="Zatvori pisanje">✕</button>
+    </form>
     <div class="action-row">
       <button class="camera-btn" id="cameraBtn" title="Tap: describe scene · Hold: read document">📷</button>
       <button class="mic-btn" id="micBtn" data-active="false">🎤</button>
       <button class="camera-btn" id="galleryBtn" title="Slika iz galerije" aria-label="Slika iz galerije">🖼</button>
       <input type="file" id="galleryInput" accept="image/*" hidden>
     </div>
-    <div class="mic-hint" id="micHint">Tap to speak</div>
+    <div class="hint-row">
+      <div class="mic-hint" id="micHint">Tap to speak</div>
+      <button type="button" class="type-btn" id="typeBtn" title="Upit tekstom (kad ne možeš govoriti)" aria-label="Upit tekstom">⌨ Piši</button>
+    </div>
   </div>
 </div>
 
@@ -1018,6 +1049,18 @@
     </div>
     <div class="info-note">
       Dodatno: dok Jarvis govori, tapni mikrofon da ga prekineš odmah — nema potrebe čekati da završi rečenicu.
+    </div>
+
+    <h3>Upit tekstom</h3>
+    <div class="toggle-row">
+      <div>
+        <div class="toggle-label">Čitaj odgovore naglas i kad pišem</div>
+        <div class="toggle-desc">Tipka ⌨ PIŠI ispod mikrofona otvara polje za upit tekstom (kad oko tebe ima ljudi). Isključeno: na napisani upit Jarvis odgovara samo tekstom i ne otvara mikrofon sam. Čim opet dodirneš mikrofon, odgovara glasom.</div>
+      </div>
+      <label class="toggle">
+        <input type="checkbox" id="textSpeakToggle">
+        <span class="toggle-slider"></span>
+      </label>
     </div>
 
     <h3>Reminders</h3>
@@ -1408,7 +1451,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '10.8';
+  const JARVIS_VERSION = '10.9';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -2748,6 +2791,9 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
     personality: parseInt(localStorage.getItem('jarvis_personality') || '1', 10),
     // Fun mode on top of the tone: normal | butler | detektiv | dvor (this device only)
     mode: localStorage.getItem('jarvis_mode') || 'normal',
+    // Typed input: while the last question was typed, Jarvis answers in text only (unless jarvis_text_speak)
+    textMode: false,
+    textSpeak: localStorage.getItem('jarvis_text_speak') === 'true',
     // Boot sequence
     bootSequenceEnabled: localStorage.getItem('jarvis_boot_sequence') !== 'false',
     // Morning briefing
@@ -3087,6 +3133,8 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
     if (camBtn) camBtn.disabled = state.processing || state.speaking || state.recognizing || state.cameraActive;
     const galBtn = $('galleryBtn');
     if (galBtn) galBtn.disabled = state.processing || state.recognizing || state.cameraActive;
+    const sendBtn = $('textSend');
+    if (sendBtn) sendBtn.disabled = state.processing || state.cameraActive;
     if (state.processing) micHint.textContent = 'Thinking...';
     else if (state.speaking) micHint.textContent = 'Speaking — tap to interrupt';
     else if (state.cameraActive) micHint.textContent = 'Camera active...';
@@ -3213,6 +3261,7 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
     if ('Notification' in window && Notification.permission === 'granted') {
       try { new Notification('J.A.R.V.I.S.', { body: reminder.message }); } catch {}
     }
+    if (state.textMode && navigator.vibrate) { try { navigator.vibrate([200, 100, 200]); } catch {} } // silent mode: buzz instead of speaking
     if (document.visibilityState === 'visible' && !state.processing && !state.speaking) {
       addMessage('assistant', reminder.message);
       speak(reminder.message, state.lang === 'auto' ? state.currentLang : state.lang);
@@ -5710,7 +5759,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   async function voiceAskForIdea(userText, lang) {
     pendingIdeaUntil = Date.now() + 60000;
     await localReply(userText, 'Slušam, izgovori ideju.', lang);
-    setTimeout(() => { if (Date.now() < pendingIdeaUntil && !state.recognizing && !state.processing && !state.speaking) startListening(); }, 250);
+    setTimeout(() => { if (Date.now() < pendingIdeaUntil && !state.textMode && !state.recognizing && !state.processing && !state.speaking) startListening(); }, 250);
   }
   async function voiceReadIdeas(userText, lang) {
     const list = loadIdeas();
@@ -6693,7 +6742,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     await speak(text, quiz.lang);
   }
   function quizListen() { // voice game: open the mic for the answer
-    setTimeout(() => { if (quiz && quiz.voice && quiz.i < quiz.qs.length && !state.recognizing && !state.processing && !state.speaking) { try { startListening(); } catch {} } }, 300);
+    setTimeout(() => { if (quiz && quiz.voice && !state.textMode && quiz.i < quiz.qs.length && !state.recognizing && !state.processing && !state.speaking) { try { startListening(); } catch {} } }, 300);
   }
   function quizIdle() { // silent game: a spoken answer must not leave Jarvis "listening"
     if (state.speaking || state.processing || state.recognizing) return;
@@ -7660,6 +7709,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
           const command = extractAfterWakeWord(text);
           try { rec.stop(); } catch {}
           if (command.length > 1) {
+            state.textMode = false; // spoken → spoken answer
             routeUtterance(command, rec.lang);
           } else {
             startListening();
@@ -8111,6 +8161,10 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
 
   async function speak(text, lang) {
     if (!text || !text.trim()) return;
+    if (state.textMode && !state.textSpeak) { // typed question → silent answer (it is on screen)
+      setState('idle'); updateMic(); resumeWakeWordIfEnabled();
+      return;
+    }
     speechInterrupted = false;
     listenAfterInterrupt = false;
     state.speaking = true; setState('speaking'); updateMic();
@@ -8136,7 +8190,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       if (speechInterrupted && listenAfterInterrupt) {
         // User tapped the mic mid-sentence — they want to talk now.
         setTimeout(() => startListening(), 150);
-      } else if (!speechInterrupted && state.continuousConversation && !state.wakeWordEnabled) {
+      } else if (!speechInterrupted && state.continuousConversation && !state.wakeWordEnabled && !state.textMode) {
         // Continuous conversation: reopen the mic briefly for a follow-up.
         // Web Speech ends on its own after a few seconds of silence, so this can't loop.
         setTimeout(() => {
@@ -8289,6 +8343,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     $('quizVoiceToggle').checked = quizVoiceDefault();
     $('bootSequenceToggle').checked = state.bootSequenceEnabled;
     $('continuousConvToggle').checked = state.continuousConversation;
+    $('textSpeakToggle').checked = state.textSpeak;
     $('memoryRetentionSelect').value = String(state.memoryRetentionDays);
     $('rezijeUrlInput').value = state.rezijeUrl;
     $('rezijeNodeInput').value = state.rezijeNode;
@@ -8358,6 +8413,8 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if ($('modeSelect').value !== state.mode) setMode($('modeSelect').value);
     setQuizVoiceDefault($('quizVoiceToggle').checked);
     state.continuousConversation = $('continuousConvToggle').checked;
+    state.textSpeak = $('textSpeakToggle').checked;
+    try { localStorage.setItem('jarvis_text_speak', String(state.textSpeak)); } catch {}
     state.memoryRetentionDays = parseInt($('memoryRetentionSelect').value, 10);
     readRezijeInputs();
     state.bootSequenceEnabled = $('bootSequenceToggle').checked;
@@ -8463,7 +8520,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       'jarvis_last_briefing_date', 'jarvis_protocols',
       'jarvis_continuous_conv', 'jarvis_memories', 'jarvis_memory_retention',
       'jarvis_contacts', 'jarvis_expenses', 'jarvis_usage_stats',
-      'jarvis_anthropic_effort', 'jarvis_ideas', 'jarvis_theme', 'jarvis_mode', 'jarvis_quiz_best', 'jarvis_quiz_seen', 'jarvis_quiz_voice',
+      'jarvis_anthropic_effort', 'jarvis_ideas', 'jarvis_theme', 'jarvis_mode', 'jarvis_quiz_best', 'jarvis_quiz_seen', 'jarvis_quiz_voice', 'jarvis_text_speak', 'jarvis_text_open',
       'jarvis_openai_key', 'jarvis_openai_model', 'jarvis_provider_enabled', 'jarvis_wa_country',
       'jarvis_shopping', 'jarvis_warranties', 'jarvis_dates', 'jarvis_last_notice_date',
       'jarvis_rezije_url', 'jarvis_rezije_node', 'jarvis_rezije_auth', 'jarvis_rezije_app_url', 'jarvis_rezije_title',
@@ -8549,6 +8606,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   // WIRE UP
   // ==================================================================
   micBtn.addEventListener('click', () => {
+    state.textMode = false; // speaking again → Jarvis answers aloud again
     if (state.speaking) { interruptSpeech({ listenAfter: true }); return; }
     state.recognizing ? stopListening() : startListening();
   });
@@ -8573,6 +8631,38 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     });
   })();
   $('quizBtn').addEventListener('click', () => showQuizSetup());
+  // ---- Typed questions ----
+  function setTextBar(open, focus) {
+    $('textBar').style.display = open ? '' : 'none';
+    $('typeBtn').dataset.on = open ? 'true' : 'false';
+    document.body.classList.toggle('typing', open);
+    try { localStorage.setItem('jarvis_text_open', open ? 'true' : 'false'); } catch {}
+    if (open && focus) $('textInput').focus();
+    if (!open) { $('textInput').blur(); state.textMode = false; }
+  }
+  async function sendTyped() {
+    const text = $('textInput').value.trim();
+    if (!text || state.processing || state.cameraActive) return;
+    if (!Object.values(state.keys).some(k => k)) { openSettings(); return; }
+    $('textInput').value = '';
+    if (state.speaking) { // a new question cuts the current answer short
+      interruptSpeech();
+      for (let w = 0; state.speaking && w < 20; w++) await new Promise(r => setTimeout(r, 50));
+    }
+    if (state.recognizing) { try { stopListening(); } catch {} }
+    stopWakeWordListening();
+    state.textMode = true;
+    routeUtterance(text, currentLang());
+  }
+  $('typeBtn').addEventListener('click', () => setTextBar($('textBar').style.display === 'none', true));
+  $('textClose').addEventListener('click', () => setTextBar(false));
+  $('textBar').addEventListener('submit', (e) => { e.preventDefault(); sendTyped(); $('textInput').focus(); });
+  $('textInput').addEventListener('keydown', (e) => { if (e.key === 'Escape') setTextBar(false); });
+  if (localStorage.getItem('jarvis_text_open') === 'true') setTextBar(true, false);
+  // When the keyboard opens the screen gets shorter: keep the latest answer in view.
+  (window.visualViewport || window).addEventListener('resize', () => {
+    if (document.body.classList.contains('typing')) transcript.scrollTop = transcript.scrollHeight;
+  });
   $('exportBtn').addEventListener('click', () => {
     const { count } = showExportCard();
     if (count) shareConversation();
