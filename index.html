@@ -1500,7 +1500,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '11.1';
+  const JARVIS_VERSION = '11.2';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -7412,38 +7412,62 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     else if (when.repeat) { t.repeat = true; t.time = when.time; t.loops = when.loops; }
     else t.at = new Date(when.at).getTime();
     let note = '';
-    // 1. the device's own countdown
-    if (when.rel != null && when.rel * 60 <= 86400 && codes.length === 1) {
+    // The device's own countdown: flips the switch after N seconds (max 24 h), so only when the state must change.
+    const tryCountdown = async (sec) => {
+      if (sec <= 0 || sec > 86400 || codes.length !== 1) return false;
       const sw = dev.sw.find(s => s.code === codes[0]);
-      if (sw && sw.cd) {
-        try {
-          const st = tuyaSwitches(await tuyaApi('GET', `/v1.0/iot-03/devices/${dev.id}/status`)).find(s => s.code === codes[0]);
-          if (st && st.on !== !!on) {
-            await tuyaApi('POST', `/v1.0/iot-03/devices/${dev.id}/commands`, { commands: [{ code: sw.cd, value: when.rel * 60 }] });
-            t.kind = 'countdown'; t.cd = sw.cd;
-          }
-        } catch (e) { /* fall through to the cloud timer */ }
-      }
-    }
-    // 2. Tuya cloud timer
+      if (!sw || !sw.cd) return false;
+      try {
+        const st = tuyaSwitches(await tuyaApi('GET', `/v1.0/iot-03/devices/${dev.id}/status`)).find(s => s.code === codes[0]);
+        if (!st || st.on === !!on) return false;
+        await tuyaApi('POST', `/v1.0/iot-03/devices/${dev.id}/commands`, { commands: [{ code: sw.cd, value: Math.round(sec) }] });
+        t.kind = 'countdown'; t.cd = sw.cd; return true;
+      } catch { return false; }
+    };
+    const errs = [];
+    // 1. "za X minuta" → the device counts down itself
+    if (when.rel != null) await tryCountdown(when.rel * 60);
+    // 2. Tuya cloud timer, new API (v2.0) and the older one (v1.0) — a project may be allowed only one of them
     if (!t.kind) {
       const at = t.repeat ? null : new Date(t.at);
+      const time = t.repeat ? t.time : hhmm(at);
+      const date = t.repeat ? '' : `${at.getFullYear()}${pad2(at.getMonth() + 1)}${pad2(at.getDate())}`;
+      const loops = t.repeat ? t.loops : '0000000';
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Zagreb';
+      const functions = codes.map(code => ({ code, value: !!on }));
       const alias = 'Jarvis ' + t.id;
-      const body = { alias_name: alias, time: t.repeat ? t.time : hhmm(at), timezone_id: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Zagreb',
-        loops: t.repeat ? t.loops : '0000000', functions: codes.map(code => ({ code, value: !!on })) };
-      if (!t.repeat) body.date = `${at.getFullYear()}${pad2(at.getMonth() + 1)}${pad2(at.getDate())}`;
       try {
+        const body = { alias_name: alias, time, timezone_id: tz, loops, functions };
+        if (date) body.date = date;
         const r = await tuyaApi('POST', `/v2.0/cloud/timer/device/${dev.id}`, body);
         let tid = (typeof r === 'string' || typeof r === 'number') ? String(r) : (r && (r.timer_id || r.time_id || r.id)) ? String(r.timer_id || r.time_id || r.id) : '';
         if (!tid) {
           try { const all = await tuyaApi('GET', `/v2.0/cloud/timer/device/${dev.id}`); const f = (all || []).find(x => x.alias_name === alias); if (f) tid = String(f.timer_id || f.time_id || ''); } catch {}
         }
         t.kind = 'cloud'; t.timerId = tid;
-      } catch (e) {
-        if (t.repeat) throw new Error(`Tuya nije prihvatila ponavljajući timer: ${e.message}`);
-        note = ` Tuya nije prihvatila timer (${e.message}), pa ga pamtim ja — izvršit će se samo ako je Jarvis tada otvoren.`;
-        t.kind = 'local';
+      } catch (e) { errs.push(e); }
+      if (!t.kind) {
+        const off = -new Date().getTimezoneOffset();
+        const category = 'jarvis_' + t.id.replace(/\W/g, '');
+        try {
+          await tuyaApi('POST', `/v1.0/devices/${dev.id}/timers`, {
+            alias_name: alias, category, loops, timezone_id: tz,
+            time_zone: `${off >= 0 ? '+' : '-'}${Math.floor(Math.abs(off) / 60)}:${pad2(Math.abs(off) % 60)}`,
+            instruct: [{ functions, date, time }],
+          });
+          t.kind = 'cloud1'; t.category = category;
+        } catch (e) { errs.push(e); }
       }
+    }
+    // 3. a one-off time within 24 h can still be a device countdown
+    if (!t.kind && !t.repeat && when.rel == null) await tryCountdown((t.at - Date.now()) / 1000);
+    // 4. Jarvis keeps it itself
+    if (!t.kind) {
+      const denied = errs.length && errs.every(e => e.code === 1106 || e.code === 28841105 || /permission|not authori/i.test(e.message));
+      const why = denied ? `Tuyin oblak ovom projektu ne dopušta timere (kod ${errs.map(e => e.code).join(', ')})` : `Tuya nije prihvatila timer (${errs.map(e => e.message).join('; ')})`;
+      if (t.repeat) throw new Error(`${why}, a ponavljanje ne mogu držati sam.`);
+      note = ` ${why}, pa ga pamtim ja — izvršit će se samo ako je Jarvis tada otvoren.`;
+      t.kind = 'local';
     }
     saveTuyaTimers([...loadTuyaTimers(), t]);
     armLocalTuyaTimer(t);
@@ -7453,6 +7477,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   async function tuyaCancelTimer(t) {
     if (t.kind === 'countdown') await tuyaApi('POST', `/v1.0/iot-03/devices/${t.devId}/commands`, { commands: [{ code: t.cd, value: 0 }] });
     else if (t.kind === 'cloud' && t.timerId) await tuyaApi('DELETE', `/v2.0/cloud/timer/device/${t.devId}/batch?timer_ids=${encodeURIComponent(t.timerId)}`, { timer_ids: t.timerId });
+    else if (t.kind === 'cloud1' && t.category) await tuyaApi('DELETE', `/v1.0/devices/${t.devId}/timers/categories/${t.category}`);
     if (localTuyaTimers[t.id]) { clearTimeout(localTuyaTimers[t.id]); delete localTuyaTimers[t.id]; }
     saveTuyaTimers(loadTuyaTimers().filter(x => x.id !== t.id));
     if (smartCard && smartCard.isConnected) renderSmartCard();

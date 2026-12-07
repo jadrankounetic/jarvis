@@ -14,7 +14,7 @@ const devices = [
   { id: 'd4', name: 'Utičnica terasa', online: false, category: 'cz', status: [{ code: 'switch', value: false }, { code: 'switch_backlight', value: true }] },
 ];
 const extraStatus = { d3: [{ code: 'switch', value: false }, { code: 'cur_power', value: 0 }] };
-let cloudTimers = [], timerSeq = 0, timerForbid = false, lastDeleteBody = '';
+let cloudTimers = [], timerSeq = 0, timerForbid = false, v1Forbid = false, lastDeleteBody = '', v1Timers = [];
 const tuyaLog = []; let badSign = 0, forbidDevices = false, corsBlock = false, tokenCount = 0;
 function sign(str) { return nodeCrypto.createHmac('sha256', SECRET).update(str).digest('hex').toUpperCase(); }
 function sortedPath(u) { const q = [...u.searchParams.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([k, v]) => `${k}=${v}`).join('&'); return u.pathname + (q ? '?' + q : ''); }
@@ -47,6 +47,12 @@ function tuya(url, opts) {
     if ((opts.method || 'GET') === 'POST') { const b = JSON.parse(body); cloudTimers.push({ dev: id, timer_id: String(++timerSeq), ...b }); return res({ success: true, result: true }); }
     if (opts.method === 'GET' || !opts.method) return res({ success: true, result: cloudTimers.filter(t => t.dev === id) });
     if (opts.method === 'DELETE' && m[2]) { const ids = u.searchParams.get('timer_ids').split(','); lastDeleteBody = body; cloudTimers = cloudTimers.filter(t => !(t.dev === id && ids.includes(t.timer_id))); return res({ success: true, result: true }); }
+  }
+  m = /^\/v1\.0\/devices\/(\w+)\/timers(?:\/categories\/(\w+))?$/.exec(u.pathname);
+  if (m) {
+    if (v1Forbid) return res({ success: false, code: 1106, msg: 'permission deny' });
+    if (opts.method === 'POST') { const b = JSON.parse(body); v1Timers.push({ dev: m[1], ...b }); return res({ success: true, result: true }); }
+    if (opts.method === 'DELETE' && m[2]) { v1Timers = v1Timers.filter(x => !(x.dev === m[1] && x.category === m[2])); return res({ success: true, result: true }); }
   }
   return res({ success: false, code: 1108, msg: 'uri path invalid' });
 }
@@ -173,19 +179,31 @@ const timers = () => JSON.parse(w.localStorage.getItem('jarvis_tuya_timers') || 
   $('pwInput').value = '1234'; click($('pwConfirm')); await sleep(150);
   pass(card().querySelectorAll('.sh-x').length === 1 && timers().length === 1, 'Lozinka 1234 → timer otkazan');
 
-  console.log('--- 6. Kad Tuya odbije timer ---');
+  console.log('--- 6. Kad Tuya odbije novi API timera ---');
   timerForbid = true;
   await say('upali dnevni boravak u 23 sata');
-  pass(lastSpeak().includes('samo ako je Jarvis tada otvoren') && timers().some(t => t.kind === 'local'), 'Tuya odbije → Jarvis pamti sam i jasno kaže da radi samo dok je otvoren');
+  let v1 = v1Timers[v1Timers.length - 1];
+  pass(v1 && v1.dev === 'd2' && v1.instruct[0].time === '23:00' && v1.instruct[0].date === ymd(nextAt(23, 0)) && v1.loops === '0000000' && /^[+-]\d{1,2}:\d{2}$/.test(v1.time_zone) && v1.category.startsWith('jarvis_'), 'Novi API odbijen → stari Tuya timer (v1.0): vrijeme, datum, vremenska zona, kategorija');
+  pass(timers().some(t => t.kind === 'cloud1') && lastSpeak() === `Svjetlo dnevni boravak će se upaliti ${nextAt(23, 0).getDate() === new Date().getDate() ? 'danas' : 'sutra'} u 23:00.`, 'Bez napomene — i dalje u Tuyinom oblaku');
+  await say('otkaži timer za dnevni boravak');
+  pass(v1Timers.length === 0, 'Otkazivanje briše stari Tuya timer (po kategoriji)');
+  console.log('--- 7. Kad Tuya odbije oba ---');
+  v1Forbid = true;
+  await say('ugasi svjetlo u kuhinji u 23 sata'); // kuhinja upaljena, ima odbrojavanje, < 24 h
+  let cc = lastCmd(); const sec = Math.round((nextAt(23, 0) - Date.now()) / 1000);
+  pass(cc.body.commands[0].code === 'countdown_1' && Math.abs(cc.body.commands[0].value - sec) < 5 && timers().some(t => t.kind === 'countdown'), 'Oba odbijena → "u 23 sata" ide na odbrojavanje uređaja (unutar 24 h)');
+  await say('upali dnevni boravak u 23 sata');
+  pass(lastSpeak().includes('ne dopušta timere') && lastSpeak().includes('samo ako je Jarvis tada otvoren') && !lastSpeak().includes('IoT Core') && timers().some(t => t.kind === 'local'), 'Bez odbrojavanja → Jarvis pamti sam; poruka ne spominje IoT Core');
   await say('ugasi dnevni boravak svaki dan u 22 sata');
-  pass(lastSpeak().includes('ponavljajući timer'), 'Ponavljajući timer bez Tuye: jasna poruka (Jarvis ga ne može držati sam)');
-  timerForbid = false;
+  pass(lastSpeak().includes('ponavljanje ne mogu'), 'Ponavljajući timer bez Tuye: jasna poruka');
+  timerForbid = false; v1Forbid = false;
   await say('otkaži sve timere');
-  pass(lastSpeak().includes('Otkazati svih 2'), '"otkaži sve timere" → prvo pita');
+  pass(lastSpeak().includes('Otkazati svih 3'), '"otkaži sve timere" → prvo pita');
   await say('da');
-  pass(timers().length === 0 && cloudTimers.length === 0, '"da" → sve otkazano (i lokalni i Tuya)');
+  pass(timers().length === 0 && cloudTimers.length === 0, '"da" → sve otkazano');
+  await say('upali svjetlo u kuhinji');
 
-  console.log('--- 7. AI alati ---');
+  console.log('--- 8. AI alati ---');
   modelPlan = (fr) => fr.length === 0 ? { name: 'smart_home_switch', args: { device: 'dnevni boravak', on: false, in_minutes: 45 } } : null;
   await say('hej moraš mi isključiti dnevni kad prođe 45 minuta');
   ct = cloudTimers[cloudTimers.length - 1];
@@ -199,10 +217,10 @@ const timers = () => JSON.parse(w.localStorage.getItem('jarvis_tuya_timers') || 
   pass(cloudTimers.length === 0 && timers().length === 0, 'smart_home_timers cancel → sve otkazano');
   modelPlan = null;
 
-  console.log('--- 8. Bez vremena i dalje odmah ---');
+  console.log('--- 9. Bez vremena i dalje odmah ---');
   await say('upali svjetlo u kuhinji');
   pass(swOf('d1', 'switch_1') === true && timers().length === 0, '"upali svjetlo u kuhinji" (riječ "u" bez vremena) → odmah');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 11.1', 'Verzija 11.1');
+  pass($('versionLabel').textContent === 'Verzija 11.2', 'Verzija 11.2');
   process.exit(0);
 })().catch(e => { console.error('TEST ERROR', e); process.exit(1); });

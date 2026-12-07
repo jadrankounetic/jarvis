@@ -93,7 +93,7 @@ const card = () => [...d.querySelectorAll('.card-util')].filter(c => c.textConte
   pass(calls.length === n + 1 && tuyaLog.length === 0, 'Bez Tuya ključeva naredba ide modelu (Smart Life nije podešen)');
   pass(calls[n].tools.includes('smart_home_switch') && calls[n].tools.includes('smart_home_devices'), 'Model ima alate smart_home_devices i smart_home_switch');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 11.1', 'Verzija 11.1');
+  pass($('versionLabel').textContent === 'Verzija 11.2', 'Verzija 11.2');
   pass($('tuyaRegionSelect').value === 'eu' && $('tuyaSecretInput').type === 'password', 'Postavke: Pametna kuća — zadano Srednja Europa, tajni ključ skriven');
   $('tuyaIdInput').value = ID; $('tuyaSecretInput').value = 'kriva-tajna';
   click($('tuyaTestBtn')); await waitFor(() => $('tuyaStatus').textContent.startsWith('✕'), 'bad sign');
