@@ -344,6 +344,9 @@
   .sh-sw.on { color: var(--gold); border-color: var(--gold); background: rgba(var(--gold-rgb), 0.12); }
   .sh-sw.armed { color: var(--red); border-color: var(--red); }
   .sh-sw:disabled { opacity: 0.4; cursor: not-allowed; }
+  .sh-tl { color: var(--text-dim); font-size: 10px; letter-spacing: 0.15em; padding: 10px 0 2px; }
+  .sh-timer .sh-name { font-size: 12px; color: var(--cyan-bright); }
+  .sh-x { flex-shrink: 0; width: 26px; height: 26px; padding: 0; background: transparent; border: 1px solid var(--red); border-radius: 3px; color: var(--red); font-size: 11px; cursor: pointer; }
 
   /* Reminders list (Settings) */
   .reminders-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
@@ -1497,7 +1500,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '11.0';
+  const JARVIS_VERSION = '11.1';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -1889,9 +1892,24 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
           device: { type: 'string', description: 'Device name, e.g. "svjetlo kuhinja", or "all".' },
           on: { type: 'boolean', description: 'true = switch on, false = switch off.' },
           channel: { type: 'integer', description: 'Optional: which switch of a multi-switch device (1, 2, 3…). Omit for all of its switches.' },
-          confirmed: { type: 'boolean', description: 'Only true after the user said yes to switching on a heating/appliance/lock device or everything.' }
+          confirmed: { type: 'boolean', description: 'Only true after the user said yes to switching on a heating/appliance/lock device or everything.' },
+          in_minutes: { type: 'integer', description: 'Optional: do it later, in this many minutes (1–10080). Omit to switch now.' },
+          at: { type: 'string', description: 'Optional: do it at a clock time, local "HH:mm" (next occurrence) or "YYYY-MM-DDTHH:mm". Omit to switch now.' },
+          repeat: { type: 'string', enum: ['daily', 'weekdays', 'weekend'], description: 'Optional, with at "HH:mm": repeat every day / Monday–Friday / Saturday–Sunday.' }
         },
         required: ['device', 'on']
+      }
+    },
+    {
+      name: 'smart_home_timers',
+      description: 'List or cancel scheduled Smart Life switch timers that Jarvis created.',
+      input_schema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['list', 'cancel'] },
+          device: { type: 'string', description: 'For cancel: the device name, or "all".' }
+        },
+        required: ['action']
       }
     },
     {
@@ -6945,7 +6963,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     in: { label: 'Indija', url: 'https://openapi.tuyain.com' },
     cn: { label: 'Kina', url: 'https://openapi.tuyacn.com' },
   };
-  const TUYA_STORE_KEYS = ['jarvis_tuya_id', 'jarvis_tuya_secret', 'jarvis_tuya_region', 'jarvis_tuya_proxy', 'jarvis_tuya_devices'];
+  const TUYA_STORE_KEYS = ['jarvis_tuya_id', 'jarvis_tuya_secret', 'jarvis_tuya_region', 'jarvis_tuya_proxy', 'jarvis_tuya_devices', 'jarvis_tuya_timers'];
   // Turning these ON asks first ("da" / "ne"); switching off never asks.
   const TUYA_RISKY = /grij|bojler|\bpec\b|radijator|klima|brava|vrat|garaz|kapij|pump|perilic|susilic|stednjak|pecnic|kuhal|glacal|pegl|heater|boiler|lock|gate/;
   let tuyaToken = null; // { token, until }
@@ -7018,6 +7036,14 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     return (status || []).filter(s => typeof s.value === 'boolean' && /^switch(_\d+)?$|^switch_led(_\d+)?$/.test(s.code))
       .map(s => ({ code: s.code, on: s.value }));
   }
+  // The device's own countdown for a switch: switch_2 → countdown_2, switch → countdown / countdown_1
+  function tuyaCountdownCode(code, status) {
+    const has = c => (status || []).some(s => s.code === c && typeof s.value === 'number');
+    const m = /^switch_(\d+)$/.exec(code);
+    if (m) return has('countdown_' + m[1]) ? 'countdown_' + m[1] : null;
+    if (code === 'switch') return has('countdown') ? 'countdown' : has('countdown_1') ? 'countdown_1' : null;
+    return null;
+  }
   // All devices of the linked Smart Life account, with their on/off switches.
   async function tuyaRefresh() {
     const raw = [];
@@ -7032,7 +7058,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       const st = await tuyaApi('GET', '/v1.0/iot-03/devices/status?device_ids=' + missing.slice(i, i + 20).join(','));
       for (const s of st || []) { const d = raw.find(x => x.id === s.id); if (d) d.status = s.status; }
     }
-    const list = raw.map(d => ({ id: d.id, name: String(d.name || d.product_name || d.id).trim(), online: d.online !== false, category: d.category || '', sw: tuyaSwitches(d.status) }))
+    const list = raw.map(d => ({ id: d.id, name: String(d.name || d.product_name || d.id).trim(), online: d.online !== false, category: d.category || '', sw: tuyaSwitches(d.status).map(s => ({ ...s, cd: tuyaCountdownCode(s.code, d.status) })) }))
       .sort((a, b) => a.name.localeCompare(b.name, 'hr'));
     tuyaSaveDevices(list);
     return list;
@@ -7088,12 +7114,16 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (!list.length) return null; // not loaded yet: the AI model's tools take it
     let m = /^(?:je li|jeli|jel|da li je|dali je)\s+(.+?)\s+(upaljen\w*|ukljucen\w*|ugasen\w*|iskljucen\w*)$/.exec(x) || /^(?:stanje|status)\s+(.+)$/.exec(x);
     if (m) { const f = tuyaFind(m[1], list); return f ? { action: 'status', ...f } : null; }
-    m = /^(upali|ukljuci|pali|ukljuc|pokreni|ugasi|iskljuci|gasi|isklj|zaustavi)\s+(.+)$/.exec(x);
+    // "ugasi ventilator za 30 minuta", "za pola sata ugasi ventilator", "upali lampice svaki dan u 19 sati"
+    const timed = parseSmartWhen(x);
+    const base = timed ? timed.rest : x;
+    m = /^(upali|ukljuci|pali|ukljuc|pokreni|ugasi|iskljuci|gasi|isklj|zaustavi)\s+(.+)$/.exec(base);
     if (!m) return null;
     const on = /^(upali|ukljuci|pali|ukljuc|pokreni)$/.test(m[1]);
-    if (/^(sve|svi|sva|sve uredaje|sve prekidace|sva svjetla|sve u kuci)$/.test(m[2])) return { action: 'all', on };
+    const when = timed ? timed.when : null;
+    if (/^(sve|svi|sva|sve uredaje|sve prekidace|sva svjetla|sve u kuci)$/.test(m[2])) return { action: 'all', on, when };
     const f = tuyaFind(m[2], list);
-    return f ? { action: 'switch', on, ...f } : null; // unknown name → other commands ("uključi wake word")
+    return f ? { action: 'switch', on, when, ...f } : null; // unknown name → other commands ("uključi wake word")
   }
   async function smartBusy(userText, fn, lang) {
     if (userText) addMessage('user', userText);
@@ -7118,7 +7148,8 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       if (!sw.length) { await localReply(userText, `${d.name} nema prekidač.`, lang); return; }
       await smartBusy(userText, async () => {
         const st = tuyaSwitches(await tuyaApi('GET', `/v1.0/iot-03/devices/${d.id}/status`));
-        const list = tuyaDevices(); const c = list.find(x => x.id === d.id); if (c && st.length) { c.sw = st; tuyaSaveDevices(list); }
+        const list = tuyaDevices(); const c = list.find(x => x.id === d.id);
+        if (c && st.length) { c.sw = st.map(s => ({ ...s, cd: (c.sw.find(o => o.code === s.code) || {}).cd || null })); tuyaSaveDevices(list); }
         const cur = it.channel ? [st[it.channel - 1]].filter(Boolean) : st;
         if (!cur.length) return `Ne mogu pročitati stanje: ${d.name}.`;
         if (cur.length === 1) return `${tuyaLabel(d, it.channel)} je ${cur[0].on ? 'upaljen' : 'ugašen'}.`;
@@ -7131,12 +7162,16 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       if (!devs.length) { await localReply(userText, 'Nema dostupnih prekidača.', lang); return; }
       const run = () => smartBusy(it.confirmed ? it.yesText : userText, async () => {
         const failed = [];
+        if (it.when) {
+          for (const d of devs) { try { await tuyaSchedule(d, null, it.on, it.when); } catch (e) { failed.push(d.name); } }
+          return `Zakazano za ${devs.length - failed.length} ${plural(devs.length - failed.length, 'uređaj', 'uređaja', 'uređaja')}: ${it.on ? 'paljenje' : 'gašenje'} ${whenText(it.when)}.` + (failed.length ? ` Nije uspjelo: ${failed.join(', ')}.` : '');
+        }
         for (const d of devs) { try { await tuyaSet(d, tuyaCodesFor(d, null), it.on); } catch { failed.push(d.name); } }
         return `${it.on ? 'Upalio' : 'Ugasio'} sam ${devs.length - failed.length} ${plural(devs.length - failed.length, 'uređaj', 'uređaja', 'uređaja')}.` + (failed.length ? ` Nije uspjelo: ${failed.join(', ')}.` : '');
       }, lang);
       if (it.on) { // everything on — ask first
         setPendingConfirm((lg, tx) => { it.confirmed = true; it.yesText = tx; run(); }, (lg, tx) => localReply(tx, 'U redu, ništa ne palim.', lg));
-        await localReply(userText, `Upaliti svih ${devs.length} ${plural(devs.length, 'uređaj', 'uređaja', 'uređaja')}? Reci "da" ili "ne".`, lang);
+        await localReply(userText, `Upaliti svih ${devs.length} ${plural(devs.length, 'uređaj', 'uređaja', 'uređaja')}${it.when ? ' ' + whenText(it.when) : ''}? Reci "da" ili "ne".`, lang);
         return;
       }
       await run();
@@ -7145,10 +7180,13 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     const d = it.device;
     if (!d.sw.length) { await localReply(userText, `${d.name} nema prekidač koji mogu paliti i gasiti.`, lang); return; }
     const label = tuyaLabel(d, it.channel);
-    const doIt = (ut) => smartBusy(ut, async () => { await tuyaSet(d, tuyaCodesFor(d, it.channel), it.on); return `${it.on ? 'Upalio' : 'Ugasio'} sam: ${label}.`; }, lang);
+    const doIt = (ut) => smartBusy(ut, async () => {
+      if (it.when) return (await tuyaSchedule(d, it.channel, it.on, it.when)).text;
+      await tuyaSet(d, tuyaCodesFor(d, it.channel), it.on); return `${it.on ? 'Upalio' : 'Ugasio'} sam: ${label}.`;
+    }, lang);
     if (it.on && TUYA_RISKY.test(normText(d.name))) {
-      setPendingConfirm((lg, tx) => doIt(tx), (lg, tx) => localReply(tx, `U redu, ${label} ostaje ugašen.`, lg));
-      await localReply(userText, `${label}: upaliti? Reci "da" ili "ne".`, lang);
+      setPendingConfirm((lg, tx) => doIt(tx), (lg, tx) => localReply(tx, it.when ? 'U redu, ništa ne zakazujem.' : `U redu, ${label} ostaje ugašen.`, lg));
+      await localReply(userText, `${label}: upaliti${it.when ? ' ' + whenText(it.when) : ''}? Reci "da" ili "ne".`, lang);
       return;
     }
     await doIt(userText);
@@ -7167,10 +7205,17 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
         const txt = armed ? 'SIGURNO?' : (d.sw.length > 1 ? `${i + 1} · ` : '') + (s.on ? 'UPALJENO' : 'UGAŠENO');
         return `<button type="button" class="sh-sw${s.on ? ' on' : ''}${armed ? ' armed' : ''}" data-id="${escapeHtml(d.id)}" data-code="${escapeHtml(s.code)}"${d.online ? '' : ' disabled'}>${txt}</button>`;
       }).join('') : '<span class="sh-off">bez prekidača</span>') + '</div></div>').join('');
+    const timers = tuyaConfigured() ? loadTuyaTimers() : [];
+    if (timers.length) body += '<div class="sh-tl">ZAKAZANO</div>' + timers.map(t => `<div class="sh-row sh-timer"><div class="sh-name">${escapeHtml(timerLine(t))}</div><button type="button" class="sh-x" data-tid="${escapeHtml(t.id)}" title="Otkaži" aria-label="Otkaži">✕</button></div>`).join('');
     smartCard = utilCard(smartCard, 'PAMETNA KUĆA', body, [
       { label: 'Osvježi', onClick: async (e) => { const b = e.currentTarget; b.disabled = true; try { await tuyaRefresh(); renderSmartCard(); } catch (err) { addMessage('error', err.message); b.disabled = false; } } },
       { label: 'Zatvori', cls: 'util-cancel', onClick: () => { smartCard.remove(); smartCard = null; } },
     ], '💡');
+    smartCard.querySelectorAll('.sh-x').forEach(b => b.addEventListener('click', async () => {
+      const t = loadTuyaTimers().find(x => x.id === b.dataset.tid); if (!t) return;
+      if (!(await requirePassword('Otkazati ovo zakazano paljenje/gašenje?'))) return;
+      try { await tuyaCancelTimer(t); } catch (err) { addMessage('error', `${t.label}: ${err.message}`); }
+    }));
     smartCard.querySelectorAll('.sh-sw').forEach(b => b.addEventListener('click', async () => {
       const d = tuyaDevices().find(x => x.id === b.dataset.id); if (!d) return;
       const s = d.sw.find(x => x.code === b.dataset.code); if (!s) return;
@@ -7187,8 +7232,37 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   }
 
   // ---- AI tools ----
+  function toolWhen(input) {
+    if (Number.isInteger(input.in_minutes) && input.in_minutes > 0) return { rel: Math.min(input.in_minutes, 10080) };
+    const at = String(input.at || '').trim();
+    if (!at) return null;
+    let m = /^(\d{1,2}):(\d{2})$/.exec(at);
+    if (m) {
+      const h = +m[1], mi = +m[2]; if (h > 23 || mi > 59) throw new Error('bad time');
+      if (input.repeat) return { time: `${pad2(h)}:${pad2(mi)}`, loops: { daily: '1111111', weekdays: '0111110', weekend: '1000001' }[input.repeat] || '1111111', repeat: true };
+      const d = new Date(); d.setSeconds(0, 0); d.setHours(h, mi); if (d <= new Date()) d.setDate(d.getDate() + 1);
+      return { at: d, loops: '0000000' };
+    }
+    m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})/.exec(at);
+    if (m) { const d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]); if (d <= new Date()) throw new Error('time is in the past'); return { at: d, loops: '0000000' }; }
+    throw new Error('use "HH:mm" or "YYYY-MM-DDTHH:mm"');
+  }
   async function toolSmartHome(name, input) {
     if (!tuyaConfigured()) return 'Smart Life is not set up. Tell the user to enter the Tuya Access ID and Access Secret in Settings → Pametna kuća.';
+    if (name === 'smart_home_timers') {
+      const timers = loadTuyaTimers();
+      if (input.action !== 'cancel') return timers.length ? timers.map(timerLine).join('\n') : 'No scheduled timers.';
+      const dn = String(input.device || '').trim();
+      let pick = timers;
+      if (dn && !/^(all|sve|svi)$/i.test(dn)) {
+        const f = tuyaFind(dn, tuyaDevices().filter(d => timers.some(t => t.devId === d.id)));
+        pick = f && f.device ? timers.filter(t => t.devId === f.device.id) : [];
+      }
+      if (!pick.length) return 'Nothing to cancel.';
+      const failed = [];
+      for (const t of pick) { try { await tuyaCancelTimer(t); } catch (e) { failed.push(t.label + ': ' + e.message); } }
+      return `Cancelled ${pick.length - failed.length}.` + (failed.length ? ' Failed: ' + failed.join('; ') : '');
+    }
     let list = tuyaDevices();
     if (name === 'smart_home_devices' || !list.length) list = await tuyaRefresh();
     if (name === 'smart_home_devices') {
@@ -7209,8 +7283,216 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (!d.sw.length) return `${d.name} has no on/off switch.`;
     if (input.on && TUYA_RISKY.test(normText(d.name)) && !input.confirmed)
       return `NOT done: ${d.name} (heating/appliance/lock) is only switched on after the user confirms. Ask the user; call again with confirmed: true only after they say yes.`;
+    let when; try { when = toolWhen(input); } catch (e) { return 'NOT done: ' + e.message; }
+    if (when) return 'Done: ' + (await tuyaSchedule(d, ch, !!input.on, when)).text;
     await tuyaSet(d, tuyaCodesFor(d, ch), !!input.on);
     return `Done: ${tuyaLabel(d, ch)} switched ${input.on ? 'on' : 'off'}.`;
+  }
+
+  // ---------- Smart home: timed commands ("ugasi ventilator za 30 minuta", "upali lampice u 19 sati") ----------
+  // Where the timer lives, best first:
+  //  1. relative + the switch has its own countdown (countdown_N) and must change state → the device counts down itself;
+  //  2. Tuya cloud timer (/v2.0/cloud/timer) → runs in Tuya's cloud even when the phone is off;
+  //  3. Jarvis itself (setTimeout) → only while Jarvis is open; used when Tuya refuses the first two.
+  const TUYA_TIMERS = 'jarvis_tuya_timers';
+  const HR_NUM = { jedan: 1, jednu: 1, jedna: 1, dva: 2, dvije: 2, tri: 3, cetiri: 4, pet: 5, sest: 6, sedam: 7, osam: 8, devet: 9, deset: 10,
+    jedanaest: 11, dvanaest: 12, petnaest: 15, dvadeset: 20, trideset: 30, cetrdeset: 40, pedeset: 50, sezdeset: 60, devedeset: 90 };
+  const HR_DAYS = [['nedjelj'], ['ponedjelj'], ['utor'], ['srijed'], ['cetvrt'], ['petak', 'petk'], ['subot']]; // Sunday first, like Tuya loops
+  const localTuyaTimers = {}; // id → timeout handle
+  function hrNumber(s) {
+    s = String(s || '').trim();
+    if (/^\d+$/.test(s)) return parseInt(s, 10);
+    let n = 0;
+    for (const p of s.split(/\s+/).filter(w => w !== 'i')) { if (!(p in HR_NUM)) return null; n += HR_NUM[p]; }
+    return n || null;
+  }
+  function dayIndex(w) { return HR_DAYS.findIndex(stems => stems.some(st => w.startsWith(st))); }
+  const hhmm = d => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  // Pulls the time out of a normalized sentence. Returns { when, rest } or null.
+  // when: { rel: minutes } | { at: Date, loops: '0000000' } | { time: 'HH:mm', loops: '1111111', repeat: true }
+  function parseSmartWhen(x, now) {
+    now = now || new Date();
+    let rest = ' ' + x + ' ';
+    const cut = re => { const m = re.exec(rest); if (m) rest = rest.slice(0, m.index) + ' ' + rest.slice(m.index + m[0].length); return m; };
+    const NUMW = '(\\d+|[a-z]+(?: i [a-z]+| [a-z]+)?)';
+    // --- relative ---
+    let rel = null, m;
+    if ((m = cut(/ za pola sata /))) rel = 30;
+    else if ((m = cut(/ za (?:sat|jedan sat|1 sat) i pol /))) rel = 90;
+    else if ((m = cut(new RegExp(` za ${NUMW} sat\\w* i ${NUMW} (?:minut\\w*|min) `)))) { const h = hrNumber(m[1]), mm = hrNumber(m[2]); if (h != null && mm != null) rel = h * 60 + mm; }
+    else if ((m = cut(new RegExp(` za ${NUMW} (?:minut\\w*|min) `)))) { const mm = hrNumber(m[1]); if (mm != null) rel = mm; }
+    else if ((m = cut(/ za sat(?:a)?(?: vremena)? /))) rel = 60;
+    else if ((m = cut(new RegExp(` za ${NUMW} sat\\w* `)))) { const h = hrNumber(m[1]); if (h != null) rel = h * 60; }
+    if (rel != null) return rel > 0 && rel <= 7 * 24 * 60 ? { when: { rel }, rest: rest.replace(/\s+/g, ' ').trim() } : null;
+    // --- repetition ---
+    let loops = null;
+    if (cut(/ (?:svaki dan|svakog dana|svakodnevno|svaku vecer|svako jutro) /)) loops = '1111111';
+    else if (cut(/ (?:radnim danima|radnim danom|radnih dana|radnim) /)) loops = '0111110';
+    else if (cut(/ (?:vikendom|vikendima|subotom i nedjeljom) /)) loops = '1000001';
+    else if ((m = cut(/ (?:svaki|svake|svakog|svaku) ([a-z]+) /)) && dayIndex(m[1]) >= 0) { loops = '0000000'.split(''); loops[dayIndex(m[1])] = '1'; loops = loops.join(''); }
+    else if ((m = / (ponedjeljkom|utorkom|srijedom|cetvrtkom|petkom|subotom|nedjeljom) /.exec(rest))) { cut(new RegExp(` ${m[1]} `)); loops = '0000000'.split(''); loops[dayIndex(m[1])] = '1'; loops = loops.join(''); }
+    // --- day ---
+    let dayOffset = null, weekday = null, part = null;
+    if (cut(/ prekosutra /)) dayOffset = 2;
+    else if (cut(/ sutra(?: ujutro)? /)) dayOffset = 1;
+    else if (cut(/ danas /)) dayOffset = 0;
+    else if ((m = cut(/ u (ponedjeljak|utorak|srijedu|cetvrtak|petak|subotu|nedjelju) /))) weekday = dayIndex(m[1]);
+    if (cut(/ (?:veceras|navecer|uvecer|popodne|poslijepodne) /)) part = 'pm';
+    else if (cut(/ (?:ujutro|ujutru|rano) /)) part = 'am';
+    // --- clock time ---
+    const HW = '(\\d{1,2}|jedan|dva|tri|cetiri|pet|sest|sedam|osam|devet|deset|jedanaest|dvanaest)';
+    let h = null, mi = 0;
+    if (cut(/ u ponoc /)) { h = 0; part = 'am'; }
+    else if (cut(/ u podne /)) { h = 12; part = 'pm'; }
+    else if ((m = cut(new RegExp(` u pola ${HW}(?: sati)? `)))) { const n = hrNumber(m[1]); if (n) { h = n - 1; mi = 30; } }
+    else if ((m = cut(new RegExp(` u ${HW}(?:\\s*[:.]\\s*(\\d{2})|(?: sati)? i (\\d{1,2}|[a-z]+(?: [a-z]+)?)(?: minut\\w*)?)?(?: sati| h)? `)))) {
+      h = hrNumber(m[1]); const mm = m[2] || m[3]; if (mm) { mi = hrNumber(mm); if (mi == null) h = null; }
+    }
+    if (h == null || h > 23 || mi > 59) return null;
+    if (part === 'pm' && h < 12) h += 12;
+    rest = rest.replace(/\s+/g, ' ').trim();
+    const at = new Date(now); at.setSeconds(0, 0); at.setHours(h, mi);
+    if (loops) return { when: { time: hhmm(at), loops, repeat: true }, rest };
+    if (dayOffset != null) at.setDate(at.getDate() + dayOffset);
+    else if (weekday != null) { let add = (weekday - at.getDay() + 7) % 7; at.setDate(at.getDate() + add); if (at <= now) at.setDate(at.getDate() + 7); }
+    else if (at <= now) {
+      // "u 7" said at 15:00 means 19:00; said at 22:00 it means tomorrow 7:00
+      const pm = new Date(at); pm.setHours(h + 12);
+      if (!part && h >= 1 && h <= 11 && pm > now) at.setHours(h + 12);
+      else at.setDate(at.getDate() + 1);
+    }
+    if (at <= now) return null;
+    return { when: { at, loops: '0000000' }, rest };
+  }
+  function whenText(w) {
+    if (w.rel != null) {
+      const h = Math.floor(w.rel / 60), mm = w.rel % 60;
+      const span = [h ? `${h} ${plural(h, 'sat', 'sata', 'sati')}` : '', mm ? `${mm} ${plural(mm, 'minutu', 'minute', 'minuta')}` : ''].filter(Boolean).join(' i ');
+      return `za ${span} (u ${hhmm(new Date(Date.now() + w.rel * 60000))})`;
+    }
+    if (w.repeat) {
+      const L = { '1111111': 'svaki dan', '0111110': 'radnim danima', '1000001': 'vikendom' }[w.loops]
+        || 'svak' + ['e nedjelje', 'i ponedjeljak', 'i utorak', 'u srijedu', 'i četvrtak', 'i petak', 'e subote'][w.loops.indexOf('1')];
+      return `${L} u ${w.time}`;
+    }
+    const d = new Date(w.at), today = new Date(); today.setHours(0, 0, 0, 0);
+    const diff = Math.round((new Date(d).setHours(0, 0, 0, 0) - today) / 86400000);
+    const day = diff === 0 ? 'danas' : diff === 1 ? 'sutra' : diff === 2 ? 'prekosutra'
+      : 'u ' + ['nedjelju', 'ponedjeljak', 'utorak', 'srijedu', 'četvrtak', 'petak', 'subotu'][d.getDay()] + ` ${d.getDate()}. ${d.getMonth() + 1}.`;
+    return `${day} u ${hhmm(d)}`;
+  }
+  function loadTuyaTimers() {
+    let list; try { list = JSON.parse(localStorage.getItem(TUYA_TIMERS) || '[]'); } catch { list = []; }
+    const live = list.filter(t => t.repeat || t.at > Date.now() - 60000);
+    if (live.length !== list.length) saveTuyaTimers(live);
+    return live;
+  }
+  function saveTuyaTimers(list) { try { localStorage.setItem(TUYA_TIMERS, JSON.stringify(list)); } catch {} }
+  function armLocalTuyaTimer(t) {
+    if (t.kind !== 'local' || localTuyaTimers[t.id]) return;
+    const ms = t.at - Date.now();
+    if (ms <= 0 || ms > 2147483647) return;
+    localTuyaTimers[t.id] = setTimeout(async () => {
+      delete localTuyaTimers[t.id];
+      saveTuyaTimers(loadTuyaTimers().filter(x => x.id !== t.id));
+      const d = tuyaDevices().find(x => x.id === t.devId) || { id: t.devId, name: t.name, sw: [] };
+      let msg;
+      try { await tuyaSet(d, t.codes, t.on); msg = `Zakazano: ${t.on ? 'upalio' : 'ugasio'} sam ${t.label}.`; }
+      catch (e) { msg = `Zakazano ${t.on ? 'paljenje' : 'gašenje'} (${t.label}) nije uspjelo: ${e.message}`; }
+      addMessage('assistant', msg);
+      if (!state.processing && !state.speaking) speak(msg, currentLang()).catch(() => {});
+      if (smartCard && smartCard.isConnected) renderSmartCard();
+    }, ms);
+  }
+  function initTuyaTimers() { loadTuyaTimers().forEach(armLocalTuyaTimer); }
+  async function tuyaSchedule(dev, channel, on, when) {
+    const codes = tuyaCodesFor(dev, channel), label = tuyaLabel(dev, channel);
+    const t = { id: 'tt_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), devId: dev.id, name: dev.name, label, codes, on: !!on, created: Date.now() };
+    if (when.rel != null) { t.at = Date.now() + when.rel * 60000; t.at -= t.at % 1000; }
+    else if (when.repeat) { t.repeat = true; t.time = when.time; t.loops = when.loops; }
+    else t.at = new Date(when.at).getTime();
+    let note = '';
+    // 1. the device's own countdown
+    if (when.rel != null && when.rel * 60 <= 86400 && codes.length === 1) {
+      const sw = dev.sw.find(s => s.code === codes[0]);
+      if (sw && sw.cd) {
+        try {
+          const st = tuyaSwitches(await tuyaApi('GET', `/v1.0/iot-03/devices/${dev.id}/status`)).find(s => s.code === codes[0]);
+          if (st && st.on !== !!on) {
+            await tuyaApi('POST', `/v1.0/iot-03/devices/${dev.id}/commands`, { commands: [{ code: sw.cd, value: when.rel * 60 }] });
+            t.kind = 'countdown'; t.cd = sw.cd;
+          }
+        } catch (e) { /* fall through to the cloud timer */ }
+      }
+    }
+    // 2. Tuya cloud timer
+    if (!t.kind) {
+      const at = t.repeat ? null : new Date(t.at);
+      const alias = 'Jarvis ' + t.id;
+      const body = { alias_name: alias, time: t.repeat ? t.time : hhmm(at), timezone_id: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Zagreb',
+        loops: t.repeat ? t.loops : '0000000', functions: codes.map(code => ({ code, value: !!on })) };
+      if (!t.repeat) body.date = `${at.getFullYear()}${pad2(at.getMonth() + 1)}${pad2(at.getDate())}`;
+      try {
+        const r = await tuyaApi('POST', `/v2.0/cloud/timer/device/${dev.id}`, body);
+        let tid = (typeof r === 'string' || typeof r === 'number') ? String(r) : (r && (r.timer_id || r.time_id || r.id)) ? String(r.timer_id || r.time_id || r.id) : '';
+        if (!tid) {
+          try { const all = await tuyaApi('GET', `/v2.0/cloud/timer/device/${dev.id}`); const f = (all || []).find(x => x.alias_name === alias); if (f) tid = String(f.timer_id || f.time_id || ''); } catch {}
+        }
+        t.kind = 'cloud'; t.timerId = tid;
+      } catch (e) {
+        if (t.repeat) throw new Error(`Tuya nije prihvatila ponavljajući timer: ${e.message}`);
+        note = ` Tuya nije prihvatila timer (${e.message}), pa ga pamtim ja — izvršit će se samo ako je Jarvis tada otvoren.`;
+        t.kind = 'local';
+      }
+    }
+    saveTuyaTimers([...loadTuyaTimers(), t]);
+    armLocalTuyaTimer(t);
+    if (smartCard && smartCard.isConnected) renderSmartCard();
+    return { timer: t, text: `${label} će se ${on ? 'upaliti' : 'ugasiti'} ${whenText(when)}.` + note };
+  }
+  async function tuyaCancelTimer(t) {
+    if (t.kind === 'countdown') await tuyaApi('POST', `/v1.0/iot-03/devices/${t.devId}/commands`, { commands: [{ code: t.cd, value: 0 }] });
+    else if (t.kind === 'cloud' && t.timerId) await tuyaApi('DELETE', `/v2.0/cloud/timer/device/${t.devId}/batch?timer_ids=${encodeURIComponent(t.timerId)}`, { timer_ids: t.timerId });
+    if (localTuyaTimers[t.id]) { clearTimeout(localTuyaTimers[t.id]); delete localTuyaTimers[t.id]; }
+    saveTuyaTimers(loadTuyaTimers().filter(x => x.id !== t.id));
+    if (smartCard && smartCard.isConnected) renderSmartCard();
+  }
+  function timerLine(t) {
+    const w = t.repeat ? { repeat: true, time: t.time, loops: t.loops } : { at: t.at };
+    return `${t.label}: ${t.on ? 'upali' : 'ugasi'} ${whenText(w)}${t.kind === 'local' ? ' (samo dok je Jarvis otvoren)' : ''}`;
+  }
+  function matchTimerAdminIntent(t) {
+    if (!tuyaConfigured()) return null;
+    const x = normText(t).replace(/[.!?]+$/, '').trim();
+    if (/^((koji su|koji|pokazi|prikazi|procitaj|reci)( mi)? (timer\w*|zakazan\w*|raspored\w*)( za uredaje)?|timeri|sto je zakazano|sta je zakazano|zakazano)$/.test(x)) return { action: 'list' };
+    const m = /^(?:otkazi|ponisti|obrisi|makni|izbrisi|prekini)\s+(sve\s+)?(?:timer\w*|zakazan\w*|odbrojavanj\w*)(?:\s+(?:za|od)\s+(.+))?$/.exec(x);
+    if (m) return { action: 'cancel', all: !!m[1] && !m[2], device: m[2] || '' };
+    return null;
+  }
+  async function voiceTimerAdmin(userText, it, lang) {
+    const list = loadTuyaTimers();
+    if (it.action === 'list') {
+      await localReply(userText, list.length ? `Zakazano: ${list.map(timerLine).join('; ')}.` : 'Nema zakazanih paljenja ni gašenja.', lang);
+      return;
+    }
+    let pick = list;
+    if (it.device) {
+      const f = tuyaFind(it.device, tuyaDevices().filter(d => list.some(t => t.devId === d.id)));
+      pick = f && f.device ? list.filter(t => t.devId === f.device.id) : [];
+      if (!pick.length) { await localReply(userText, `Nema zakazanog za "${it.device}".`, lang); return; }
+    }
+    if (!pick.length) { await localReply(userText, 'Nema zakazanih paljenja ni gašenja.', lang); return; }
+    const run = (ut) => smartBusy(ut, async () => {
+      const failed = [];
+      for (const t of pick) { try { await tuyaCancelTimer(t); } catch (e) { failed.push(`${t.label}: ${e.message}`); } }
+      return `Otkazano: ${pick.length - failed.length}.` + (failed.length ? ` Nije uspjelo: ${failed.join('; ')}.` : '');
+    }, lang);
+    if (pick.length > 1 && !it.device) {
+      setPendingConfirm((lg, tx) => run(tx), (lg, tx) => localReply(tx, 'U redu, ništa ne otkazujem.', lg));
+      await localReply(userText, `Otkazati svih ${pick.length} zakazanih? Reci "da" ili "ne".`, lang);
+      return;
+    }
+    await run(userText);
   }
 
   async function localReply(userText, reply, lang, skipUserBubble) {
@@ -7255,6 +7537,8 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (contactHandleVoiceConfirm(t, lang)) return;
     if (utilHandleVoiceConfirm(t, lang)) return;
     // Smart Life switches: only when the spoken name matches a known device ("uključi wake word" stays a setting)
+    const timerAdmin = matchTimerAdminIntent(t);
+    if (timerAdmin) { voiceTimerAdmin(t, timerAdmin, lang); return; }
     const smart = matchSmartIntent(t);
     if (smart) { voiceSmart(t, smart, lang); return; }
     if (isImportContactsIntent(t)) { voiceImportContacts(t, lang); return; }
@@ -7893,6 +8177,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
         }
         case 'smart_home_devices':
         case 'smart_home_switch':
+        case 'smart_home_timers':
           try { return await toolSmartHome(toolUse.name, toolUse.input || {}); }
           catch (e) { return 'Error: ' + e.message; }
         case 'start_quiz': {
@@ -9224,6 +9509,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   pruneExpiredMemories();
   refreshModeBadge();
   if (tuyaConfigured()) setTimeout(() => tuyaRefresh().catch(() => {}), 3000); // device states for voice matching
+  initTuyaTimers(); // timers Jarvis keeps itself (when Tuya refused one)
   if (state.wakeWordEnabled) setTimeout(syncWakeWordListening, 500);
 
   cloudInit();
