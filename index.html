@@ -333,6 +333,18 @@
   .quiz-chip { padding: 7px 11px; background: transparent; border: 1px solid var(--border-strong); border-radius: 3px; color: var(--text); font-family: inherit; font-size: 12px; cursor: pointer; }
   .quiz-chip.on { border-color: var(--gold); color: var(--gold); background: rgba(var(--gold-rgb), 0.1); }
 
+  /* Smart home card */
+  .sh-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--border); }
+  .sh-row:last-child { border-bottom: none; }
+  .sh-name { color: var(--text); font-size: 13px; line-height: 1.3; }
+  .sh-off { color: var(--text-dim); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; }
+  .sh-btns { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; flex-shrink: 0; }
+  .sh-sw { min-width: 92px; padding: 8px 10px; background: transparent; border: 1px solid var(--border-strong); border-radius: 3px; color: var(--text-dim);
+    font-family: 'Orbitron', sans-serif; font-size: 10px; letter-spacing: 0.1em; cursor: pointer; }
+  .sh-sw.on { color: var(--gold); border-color: var(--gold); background: rgba(var(--gold-rgb), 0.12); }
+  .sh-sw.armed { color: var(--red); border-color: var(--red); }
+  .sh-sw:disabled { opacity: 0.4; cursor: not-allowed; }
+
   /* Reminders list (Settings) */
   .reminders-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
   .reminder-item {
@@ -1263,6 +1275,40 @@
       Ploču otvaraš tipkom ⌂ u gornjoj traci ili glasom: "otvori režije", "pokaži grafove režija". Glasom: "slikaj brojilo vode", "slikaj brojilo struje", "upiši očitanje voda 1250 struja 12040", "koliko su bile režije prošli mjesec", "kolika je cijena struje", "promijeni HRT na 10,62", "obriši zadnje očitanje", "otvori režije". Očitanje se sprema tek kad kažeš "potvrdi" ili tapneš Spremi.
     </div>
 
+    <h3>Pametna kuća (Smart Life)</h3>
+    <div class="field">
+      <label>Tuya Access ID</label>
+      <input type="password" id="tuyaIdInput" autocomplete="off" placeholder="Access ID / Client ID iz Tuya projekta">
+    </div>
+    <div class="field">
+      <label>Tuya Access Secret</label>
+      <input type="password" id="tuyaSecretInput" autocomplete="off" placeholder="Access Secret / Client Secret">
+      <div class="field-hint">Ključevi upravljaju uređajima u kući — spremaju se samo na ovom uređaju i nikad ne idu u oblak.</div>
+    </div>
+    <div class="field">
+      <label>Podatkovni centar (kao u Tuya projektu)</label>
+      <select id="tuyaRegionSelect">
+        <option value="eu">Srednja Europa</option>
+        <option value="eu-w">Zapadna Europa</option>
+        <option value="us">Amerika — zapad</option>
+        <option value="us-e">Amerika — istok</option>
+        <option value="in">Indija</option>
+        <option value="cn">Kina</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>Posrednik / proxy (neobavezno)</label>
+      <input type="text" id="tuyaProxyInput" autocomplete="off" placeholder="prazno = izravno do Tuye">
+      <div class="field-hint">Treba samo ako preglednik ne smije izravno do Tuye.</div>
+    </div>
+    <div class="btn-row" style="margin-top:0;">
+      <button class="btn btn-secondary" type="button" id="tuyaTestBtn">Test veze</button>
+    </div>
+    <div class="field-hint" id="tuyaStatus" style="margin-top:6px;"></div>
+    <div class="info-note">
+      Glasom ili tekstom: "upali svjetlo u kuhinji", "ugasi utičnicu", "ugasi sve", "je li bojler upaljen", "pokaži uređaje". Grijanje, bojler, aparati, brave i "upali sve" pale se tek nakon tvog "da"; na kartici takav prekidač treba dodirnuti dvaput.
+    </div>
+
     <h3>Expenses</h3>
     <div id="expensesSummary" class="usage-table"></div>
     <div id="expensesList" class="reminders-list"></div>
@@ -1451,7 +1497,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '10.9';
+  const JARVIS_VERSION = '11.0';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -1827,6 +1873,25 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
           value: { type: 'string', description: 'New value, one of the options listed for the setting.' }
         },
         required: ['setting', 'value']
+      }
+    },
+    {
+      name: 'smart_home_devices',
+      description: "List the user's Smart Life / Tuya smart-home devices with online state and on/off switches (refreshed from the cloud).",
+      input_schema: { type: 'object', properties: {} }
+    },
+    {
+      name: 'smart_home_switch',
+      description: 'Switch a Smart Life / Tuya device on or off by its name (as the user says it; fuzzy matched), or "all". Heating, boilers, appliances, locks and "all on" are only switched ON after the user explicitly confirms — then call again with confirmed: true. Switching off never needs confirmation.',
+      input_schema: {
+        type: 'object',
+        properties: {
+          device: { type: 'string', description: 'Device name, e.g. "svjetlo kuhinja", or "all".' },
+          on: { type: 'boolean', description: 'true = switch on, false = switch off.' },
+          channel: { type: 'integer', description: 'Optional: which switch of a multi-switch device (1, 2, 3…). Omit for all of its switches.' },
+          confirmed: { type: 'boolean', description: 'Only true after the user said yes to switching on a heating/appliance/lock device or everything.' }
+        },
+        required: ['device', 'on']
       }
     },
     {
@@ -6868,6 +6933,286 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     else quizIdle();
   }
 
+  // ---------- Smart home: Smart Life / Tuya cloud — switches on/off ----------
+  // Signed calls from the browser straight to the Tuya OpenAPI (HMAC-SHA256 with WebCrypto).
+  // Access ID / Secret stay on this device only (never synced to the cloud). An optional
+  // proxy URL is there in case the browser is not allowed to call Tuya directly (CORS).
+  const TUYA_REGIONS = {
+    eu: { label: 'Srednja Europa', url: 'https://openapi.tuyaeu.com' },
+    'eu-w': { label: 'Zapadna Europa', url: 'https://openapi-weaz.tuyaeu.com' },
+    us: { label: 'Amerika — zapad', url: 'https://openapi.tuyaus.com' },
+    'us-e': { label: 'Amerika — istok', url: 'https://openapi-ueaz.tuyaus.com' },
+    in: { label: 'Indija', url: 'https://openapi.tuyain.com' },
+    cn: { label: 'Kina', url: 'https://openapi.tuyacn.com' },
+  };
+  const TUYA_STORE_KEYS = ['jarvis_tuya_id', 'jarvis_tuya_secret', 'jarvis_tuya_region', 'jarvis_tuya_proxy', 'jarvis_tuya_devices'];
+  // Turning these ON asks first ("da" / "ne"); switching off never asks.
+  const TUYA_RISKY = /grij|bojler|\bpec\b|radijator|klima|brava|vrat|garaz|kapij|pump|perilic|susilic|stednjak|pecnic|kuhal|glacal|pegl|heater|boiler|lock|gate/;
+  let tuyaToken = null; // { token, until }
+  let smartCard = null;
+  function tuyaCfg() {
+    const g = k => (localStorage.getItem(k) || '').trim();
+    const region = TUYA_REGIONS[g('jarvis_tuya_region')] ? g('jarvis_tuya_region') : 'eu';
+    return { id: g('jarvis_tuya_id'), secret: g('jarvis_tuya_secret'), region, proxy: g('jarvis_tuya_proxy') };
+  }
+  function tuyaConfigured() { const c = tuyaCfg(); return !!(c.id && c.secret); }
+  function tuyaDevices() { try { return JSON.parse(localStorage.getItem('jarvis_tuya_devices') || '[]'); } catch { return []; } }
+  function tuyaSaveDevices(list) { try { localStorage.setItem('jarvis_tuya_devices', JSON.stringify(list)); } catch {} }
+  const tuyaHex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+  async function tuyaSha256(s) { return tuyaHex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))); }
+  async function tuyaHmac(key, msg) {
+    const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    return tuyaHex(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(msg))).toUpperCase();
+  }
+  function tuyaSignPath(path) { // query parameters sorted by name, as Tuya signs them
+    const [p, q] = path.split('?');
+    if (!q) return p;
+    return p + '?' + q.split('&').filter(Boolean).map(x => x.split('=')).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map(x => x.join('=')).join('&');
+  }
+  async function tuyaRaw(method, path, body, withToken) {
+    const c = tuyaCfg();
+    if (!c.id || !c.secret) throw new Error('Smart Life nije podešen. Upiši Access ID i Access Secret u Settings → Pametna kuća.');
+    const token = withToken ? await tuyaGetToken() : '';
+    const bodyStr = body ? JSON.stringify(body) : '';
+    const t = String(Date.now());
+    const stringToSign = [method, await tuyaSha256(bodyStr), '', tuyaSignPath(path)].join('\n');
+    const headers = { client_id: c.id, sign: await tuyaHmac(c.secret, c.id + token + t + stringToSign), t, sign_method: 'HMAC-SHA256' };
+    if (token) headers.access_token = token;
+    if (bodyStr) headers['Content-Type'] = 'application/json';
+    const tuyaBase = TUYA_REGIONS[c.region].url;
+    if (c.proxy) headers['X-Tuya-Base'] = tuyaBase;
+    let r;
+    try { r = await fetch((c.proxy ? c.proxy.replace(/\/+$/, '') : tuyaBase) + path, { method, headers, body: bodyStr || undefined }); }
+    catch (e) {
+      throw new Error(c.proxy ? `Posrednik se ne javlja (${e.message}).`
+        : 'Preglednik ne može izravno do Tuye (vjerojatno blokada CORS). Rješenje je mali posrednik (proxy) — javi to Claudeu.');
+    }
+    try { return await r.json(); } catch { throw new Error(`Tuya je vratila neočekivan odgovor (HTTP ${r.status}).`); }
+  }
+  function tuyaError(j) {
+    const code = j.code, msg = j.msg || '';
+    let hr;
+    if (code === 1004) hr = 'potpis nije ispravan — provjeri Access ID i Access Secret';
+    else if (code === 1005 || code === 1100 || /clientid|client_id|client id/i.test(msg)) hr = 'Access ID nije ispravan';
+    else if (code === 2001 || /offline/i.test(msg)) hr = 'uređaj je offline';
+    else if (/data center|wrong.*(area|region)|cross region/i.test(msg)) hr = 'krivi podatkovni centar — odaberi regiju u kojoj je projekt';
+    else if (code === 1106 || code === 28841105 || /permission|not authori|expire|subscri/i.test(msg))
+      hr = 'Tuya odbija pristup — provjeri je li u projektu aktivna usluga IoT Core (besplatni period možda je istekao)';
+    else hr = 'Tuya je odbila zahtjev';
+    const e = new Error(`${hr} (kod ${code}${msg ? ': ' + msg : ''})`); e.code = code; return e;
+  }
+  async function tuyaGetToken() {
+    if (tuyaToken && Date.now() < tuyaToken.until) return tuyaToken.token;
+    const j = await tuyaRaw('GET', '/v1.0/token?grant_type=1', null, false);
+    if (!j.success) throw tuyaError(j);
+    tuyaToken = { token: j.result.access_token, until: Date.now() + Math.max(60, (j.result.expire_time || 7200) - 120) * 1000 };
+    return tuyaToken.token;
+  }
+  async function tuyaApi(method, path, body) {
+    let j = await tuyaRaw(method, path, body, true);
+    if (!j.success && [1010, 1011, 1012].includes(j.code)) { tuyaToken = null; j = await tuyaRaw(method, path, body, true); } // token expired
+    if (!j.success) throw tuyaError(j);
+    return j.result;
+  }
+  function tuyaSwitches(status) {
+    return (status || []).filter(s => typeof s.value === 'boolean' && /^switch(_\d+)?$|^switch_led(_\d+)?$/.test(s.code))
+      .map(s => ({ code: s.code, on: s.value }));
+  }
+  // All devices of the linked Smart Life account, with their on/off switches.
+  async function tuyaRefresh() {
+    const raw = [];
+    let lastRow = '', guard = 0;
+    do {
+      const r = await tuyaApi('GET', '/v1.0/iot-01/associated-users/devices?size=100' + (lastRow ? '&last_row_key=' + encodeURIComponent(lastRow) : ''));
+      raw.push(...((r && r.devices) || []));
+      lastRow = r && r.has_more && r.last_row_key ? r.last_row_key : '';
+    } while (lastRow && ++guard < 10);
+    const missing = raw.filter(d => !Array.isArray(d.status)).map(d => d.id);
+    for (let i = 0; i < missing.length; i += 20) {
+      const st = await tuyaApi('GET', '/v1.0/iot-03/devices/status?device_ids=' + missing.slice(i, i + 20).join(','));
+      for (const s of st || []) { const d = raw.find(x => x.id === s.id); if (d) d.status = s.status; }
+    }
+    const list = raw.map(d => ({ id: d.id, name: String(d.name || d.product_name || d.id).trim(), online: d.online !== false, category: d.category || '', sw: tuyaSwitches(d.status) }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'hr'));
+    tuyaSaveDevices(list);
+    return list;
+  }
+  async function tuyaSet(dev, codes, on) {
+    await tuyaApi('POST', `/v1.0/iot-03/devices/${dev.id}/commands`, { commands: codes.map(code => ({ code, value: !!on })) });
+    const list = tuyaDevices();
+    const d = list.find(x => x.id === dev.id);
+    if (d) { d.sw.forEach(s => { if (codes.includes(s.code)) s.on = !!on; }); d.online = true; tuyaSaveDevices(list); }
+    if (smartCard && smartCard.isConnected) renderSmartCard();
+  }
+
+  // ---- Finding a device by its spoken name ("svjetlo u dnevnom boravku" → "Svjetlo dnevni boravak") ----
+  const TUYA_STOP = new Set(['u', 'na', 'i', 'od', 'mi', 'molim', 'te', 'ti', 'the', 'a', 'za', 'sa', 's', 'k', 'ka', 'prema', 'sada', 'odmah', 'malo', 'jarvis']);
+  const TUYA_NUM = { jedan: 1, jedna: 1, jedno: 1, prvi: 1, prva: 1, prvo: 1, dva: 2, dvije: 2, drugi: 2, druga: 2, drugo: 2, tri: 3, treci: 3, treca: 3, trece: 3, cetiri: 4, cetvrti: 4, cetvrta: 4 };
+  function tuyaStem(w) { return w.length > 5 ? w.slice(0, 5) : w.length > 3 ? w.slice(0, w.length - 1) : w; }
+  function tuyaWords(s) { return normText(s).replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter(w => w && !TUYA_STOP.has(w)); }
+  function tuyaFind(phrase, list) {
+    list = list || tuyaDevices();
+    const words = tuyaWords(phrase), stems = words.map(tuyaStem);
+    const scored = list.map(d => {
+      const ds = tuyaWords(d.name).map(tuyaStem);
+      const hit = ds.filter(s => stems.some(u => u === s || (s.length >= 3 && u.startsWith(s)) || (u.length >= 3 && s.startsWith(u)))).length;
+      return { d, hit, score: ds.length ? hit / ds.length : 0, exact: normText(d.name) === normText(phrase) };
+    }).filter(x => x.hit > 0).sort((a, b) => b.exact - a.exact || b.score - a.score || b.hit - a.hit);
+    if (!scored.length || (scored[0].score < 0.5 && !scored[0].exact)) return null;
+    const top = scored[0];
+    // "upali svjetlo" with "Svjetlo kuhinja" and "Svjetlo dnevni boravak": same words heard → ask which
+    const tied = top.exact || top.score === 1 ? [] : scored.filter(x => x.hit >= top.hit);
+    if (tied.length > 1) return { ambiguous: tied.map(x => x.d) };
+    // Channel of a multi-switch device: "kuhinja dva", "kuhinja 2", "prvi"
+    let channel = null;
+    if (top.d.sw.length > 1) {
+      const nameWords = new Set(tuyaWords(top.d.name));
+      for (const w of words) {
+        if (nameWords.has(w)) continue;
+        const n = /^\d$/.test(w) ? parseInt(w, 10) : TUYA_NUM[w];
+        if (n && n <= top.d.sw.length) { channel = n; break; }
+      }
+    }
+    return { device: top.d, channel };
+  }
+  function tuyaCodesFor(dev, channel) { return channel ? [dev.sw[channel - 1].code] : dev.sw.map(s => s.code); }
+  function tuyaLabel(dev, channel) { return channel ? `${dev.name} (${channel})` : dev.name; }
+
+  // ---- Voice ----
+  function matchSmartIntent(t) {
+    if (!tuyaConfigured()) return null;
+    const x = normText(t).replace(/[.!?]+$/, '').trim();
+    if (/^((pokazi|prikazi|otvori)( mi)? (uredaje|prekidace|pametnu kucu|smart life|smartlife)|pametna kuca|smart life|prekidaci|moji uredaji|osvjezi (uredaje|prekidace|pametnu kucu))$/.test(x))
+      return { action: 'card', refresh: /^osvjezi/.test(x) };
+    const list = tuyaDevices();
+    if (!list.length) return null; // not loaded yet: the AI model's tools take it
+    let m = /^(?:je li|jeli|jel|da li je|dali je)\s+(.+?)\s+(upaljen\w*|ukljucen\w*|ugasen\w*|iskljucen\w*)$/.exec(x) || /^(?:stanje|status)\s+(.+)$/.exec(x);
+    if (m) { const f = tuyaFind(m[1], list); return f ? { action: 'status', ...f } : null; }
+    m = /^(upali|ukljuci|pali|ukljuc|pokreni|ugasi|iskljuci|gasi|isklj|zaustavi)\s+(.+)$/.exec(x);
+    if (!m) return null;
+    const on = /^(upali|ukljuci|pali|ukljuc|pokreni)$/.test(m[1]);
+    if (/^(sve|svi|sva|sve uredaje|sve prekidace|sva svjetla|sve u kuci)$/.test(m[2])) return { action: 'all', on };
+    const f = tuyaFind(m[2], list);
+    return f ? { action: 'switch', on, ...f } : null; // unknown name → other commands ("uključi wake word")
+  }
+  async function smartBusy(userText, fn, lang) {
+    if (userText) addMessage('user', userText);
+    state.processing = true; setState('thinking'); updateMic();
+    let reply, err = false;
+    try { reply = await fn(); } catch (e) { reply = e.message; err = true; }
+    state.processing = false; setState('idle'); updateMic();
+    if (reply) await localReply(userText, reply, lang, true);
+    return !err;
+  }
+  async function voiceSmart(userText, it, lang) {
+    if (it.action === 'card') {
+      if (it.refresh) { await smartBusy(userText, async () => { const l = await tuyaRefresh(); renderSmartCard(); return `Osvježeno: ${l.length} ${plural(l.length, 'uređaj', 'uređaja', 'uređaja')}.`; }, lang); return; }
+      const said = localReply(userText, 'Evo tvojih uređaja.', lang); // bubbles first, the card below them
+      renderSmartCard(); await said;
+      if (tuyaConfigured()) tuyaRefresh().then(() => smartCard && smartCard.isConnected && renderSmartCard()).catch(() => {});
+      return;
+    }
+    if (it.ambiguous) { await localReply(userText, `Koji: ${it.ambiguous.map(d => d.name).join(', ')}?`, lang); return; }
+    if (it.action === 'status') {
+      const d = it.device, sw = it.channel ? [d.sw[it.channel - 1]] : d.sw;
+      if (!sw.length) { await localReply(userText, `${d.name} nema prekidač.`, lang); return; }
+      await smartBusy(userText, async () => {
+        const st = tuyaSwitches(await tuyaApi('GET', `/v1.0/iot-03/devices/${d.id}/status`));
+        const list = tuyaDevices(); const c = list.find(x => x.id === d.id); if (c && st.length) { c.sw = st; tuyaSaveDevices(list); }
+        const cur = it.channel ? [st[it.channel - 1]].filter(Boolean) : st;
+        if (!cur.length) return `Ne mogu pročitati stanje: ${d.name}.`;
+        if (cur.length === 1) return `${tuyaLabel(d, it.channel)} je ${cur[0].on ? 'upaljen' : 'ugašen'}.`;
+        return `${d.name}: ` + cur.map((s, i) => `${i + 1} ${s.on ? 'upaljen' : 'ugašen'}`).join(', ') + '.';
+      }, lang);
+      return;
+    }
+    if (it.action === 'all') {
+      const devs = tuyaDevices().filter(d => d.sw.length && d.online);
+      if (!devs.length) { await localReply(userText, 'Nema dostupnih prekidača.', lang); return; }
+      const run = () => smartBusy(it.confirmed ? it.yesText : userText, async () => {
+        const failed = [];
+        for (const d of devs) { try { await tuyaSet(d, tuyaCodesFor(d, null), it.on); } catch { failed.push(d.name); } }
+        return `${it.on ? 'Upalio' : 'Ugasio'} sam ${devs.length - failed.length} ${plural(devs.length - failed.length, 'uređaj', 'uređaja', 'uređaja')}.` + (failed.length ? ` Nije uspjelo: ${failed.join(', ')}.` : '');
+      }, lang);
+      if (it.on) { // everything on — ask first
+        setPendingConfirm((lg, tx) => { it.confirmed = true; it.yesText = tx; run(); }, (lg, tx) => localReply(tx, 'U redu, ništa ne palim.', lg));
+        await localReply(userText, `Upaliti svih ${devs.length} ${plural(devs.length, 'uređaj', 'uređaja', 'uređaja')}? Reci "da" ili "ne".`, lang);
+        return;
+      }
+      await run();
+      return;
+    }
+    const d = it.device;
+    if (!d.sw.length) { await localReply(userText, `${d.name} nema prekidač koji mogu paliti i gasiti.`, lang); return; }
+    const label = tuyaLabel(d, it.channel);
+    const doIt = (ut) => smartBusy(ut, async () => { await tuyaSet(d, tuyaCodesFor(d, it.channel), it.on); return `${it.on ? 'Upalio' : 'Ugasio'} sam: ${label}.`; }, lang);
+    if (it.on && TUYA_RISKY.test(normText(d.name))) {
+      setPendingConfirm((lg, tx) => doIt(tx), (lg, tx) => localReply(tx, `U redu, ${label} ostaje ugašen.`, lg));
+      await localReply(userText, `${label}: upaliti? Reci "da" ili "ne".`, lang);
+      return;
+    }
+    await doIt(userText);
+  }
+
+  // ---- Card ----
+  let smartArm = null; // { id, code, until } — a risky device needs a second tap to switch on
+  function renderSmartCard() {
+    const list = tuyaDevices();
+    let body;
+    if (!tuyaConfigured()) body = '<div class="util-done">Smart Life nije podešen — Settings → Pametna kuća.</div>';
+    else if (!list.length) body = '<div class="util-done">Nema učitanih uređaja. Dodirni Osvježi.</div>';
+    else body = list.map(d => `<div class="sh-row"><div class="sh-name">${escapeHtml(d.name)}${d.online ? '' : ' <span class="sh-off">offline</span>'}</div><div class="sh-btns">`
+      + (d.sw.length ? d.sw.map((s, i) => {
+        const armed = smartArm && smartArm.id === d.id && smartArm.code === s.code && Date.now() < smartArm.until;
+        const txt = armed ? 'SIGURNO?' : (d.sw.length > 1 ? `${i + 1} · ` : '') + (s.on ? 'UPALJENO' : 'UGAŠENO');
+        return `<button type="button" class="sh-sw${s.on ? ' on' : ''}${armed ? ' armed' : ''}" data-id="${escapeHtml(d.id)}" data-code="${escapeHtml(s.code)}"${d.online ? '' : ' disabled'}>${txt}</button>`;
+      }).join('') : '<span class="sh-off">bez prekidača</span>') + '</div></div>').join('');
+    smartCard = utilCard(smartCard, 'PAMETNA KUĆA', body, [
+      { label: 'Osvježi', onClick: async (e) => { const b = e.currentTarget; b.disabled = true; try { await tuyaRefresh(); renderSmartCard(); } catch (err) { addMessage('error', err.message); b.disabled = false; } } },
+      { label: 'Zatvori', cls: 'util-cancel', onClick: () => { smartCard.remove(); smartCard = null; } },
+    ], '💡');
+    smartCard.querySelectorAll('.sh-sw').forEach(b => b.addEventListener('click', async () => {
+      const d = tuyaDevices().find(x => x.id === b.dataset.id); if (!d) return;
+      const s = d.sw.find(x => x.code === b.dataset.code); if (!s) return;
+      const turnOn = !s.on;
+      if (turnOn && TUYA_RISKY.test(normText(d.name)) && !(smartArm && smartArm.id === d.id && smartArm.code === s.code && Date.now() < smartArm.until)) {
+        smartArm = { id: d.id, code: s.code, until: Date.now() + 5000 }; renderSmartCard();
+        setTimeout(() => { if (smartArm && Date.now() >= smartArm.until) { smartArm = null; if (smartCard && smartCard.isConnected) renderSmartCard(); } }, 5100);
+        return;
+      }
+      smartArm = null;
+      b.disabled = true; b.textContent = '…';
+      try { await tuyaSet(d, [s.code], turnOn); } catch (err) { addMessage('error', `${d.name}: ${err.message}`); renderSmartCard(); }
+    }));
+  }
+
+  // ---- AI tools ----
+  async function toolSmartHome(name, input) {
+    if (!tuyaConfigured()) return 'Smart Life is not set up. Tell the user to enter the Tuya Access ID and Access Secret in Settings → Pametna kuća.';
+    let list = tuyaDevices();
+    if (name === 'smart_home_devices' || !list.length) list = await tuyaRefresh();
+    if (name === 'smart_home_devices') {
+      return JSON.stringify(list.map(d => ({ name: d.name, online: d.online, switches: d.sw.map((s, i) => ({ channel: i + 1, on: s.on })) })));
+    }
+    const all = /^(all|sve|svi|everything)$/i.test(String(input.device || '').trim());
+    if (all) {
+      if (input.on && !input.confirmed) return 'NOT done: turning everything on needs the user\'s confirmation. Ask the user; call again with confirmed: true only after they say yes.';
+      const devs = list.filter(d => d.sw.length && d.online); const failed = [];
+      for (const d of devs) { try { await tuyaSet(d, tuyaCodesFor(d, null), !!input.on); } catch (e) { failed.push(d.name + ': ' + e.message); } }
+      return `Done: ${devs.length - failed.length} devices switched ${input.on ? 'on' : 'off'}.` + (failed.length ? ' Failed: ' + failed.join('; ') : '');
+    }
+    const f = tuyaFind(String(input.device || ''), list);
+    if (!f) return `No device matches "${input.device}". Devices: ${list.map(d => d.name).join(', ')}.`;
+    if (f.ambiguous) return `Ambiguous — ask the user which one: ${f.ambiguous.map(d => d.name).join(', ')}.`;
+    const d = f.device;
+    const ch = Number.isInteger(input.channel) && input.channel >= 1 && input.channel <= d.sw.length ? input.channel : f.channel;
+    if (!d.sw.length) return `${d.name} has no on/off switch.`;
+    if (input.on && TUYA_RISKY.test(normText(d.name)) && !input.confirmed)
+      return `NOT done: ${d.name} (heating/appliance/lock) is only switched on after the user confirms. Ask the user; call again with confirmed: true only after they say yes.`;
+    await tuyaSet(d, tuyaCodesFor(d, ch), !!input.on);
+    return `Done: ${tuyaLabel(d, ch)} switched ${input.on ? 'on' : 'off'}.`;
+  }
+
   async function localReply(userText, reply, lang, skipUserBubble) {
     if (userText && !skipUserBubble) addMessage('user', userText);
     addMessage('assistant', reply);
@@ -6909,6 +7254,9 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (pendingWarranty && warrantyAdjustFromVoice(t, lang)) return;
     if (contactHandleVoiceConfirm(t, lang)) return;
     if (utilHandleVoiceConfirm(t, lang)) return;
+    // Smart Life switches: only when the spoken name matches a known device ("uključi wake word" stays a setting)
+    const smart = matchSmartIntent(t);
+    if (smart) { voiceSmart(t, smart, lang); return; }
     if (isImportContactsIntent(t)) { voiceImportContacts(t, lang); return; }
     const newContact = matchSaveContactIntent(t);
     // Only handled locally when a number was actually spoken; otherwise the AI model
@@ -7543,6 +7891,10 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
             return 'Done: ' + r.msg;
           } catch (e) { return 'NOT changed: ' + e.message; }
         }
+        case 'smart_home_devices':
+        case 'smart_home_switch':
+          try { return await toolSmartHome(toolUse.name, toolUse.input || {}); }
+          catch (e) { return 'Error: ' + e.message; }
         case 'start_quiz': {
           const count = Math.min(15, Math.max(3, parseInt(toolUse.input.count, 10) || 5));
           const topic = String(toolUse.input.topic || '').trim();
@@ -8350,6 +8702,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     $('rezijeAuthInput').value = state.rezijeAuth;
     $('rezijeAppUrlInput').value = state.rezijeAppUrl;
     $('rezijeTitleInput').value = state.rezijeTitle;
+    { const c = tuyaCfg(); $('tuyaIdInput').value = c.id; $('tuyaSecretInput').value = c.secret; $('tuyaRegionSelect').value = c.region; $('tuyaProxyInput').value = c.proxy; $('tuyaStatus').textContent = ''; }
     $('rezijeStatus').textContent = '';
     $('morningBriefingToggle').checked = state.morningBriefingEnabled;
     $('morningBriefingPrompt').value = state.morningBriefingPrompt;
@@ -8449,6 +8802,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     localStorage.setItem('jarvis_continuous_conv', String(state.continuousConversation));
     localStorage.setItem('jarvis_memory_retention', String(state.memoryRetentionDays));
     localStorage.setItem('jarvis_rezije_url', state.rezijeUrl);
+    if (saveTuyaInputs()) tuyaRefresh().catch(() => {});
     localStorage.setItem('jarvis_rezije_node', state.rezijeNode);
     localStorage.setItem('jarvis_rezije_auth', state.rezijeAuth);
     localStorage.setItem('jarvis_rezije_app_url', state.rezijeAppUrl);
@@ -8520,7 +8874,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       'jarvis_last_briefing_date', 'jarvis_protocols',
       'jarvis_continuous_conv', 'jarvis_memories', 'jarvis_memory_retention',
       'jarvis_contacts', 'jarvis_expenses', 'jarvis_usage_stats',
-      'jarvis_anthropic_effort', 'jarvis_ideas', 'jarvis_theme', 'jarvis_mode', 'jarvis_quiz_best', 'jarvis_quiz_seen', 'jarvis_quiz_voice', 'jarvis_text_speak', 'jarvis_text_open',
+      'jarvis_anthropic_effort', 'jarvis_ideas', 'jarvis_theme', 'jarvis_mode', 'jarvis_quiz_best', 'jarvis_quiz_seen', 'jarvis_quiz_voice', 'jarvis_text_speak', 'jarvis_text_open', ...TUYA_STORE_KEYS,
       'jarvis_openai_key', 'jarvis_openai_model', 'jarvis_provider_enabled', 'jarvis_wa_country',
       'jarvis_shopping', 'jarvis_warranties', 'jarvis_dates', 'jarvis_last_notice_date',
       'jarvis_rezije_url', 'jarvis_rezije_node', 'jarvis_rezije_auth', 'jarvis_rezije_app_url', 'jarvis_rezije_title',
@@ -8759,6 +9113,32 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   $('rzExternal').addEventListener('click', () => { if (state.rezijeAppUrl) window.open(state.rezijeAppUrl, '_blank', 'noopener'); });
   document.querySelectorAll('.rz-tab').forEach(b => b.addEventListener('click', () => { rzTab = b.dataset.tab; rzRefresh(false); }));
   window.addEventListener('resize', () => { if (rzIsOpen()) rzLayout(); });
+  // Returns true when the Smart Life keys changed (token and device list start over)
+  function saveTuyaInputs() {
+    const before = JSON.stringify(tuyaCfg());
+    const set = (k, v) => { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); };
+    set('jarvis_tuya_id', $('tuyaIdInput').value.trim());
+    set('jarvis_tuya_secret', $('tuyaSecretInput').value.trim());
+    set('jarvis_tuya_region', $('tuyaRegionSelect').value);
+    set('jarvis_tuya_proxy', $('tuyaProxyInput').value.trim());
+    if (JSON.stringify(tuyaCfg()) === before) return false;
+    tuyaToken = null; localStorage.removeItem('jarvis_tuya_devices');
+    return tuyaConfigured();
+  }
+  $('tuyaTestBtn').addEventListener('click', async () => {
+    saveTuyaInputs();
+    const st = $('tuyaStatus');
+    st.style.color = ''; st.textContent = 'Spajanje...';
+    try {
+      const list = await tuyaRefresh();
+      const n = list.reduce((a, d) => a + d.sw.length, 0);
+      st.style.color = 'var(--gold)';
+      st.textContent = `✓ Povezano — ${list.length} ${plural(list.length, 'uređaj', 'uređaja', 'uređaja')}, ${n} ${plural(n, 'prekidač', 'prekidača', 'prekidača')}` + (list.length ? ': ' + list.map(d => d.name).join(', ') : '. Je li Smart Life račun povezan s projektom (Devices → Link App Account)?');
+    } catch (e) {
+      st.style.color = 'var(--red)';
+      st.textContent = '✕ ' + e.message;
+    }
+  });
   $('rezijeTestBtn').addEventListener('click', async () => {
     readRezijeInputs();
     const st = $('rezijeStatus');
@@ -8843,6 +9223,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   initReminders();
   pruneExpiredMemories();
   refreshModeBadge();
+  if (tuyaConfigured()) setTimeout(() => tuyaRefresh().catch(() => {}), 3000); // device states for voice matching
   if (state.wakeWordEnabled) setTimeout(syncWakeWordListening, 500);
 
   cloudInit();

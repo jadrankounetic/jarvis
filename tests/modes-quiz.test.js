@@ -30,7 +30,9 @@ const events = []; const speechQueue = [];
 class FakeSR { start() { setTimeout(() => { this.onstart && this.onstart();
   if (speechQueue.length) { const r = [{ transcript: speechQueue.shift() }]; r.isFinal = true; this.onresult && this.onresult({ resultIndex: 0, results: [r] }); }
   this.onend && this.onend(); }, 5); } stop() {} abort() {} }
-const today = new Date(); today.setHours(18, 30, 0, 0);
+// A reminder later today (one already in the past would fire on load and disappear).
+const today = new Date(Math.min(Date.now() + 3600000, new Date().setHours(23, 58, 0, 0))); today.setSeconds(0, 0);
+const todayHM = `${String(today.getHours()).padStart(2, '0')}:${String(today.getMinutes()).padStart(2, '0')}`;
 const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.github.io/jarvis/',
   beforeParse(w) {
     const ls = { jarvis_gemini_key: 'g', jarvis_boot_sequence: 'false', jarvis_lang: 'hr-HR',
@@ -88,7 +90,7 @@ const lastUserBubble = () => { const m = [...d.querySelectorAll('.msg-user .msg-
   await say('analiziraj moj dan');
   c = calls[n];
   pass(!!c && c.system.includes('detective') && c.user.includes('Slučaj, Tragovi, Osumnjičeni, Zaključak'), 'Model dobiva zadatak: izvještaj kao slučaj');
-  pass(!!c && c.user.includes('Nazvati vodoinstalatera') && c.user.includes('18:30'), 'Činjenice: današnji podsjetnik s vremenom');
+  pass(!!c && c.user.includes('Nazvati vodoinstalatera') && c.user.includes(todayHM), 'Činjenice: današnji podsjetnik s vremenom');
   pass(!!c && c.user.includes('mlijeko') && c.user.includes('42') && c.user.includes('hrana'), 'Činjenice: popis za kupovinu i današnji trošak');
   pass(!!c && c.system.includes('Never invent facts'), 'Upute: ne izmišljati činjenice');
   pass(lastUserBubble() === 'analiziraj moj dan', 'U razgovoru se vidi samo izgovorena rečenica, ne popis činjenica');
@@ -203,7 +205,7 @@ const lastUserBubble = () => { const m = [...d.querySelectorAll('.msg-user .msg-
 
   console.log('--- 11. Postavke ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 10.9', 'Verzija 10.9');
+  pass($('versionLabel').textContent === 'Verzija 11.0', 'Verzija 11.0');
   pass($('modeSelect').value === 'normal' && $('modeSelect').options.length === 4, 'Postavke: izbornik "Način rada" s 4 opcije');
   pass($('quizVoiceToggle').checked === false, 'Postavke: "Kviz s glasom" isključen');
   $('modeSelect').value = 'detektiv'; $('quizVoiceToggle').checked = true; click($('saveSettings')); await sleep(60);
