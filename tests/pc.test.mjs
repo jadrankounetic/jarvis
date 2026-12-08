@@ -77,7 +77,7 @@ async function cmd(type, args) {
 }
 // 2. status
 let s = await cmd('status');
-pass(s.done && s.ok && s.data.cpu >= 0 && s.data.memTotal > 0 && s.data.agent === 1, 'Stanje: procesor, memorija, verzija programa');
+pass(s.done && s.ok && s.data.cpu >= 0 && s.data.memTotal > 0 && s.data.agent === 2, 'Stanje: procesor, memorija, verzija programa');
 // 3. power / media / open
 s = await cmd('power', { action: 'shutdown' });
 pass(s.ok && JSON.stringify(spawned.pop()).includes('"shutdown.exe","/s","/t","30"'), 'Ugasi: shutdown /s /t 30 (30 s upozorenja)');
@@ -144,4 +144,13 @@ pass(!r.success && /20 MB/.test(r.msg), 'Datoteka veća od 20 MB: odbijena');
 pass((await jj('DELETE', '/jarvis/pc?name=Staro')).success && !kv.has('pc:Staro'), 'Uklanjanje računala briše i njegov ključ');
 s = await jj('POST', '/jarvis/pc/cmd', { pc: 'Staro', type: 'status' });
 pass(!s.success, 'Nakon uklanjanja naredbe se ne primaju');
+// 7. Windows 11: real folders from the registry (OneDrive)
+const regOut = '\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders\r\n    Desktop    REG_EXPAND_SZ    %USERPROFILE%\\OneDrive\\Radna površina\r\n    Personal    REG_EXPAND_SZ    %USERPROFILE%\\OneDrive\\Dokumenti\r\n    {374DE290-123F-4565-9164-39C4925E467B}    REG_EXPAND_SZ    %USERPROFILE%\\Downloads\r\n    My Pictures    REG_EXPAND_SZ    D:\\Slike\r\n    Favorites    REG_EXPAND_SZ    %USERPROFILE%\\Favorites\r\n';
+const sf = agent.parseShellFolders(regOut);
+pass(sf['radna površina'] === home + '\\OneDrive\\Radna površina' && sf.dokumenti === home + '\\OneDrive\\Dokumenti' && sf.slike === 'D:\\Slike' && sf.preuzimanja === home + '\\Downloads' && !('Favorites' in sf), 'Windows 11: prave mape iz registra (OneDrive, druga particija), %USERPROFILE% raspisan');
+mkdirSync(join(home, 'OneDrive', 'Dokumenti'), { recursive: true });
+writeFileSync(join(home, 'OneDrive', 'Dokumenti', 'ugovor.pdf'), 'x');
+agent._set({ execOut: async (file) => (file === 'reg.exe' ? regOut.replace(/%USERPROFILE%\\OneDrive\\Dokumenti/, join(home, 'OneDrive', 'Dokumenti')) : '') });
+await agent.initShellFolders();
+pass(agent.find('ugovor').items.length === 1 && agent.knownFolders().find(f => f.name === 'dokumenti').path === join(home, 'OneDrive', 'Dokumenti'), 'Dokumenti u OneDriveu: vidljivi i pretraživi');
 server.close();

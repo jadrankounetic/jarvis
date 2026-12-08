@@ -13,7 +13,7 @@ const crypto = require('crypto');
 const cp = require('child_process');
 const net = require('net');
 
-const VERSION = 1;
+const VERSION = 2; // 2: prave mape iz registra (OneDrive na Windowsu 11), oštra slika ekrana uz povećanje prikaza, disk bez wmic
 let IS_WIN = process.platform === 'win32';
 const DIR = process.pkg ? path.dirname(process.execPath) : __dirname;
 const CFG_FILE = path.join(DIR, 'jarvis-pc.json');
@@ -69,15 +69,35 @@ async function api(cfg, method, p, body, extra) {
 }
 
 // ---------- folders the phone may see ----------
+// Windows keeps the real locations in the registry — on Windows 11 they are often in OneDrive.
+const SHELL_KEYS = { 'Desktop': 'radna površina', 'Personal': 'dokumenti', '{374DE290-123F-4565-9164-39C4925E467B}': 'preuzimanja', 'My Pictures': 'slike', 'My Music': 'glazba', 'My Video': 'videozapisi' };
+let SHELL_DIRS = {};
+function expandEnv(v) { return String(v).replace(/%([^%]+)%/g, function (m, k) { const e = Object.keys(process.env).find(function (x) { return x.toLowerCase() === k.toLowerCase(); }); return e ? process.env[e] : m; }); }
+function parseShellFolders(text) {
+  const out = {};
+  String(text || '').split(/\r?\n/).forEach(function (line) {
+    const m = /^\s+(.+?)\s+REG_(?:EXPAND_)?SZ\s+(.+?)\s*$/.exec(line);
+    if (m && SHELL_KEYS[m[1]]) out[SHELL_KEYS[m[1]]] = expandEnv(m[2]);
+  });
+  return out;
+}
+async function initShellFolders() {
+  if (!IS_WIN) return;
+  try { SHELL_DIRS = parseShellFolders(await execOut('reg.exe', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders'], 8000)); }
+  catch (e) { log('mape iz registra nisu pročitane: ' + e.message); }
+}
+function folderPath(name, def) { return SHELL_DIRS[name] || path.join(HOME, def); }
 function knownFolders() {
   const f = [
-    ['radna površina', path.join(HOME, 'Desktop')],
-    ['dokumenti', path.join(HOME, 'Documents')],
-    ['preuzimanja', path.join(HOME, 'Downloads')],
-    ['slike', path.join(HOME, 'Pictures')],
-    ['glazba', path.join(HOME, 'Music')],
-    ['videozapisi', path.join(HOME, 'Videos')],
+    ['radna površina', folderPath('radna površina', 'Desktop')],
+    ['dokumenti', folderPath('dokumenti', 'Documents')],
+    ['preuzimanja', folderPath('preuzimanja', 'Downloads')],
+    ['slike', folderPath('slike', 'Pictures')],
+    ['glazba', folderPath('glazba', 'Music')],
+    ['videozapisi', folderPath('videozapisi', 'Videos')],
   ];
+  const od = process.env.OneDrive || process.env.OneDriveConsumer;
+  if (od) f.push(['onedrive', od]);
   const cfg = loadCfg();
   (cfg.folders || []).forEach(function (p) { if (typeof p === 'string') f.push([path.basename(p) || p, p]); });
   return f.filter(function (x) { try { return fs.statSync(x[1]).isDirectory(); } catch (e) { return false; } })
@@ -146,6 +166,10 @@ let execOut = function (file, args, timeoutMs) {
     cp.execFile(file, args || [], { windowsHide: true, timeout: timeoutMs || 20000, maxBuffer: 4 * 1024 * 1024 }, function (err, out) { if (err) reject(err); else resolve(String(out)); });
   });
 };
+// PowerShell script as -EncodedCommand (UTF-16LE base64): no quoting problems, works from PowerShell 2 (Windows 7) on.
+function ps(script, timeoutMs) {
+  return execOut('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], timeoutMs || 30000);
+}
 function tmp(name) { return path.join(os.tmpdir(), 'jarvis-pc-' + process.pid + '-' + name); }
 async function vbs(code) { // small VBScript (works on every Windows from 7 on)
   const f = tmp(Date.now() + '.vbs');
@@ -183,7 +207,13 @@ async function status() {
       const w = await execOut('wmic', ['logicaldisk', 'where', 'DeviceID="C:"', 'get', 'FreeSpace,Size', '/value'], 8000);
       const fsz = /FreeSpace=(\d+)/.exec(w), sz = /Size=(\d+)/.exec(w);
       if (fsz && sz) { out.diskFree = +fsz[1]; out.diskTotal = +sz[1]; }
-    } catch (e) { /* wmic may be missing on new Windows 11 */ }
+    } catch (e) { /* wmic is removed on newer Windows 11 — PowerShell below */ }
+    if (!out.diskTotal) {
+      try {
+        const p = (await ps('$d = Get-WmiObject Win32_LogicalDisk -Filter "DeviceID=\'C:\'"; "$($d.FreeSpace) $($d.Size)"', 15000)).trim().split(/\s+/);
+        if (+p[1]) { out.diskFree = +p[0]; out.diskTotal = +p[1]; }
+      } catch (e) { /* no disk info */ }
+    }
   }
   return out;
 }
@@ -285,7 +315,7 @@ async function sendFile(cfg, p) {
 async function saveFile(cfg, args) {
   const r = await request(cfg, 'GET', '/agent/file?id=' + encodeURIComponent(args.fileId || ''));
   if (r.status !== 200) { let m = 'HTTP ' + r.status; try { m = JSON.parse(r.buf.toString()).msg || m; } catch (e) { /* */ } throw new Error(m); }
-  const dir = path.join(HOME, 'Downloads', 'Jarvis');
+  const dir = path.join(folderPath('preuzimanja', 'Downloads'), 'Jarvis');
   fs.mkdirSync(dir, { recursive: true });
   let name = path.basename(String(args.name || 'datoteka')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') || 'datoteka';
   let full = path.join(dir, name), i = 1;
@@ -297,15 +327,18 @@ async function saveFile(cfg, args) {
 async function screenshot(cfg) {
   if (!IS_WIN) throw new Error('samo na Windowsu');
   const out = tmp('ekran.jpg');
-  const ps = [
+  const script = [
+    // without DPI awareness a screen scaled to 125–150 % (usual on Windows 11) would come out cropped
+    'Add-Type -TypeDefinition \'using System; using System.Runtime.InteropServices; public class JarvisDpi { [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }\'',
+    '[void][JarvisDpi]::SetProcessDPIAware()',
     'Add-Type -AssemblyName System.Windows.Forms', 'Add-Type -AssemblyName System.Drawing',
     '$b = [System.Windows.Forms.SystemInformation]::VirtualScreen',
     '$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height',
     '$g = [System.Drawing.Graphics]::FromImage($bmp)',
     '$g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)',
     "$bmp.Save('" + out.replace(/'/g, "''") + "', [System.Drawing.Imaging.ImageFormat]::Jpeg)",
-  ].join('; ');
-  await execOut('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ps], 30000);
+  ].join('\r\n');
+  await ps(script, 30000);
   try {
     const buf = fs.readFileSync(out);
     const r = await api(cfg, 'POST', '/agent/upload', buf, { 'Content-Type': 'application/octet-stream', 'x-file-name': encodeURIComponent('ekran-' + os.hostname() + '.jpg'), 'x-file-type': 'image/jpeg' });
@@ -350,6 +383,7 @@ async function tick(cfg) {
 }
 async function loop() {
   const cfg = loadCfg();
+  await initShellFolders();
   log('Jarvis PC ' + VERSION + ' radi kao "' + cfg.name + '" (' + (IS_WIN ? windowsName() : os.type()) + ').');
   since = Date.now() - 60000;
   let errors = 0;
@@ -417,5 +451,5 @@ async function main() {
 }
 if (require.main === module) main().catch(function (e) { log('greška: ' + (e && e.stack || e)); if (!HIDDEN) setTimeout(function () {}, 10000); });
 module.exports = { run: run, tick: tick, list: list, find: find, open: open, playMusic: playMusic, status: status, knownFolders: knownFolders, insideRoots: insideRoots,
-  claim: claim, loadCfg: loadCfg, saveCfg: saveCfg,
+  claim: claim, loadCfg: loadCfg, saveCfg: saveCfg, parseShellFolders: parseShellFolders, initShellFolders: initShellFolders,
   _set: function (o) { if (o.exec) exec = o.exec; if (o.execOut) execOut = o.execOut; if (o.win !== undefined) IS_WIN = o.win; }, _stop: function () { stopped = true; }, VERSION: VERSION };

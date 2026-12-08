@@ -1332,7 +1332,7 @@
     </div>
     <div class="field-hint" id="pcStatus" style="margin-top:6px;"></div>
     <div class="info-note">
-      Na računalo kopiraj <b>jarvis-pc.exe</b> i <b>jarvis-pc.json</b> (u istu mapu), pokreni exe i upiši kod koji ti Jarvis pokaže. Radi na Windowsu 7, 10 i 11 (64-bitnom), ide preko posrednika — na ruteru ništa ne treba otvarati.
+      Na računalo kopiraj <b>jarvis-pc.exe</b> i <b>jarvis-pc.json</b> (u istu mapu), pokreni exe i upiši kod koji ti Jarvis pokaže. Isti program radi na Windowsu 7, 10 i 11 (64-bitnom, i Home i Pro), ide preko posrednika — na ruteru ništa ne treba otvarati.
       Glasom ili tekstom: "je li računalo upaljeno", "ugasi računalo", "uspavaj / zaključaj računalo", "pojačaj zvuk na računalu", "pusti glazbu na računalu", "otvori chrome na računalu", "pokaži ekran računala", "pokaži dokumente s računala", "pošalji mi račun struja s računala", "pošalji sliku na računalo", "daljinski pristup računalu". Ako imaš dva računala, reci i ime ("ugasi staro računalo").
     </div>
 
@@ -1524,7 +1524,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '13.0';
+  const JARVIS_VERSION = '13.1';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -7945,12 +7945,18 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       { label: '🖥 Daljinski', onClick: () => pcRemote(pc) },
     ], '🖥');
   }
-  function pcRemote(pc) { // option 3: full remote screen in RustDesk or Chrome Remote Desktop
-    if (pc.rd === 'crd') { window.open('https://remotedesktop.google.com/access', '_blank', 'noopener'); return 'Otvaram Chrome Remote Desktop.'; }
-    if (pc.rd === 'rustdesk') {
-      const fallback = encodeURIComponent('https://play.google.com/store/apps/details?id=com.carriez.flutter_hbb');
-      location.href = `intent://#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=com.carriez.flutter_hbb;S.browser_fallback_url=${fallback};end`;
-      return `Otvaram RustDesk${pc.rdId ? ` — ID računala ${pc.rdId}` : ''}.`;
+  // Option 3: the full remote screen in its own phone app (Android opens the app; if it isn't installed — the web / Play Store).
+  const RD_APPS = {
+    rustdesk: { name: 'RustDesk', pkg: 'com.carriez.flutter_hbb', web: 'https://play.google.com/store/apps/details?id=com.carriez.flutter_hbb' },
+    crd: { name: 'Chrome Remote Desktop', pkg: 'com.google.chromeremotedesktop', web: 'https://remotedesktop.google.com/access' },
+    rdp: { name: 'Windows App (Udaljena radna površina)', pkg: 'com.microsoft.rdc.androidx', web: 'https://play.google.com/store/apps/details?id=com.microsoft.rdc.androidx' },
+  };
+  function pcRemote(pc) {
+    const app = RD_APPS[pc.rd];
+    if (app) {
+      if (/android/i.test(navigator.userAgent || '')) location.href = `intent://#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=${app.pkg};S.browser_fallback_url=${encodeURIComponent(app.web)};end`;
+      else window.open(app.web, '_blank', 'noopener');
+      return `Otvaram ${app.name}${pc.rdId ? ` — ID računala ${pc.rdId}` : ''}.` + (pc.rd === 'rdp' ? ' Udaljena radna površina radi samo kod kuće, na istoj Wi-Fi mreži.' : '');
     }
     return `Za ${pcLabel(pc).toLowerCase()} nije odabran daljinski pristup — Settings → Računala.`;
   }
@@ -8063,8 +8069,8 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     box.innerHTML = list.length ? list.map((p, i) => `<div class="pc-set" data-i="${i}">
         <div class="pc-set-h"><b>💻 ${escapeHtml(p.name)}</b><button type="button" class="reminder-delete pc-del" data-i="${i}" title="Ukloni">✕</button></div>
         <label>Daljinski ekran</label>
-        <select class="pc-rd" data-i="${i}"><option value="none">— nije odabrano —</option><option value="rustdesk">RustDesk (radi i na Windowsu 7)</option><option value="crd">Chrome Remote Desktop (Windows 10/11)</option></select>
-        <input type="text" class="pc-rdid" data-i="${i}" placeholder="RustDesk ID (neobavezno)" value="${escapeHtml(p.rdId || '')}">
+        <select class="pc-rd" data-i="${i}"><option value="none">— nije odabrano —</option><option value="rustdesk">RustDesk (radi i na Windowsu 7)</option><option value="crd">Chrome Remote Desktop (Windows 10/11, bilo gdje)</option><option value="rdp">Windows App / Udaljena radna površina (Windows Pro, samo kod kuće)</option></select>
+        <input type="text" class="pc-rdid" data-i="${i}" placeholder="ID ili ime računala za daljinski pristup (neobavezno)" value="${escapeHtml(p.rdId || '')}">
       </div>`).join('') : '<div class="field-hint">Još nema povezanih računala.</div>';
     box.querySelectorAll('.pc-rd').forEach(s => { s.value = list[+s.dataset.i].rd || 'none'; s.addEventListener('change', () => { const l = loadPcs(); l[+s.dataset.i].rd = s.value; savePcs(l); }); });
     box.querySelectorAll('.pc-rdid').forEach(inp => inp.addEventListener('change', () => { const l = loadPcs(); l[+inp.dataset.i].rdId = inp.value.trim(); savePcs(l); }));

@@ -179,7 +179,7 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   await sleep(3800);
   console.log('--- 1. Dodavanje računala ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 13.0', 'Verzija 13.0');
+  pass($('versionLabel').textContent === 'Verzija 13.1', 'Verzija 13.1');
   pass($('pcList').textContent.includes('Još nema povezanih računala'), 'Postavke: još nema računala');
   $('pcNameInput').value = 'Staro'; click($('addPcBtn'));
   await waitFor(() => $('pcStatus').textContent.includes('ABCD-EF23'), 'pair');
@@ -267,7 +267,10 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   let opened = null; w.open = (u) => { opened = u; };
   const l = JSON.parse(w.localStorage.getItem('jarvis_pcs')); l[1].rd = 'crd'; w.localStorage.setItem('jarvis_pcs', JSON.stringify(l));
   await say('spoji se na radno računalo');
-  pass(opened === 'https://remotedesktop.google.com/access', 'Daljinski pristup: Chrome Remote Desktop');
+  pass(opened === 'https://remotedesktop.google.com/access' && lastSpeak() === 'Otvaram Chrome Remote Desktop.', 'Daljinski pristup: Chrome Remote Desktop (na računalu web, na Androidu aplikacija)');
+  l[1].rd = 'rdp'; w.localStorage.setItem('jarvis_pcs', JSON.stringify(l));
+  await say('spoji se na radno računalo');
+  pass(lastSpeak().includes('Windows App') && lastSpeak().includes('samo kod kuće'), 'Daljinski pristup: Windows App (RDP, Windows Pro)');
 
   console.log('--- 6. Ugašeno računalo i AI alat ---');
   pcOnline = false;
