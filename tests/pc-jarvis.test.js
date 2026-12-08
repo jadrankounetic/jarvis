@@ -1,0 +1,291 @@
+// v13.0: računala — Jarvis PC preko posrednika (naredbe, datoteke u oba smjera, ekran, daljinski pristup).
+const { JSDOM } = require('jsdom');
+const fs = require('fs');
+const path = require('path');
+const nodeCrypto = require('crypto');
+const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').replace(/<script src="https:\/\/accounts\.google\.com[^>]*><\/script>/, '');
+const res = (o, status = 200) => ({ ok: status < 400, status, json: async () => o, text: async () => JSON.stringify(o), clone() { return this; } });
+const ID = 'testaccessid123', SECRET = 'testsecret456';
+// --- fake Tuya cloud ---
+const devices = [
+  { id: 'd1', name: 'Svjetlo kuhinja', online: true, category: 'kg', status: [{ code: 'switch_1', value: false }, { code: 'countdown_1', value: 0 }] },
+  { id: 'd2', name: 'Svjetlo dnevni boravak', online: true, category: 'kg', status: [{ code: 'switch_1', value: true }, { code: 'switch_2', value: false }] },
+  { id: 'd3', name: 'Bojler', online: true, category: 'cz' }, // no status in list → batch status call
+  { id: 'd4', name: 'Utičnica terasa', online: false, category: 'cz', status: [{ code: 'switch', value: false }, { code: 'switch_backlight', value: true }] },
+];
+const extraStatus = { d3: [{ code: 'switch', value: false }, { code: 'cur_power', value: 0 }] };
+let cloudTimers = [], timerSeq = 0, timerForbid = false, v1Forbid = false, lastDeleteBody = '', v1Timers = [];
+const tuyaLog = [];
+// --- fake posrednik v2 ---
+let pcs = new Set(), pcCmds = [], pcResults = {}, cmdSeq = 0, pcOnline = true, uploads = [];
+const files = { f1: { body: '%PDF račun', name: 'Račun struja.pdf', type: 'application/pdf' }, f2: { body: 'JPEGDATA', name: 'ekran.jpg', type: 'image/jpeg' } };
+function binRes(body, name, type) { return { ok: true, status: 200, headers: { get: k => ({ 'x-file-name': encodeURIComponent(name), 'x-file-type': type })[k.toLowerCase()] || null }, blob: async () => new Blob([body], { type }), json: async () => ({}) }; }
+function fakeAgent(c) {
+  const a = c.args || {};
+  if (c.type === 'status') return { ok: true, data: { name: 'STARO-PC', os: 'Windows 7', cpu: 12, memUsed: 3.2 * 1073741824, memTotal: 8 * 1073741824, diskFree: 120 * 1073741824, diskTotal: 500 * 1073741824, uptime: 3 * 3600 + 20 * 60, agent: 1 } };
+  if (c.type === 'power' || c.type === 'media') return { ok: true, data: { action: a.action } };
+  if (c.type === 'music') return { ok: true, data: { tracks: 42 } };
+  if (c.type === 'open') return a.target === 'nesto cudno' ? { ok: false, error: 'ne znam otvoriti "nesto cudno"' } : { ok: true, data: { opened: a.target, kind: 'program' } };
+  if (c.type === 'find') return { ok: true, data: { items: a.name === 'racun struja' ? [{ name: 'Račun struja.pdf', path: 'C:\\D\\Račun struja.pdf', size: 10 }] : a.name === 'slika' ? [{ name: 'slika1.jpg', path: 'C:\\P\\slika1.jpg', size: 5 }, { name: 'slika2.jpg', path: 'C:\\P\\slika2.jpg', size: 6 }] : [] } };
+  if (c.type === 'send_file') return { ok: true, data: { fileId: 'f1', name: 'Račun struja.pdf', size: 10, type: 'application/pdf' } };
+  if (c.type === 'screenshot') return { ok: true, data: { fileId: 'f2', name: 'ekran.jpg', size: 8, type: 'image/jpeg' } };
+  if (c.type === 'list') return { ok: true, data: a.folder ? { path: 'C:\\Users\\J\\Documents', parent: '', items: [{ name: 'Računi', path: 'C:\\Users\\J\\Documents\\Računi', dir: true }, { name: 'Račun struja.pdf', path: 'C:\\D\\Račun struja.pdf', dir: false, size: 10 }], total: 2 } : { path: '', roots: true, items: [{ name: 'dokumenti', path: 'C:\\Users\\J\\Documents', dir: true }] } };
+  return { ok: false, error: 'nepoznato' };
+}
+let srvVersion = 4, oldWorker = false, honSecrets = true, srvTimers = [], honCalls = [], badSigns = 0;
+let ac = { mac: 'aa-bb', type: 'AC', name: 'Klima dnevni', model: 'AS71PEPHRA', limits: { min: 16, max: 30, modes: ['0', '1', '2', '4', '6'] }, state: { online: true, on: false, mode: 4, temp: 21, room: 19.5, fan: 3 } };
+function worker(url, opts) {
+  const u = new URL(url), method = opts.method || 'GET';
+  const body = opts.body == null ? '' : typeof opts.body === 'string' ? opts.body : Buffer.from(opts.body.buffer ? opts.body.buffer.slice(opts.body.byteOffset, opts.body.byteOffset + opts.body.byteLength) : opts.body);
+  if (oldWorker) return res({ success: false, code: 400, msg: 'bad X-Tuya-Base' }, 400);
+  const h = opts.headers || {};
+  const expect = nodeCrypto.createHmac('sha256', SECRET).update([h['x-jarvis-t'], method, u.pathname + u.search, nodeCrypto.createHash('sha256').update(body).digest('hex')].join('\n')).digest('hex').toUpperCase();
+  if (h['x-jarvis-sign'] !== expect) { badSigns++; return res({ success: false, msg: 'neispravan potpis' }, 401); }
+  const b = body && typeof body === 'string' ? JSON.parse(body) : null;
+  if (u.pathname === '/jarvis/ping') return res({ success: true, result: { version: srvVersion, kv: true, tuya: true, hon: honSecrets, cron: Date.now() - 4 * 60000 } });
+  if (u.pathname === '/jarvis/timers') {
+    if (method === 'POST') { srvTimers.push(b); return res({ success: true, result: true }); }
+    if (method === 'DELETE') { const ids = u.searchParams.get('id').split(','); srvTimers = srvTimers.filter(t => !ids.includes(t.id)); return res({ success: true, result: true }); }
+    return res({ success: true, result: { timers: srvTimers, log: [{ t: Date.now() - 60000, label: 'Svjetlo kuhinja', ok: true, msg: '' }] } });
+  }
+  if (u.pathname === '/jarvis/pc/pair') { pcs.add(b.name); return res({ success: true, result: { code: 'ABCD-EF23' } }); }
+  if (u.pathname === '/jarvis/pc' && method === 'DELETE') { pcs.delete(u.searchParams.get('name')); return res({ success: true, result: true }); }
+  if (u.pathname === '/jarvis/pc/cmd') {
+    if (!pcs.has(b.pc)) return res({ success: false, msg: `računalo "${b.pc}" nije povezano` });
+    const id = 'c' + (++cmdSeq); pcCmds.push({ id, ...b });
+    if (pcOnline) pcResults[id] = fakeAgent(b);
+    return res({ success: true, result: { id } });
+  }
+  if (u.pathname === '/jarvis/pc/result') { const r = pcResults[u.searchParams.get('id')]; return res({ success: true, result: r ? { done: true, ...r } : { done: false } }); }
+  if (u.pathname === '/jarvis/pc/upload') {
+    const name = decodeURIComponent(h['x-file-name']); uploads.push({ name, body, pc: u.searchParams.get('pc') });
+    const cmdId = 'c' + (++cmdSeq); pcResults[cmdId] = { ok: true, data: { path: 'C:\\Users\\J\\Downloads\\Jarvis\\' + name, size: body.length } };
+    return res({ success: true, result: { fileId: 'up' + uploads.length, cmdId } });
+  }
+  if (u.pathname === '/jarvis/pc/file') { const f = files[u.searchParams.get('id')]; return f ? binRes(f.body, f.name, f.type) : res({ success: false, msg: 'nema' }, 404); }
+  if (u.pathname === '/jarvis/hon/devices') return res({ success: true, result: [JSON.parse(JSON.stringify(ac)), { mac: 'wm', type: 'WM', name: 'Perilica' }] });
+  if (u.pathname === '/jarvis/hon/set') {
+    honCalls.push(b);
+    if (b.temp != null && (b.temp < 16 || b.temp > 30)) return res({ success: false, msg: 'tempSel: vrijednost nije dopuštena' });
+    if (b.on === false) ac.state.on = false; else Object.assign(ac.state, { on: true }, b.mode != null ? { mode: b.mode } : {}, b.temp != null ? { temp: b.temp } : {}, b.fan != null ? { fan: b.fan } : {});
+    return res({ success: true, result: { ...ac.state } });
+  }
+  return res({ success: false, msg: 'nepoznata putanja' });
+} let badSign = 0, forbidDevices = false, corsBlock = false, tokenCount = 0;
+function sign(str) { return nodeCrypto.createHmac('sha256', SECRET).update(str).digest('hex').toUpperCase(); }
+function sortedPath(u) { const q = [...u.searchParams.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([k, v]) => `${k}=${v}`).join('&'); return u.pathname + (q ? '?' + q : ''); }
+function tuya(url, opts) {
+  const u = new URL(url), h = opts.headers || {}, body = opts.body || '';
+  const sts = [opts.method || 'GET', nodeCrypto.createHash('sha256').update(body).digest('hex'), '', sortedPath(u)].join('\n');
+  const expect = sign(h.client_id + (h.access_token || '') + h.t + sts);
+  tuyaLog.push({ method: opts.method, path: u.pathname + u.search, host: u.host, body: body ? JSON.parse(body) : null, okSign: h.sign === expect, base: h['X-Tuya-Base'] });
+  if (h.client_id !== ID || h.sign !== expect) { badSign++; return res({ success: false, code: 1004, msg: 'sign invalid' }); }
+  if (u.pathname === '/v1.0/token') { tokenCount++; return res({ success: true, result: { access_token: 'tok' + tokenCount, expire_time: 7200, uid: 'u' } }); }
+  if (h.access_token !== 'tok' + tokenCount) return res({ success: false, code: 1010, msg: 'token invalid' });
+  if (u.pathname === '/v1.0/iot-01/associated-users/devices') {
+    if (forbidDevices) return res({ success: false, code: 28841105, msg: 'No permissions. This project is not authorized to call this API' });
+    return res({ success: true, result: { devices: JSON.parse(JSON.stringify(devices)), has_more: false } });
+  }
+  if (u.pathname === '/v1.0/iot-03/devices/status') return res({ success: true, result: u.searchParams.get('device_ids').split(',').map(id => ({ id, status: extraStatus[id] || [] })) });
+  let m = /^\/v1\.0\/iot-03\/devices\/(\w+)\/status$/.exec(u.pathname);
+  if (m) { const d = devices.find(x => x.id === m[1]); return res({ success: true, result: d.status || extraStatus[d.id] }); }
+  m = /^\/v1\.0\/iot-03\/devices\/(\w+)\/commands$/.exec(u.pathname);
+  if (m) {
+    const d = devices.find(x => x.id === m[1]);
+    if (!d.online) return res({ success: false, code: 2001, msg: 'device is offline' });
+    for (const c of JSON.parse(body).commands) { const st = (d.status || extraStatus[d.id]).find(s => s.code === c.code); st.value = c.value; }
+    return res({ success: true, result: true });
+  }
+  m = /^\/v2\.0\/cloud\/timer\/device\/(\w+)(\/batch)?$/.exec(u.pathname);
+  if (m) {
+    if (timerForbid) return res({ success: false, code: 28841105, msg: 'No permissions. This project is not authorized to call this API' });
+    const id = m[1];
+    if ((opts.method || 'GET') === 'POST') { const b = JSON.parse(body); cloudTimers.push({ dev: id, timer_id: String(++timerSeq), ...b }); return res({ success: true, result: true }); }
+    if (opts.method === 'GET' || !opts.method) return res({ success: true, result: cloudTimers.filter(t => t.dev === id) });
+    if (opts.method === 'DELETE' && m[2]) { const ids = u.searchParams.get('timer_ids').split(','); lastDeleteBody = body; cloudTimers = cloudTimers.filter(t => !(t.dev === id && ids.includes(t.timer_id))); return res({ success: true, result: true }); }
+  }
+  m = /^\/v1\.0\/devices\/(\w+)\/timers(?:\/categories\/(\w+))?$/.exec(u.pathname);
+  if (m) {
+    if (v1Forbid) return res({ success: false, code: 1106, msg: 'permission deny' });
+    if (opts.method === 'POST') { const b = JSON.parse(body); v1Timers.push({ dev: m[1], ...b }); return res({ success: true, result: true }); }
+    if (opts.method === 'DELETE' && m[2]) { v1Timers = v1Timers.filter(x => !(x.dev === m[1] && x.category === m[2])); return res({ success: true, result: true }); }
+  }
+  return res({ success: false, code: 1108, msg: 'uri path invalid' });
+}
+const calls = []; let modelPlan = null;
+async function fakeFetch(url, opts = {}) {
+  url = String(url);
+  if (url.startsWith('https://proxy.example/jarvis/')) return worker(url, opts);
+  if (url.includes('tuyaeu.com') || url.startsWith('https://proxy.example')) {
+    if (corsBlock && !url.startsWith('https://proxy.example')) throw new TypeError('Failed to fetch');
+    if (url.startsWith('https://proxy.example')) url = opts.headers['X-Tuya-Base'] + url.slice('https://proxy.example'.length);
+    return tuya(url, opts);
+  }
+  if (!url.includes('generativelanguage')) throw new Error('Unexpected fetch ' + url);
+  const b = JSON.parse(opts.body);
+  const contents = b.contents || [];
+  let li = -1; contents.forEach((c, i) => { if (c.role === 'user' && (c.parts || []).some(p => p.text)) li = i; });
+  const lastUser = contents[li];
+  const fr = contents.slice(li + 1).flatMap(c => (c.parts || []).filter(p => p.functionResponse).map(p => p.functionResponse));
+  calls.push({ user: lastUser ? lastUser.parts.map(p => p.text || '').join('') : '', fr, tools: (b.tools || []).flatMap(t => t.functionDeclarations || []).map(f => f.name) });
+  const text = t => res({ candidates: [{ content: { parts: [{ text: t }] } }] });
+  if (modelPlan) { const step = modelPlan(fr); if (step) return res({ candidates: [{ content: { parts: [{ functionCall: step }] } }] }); }
+  return text(fr.length ? 'Gotovo: ' + JSON.stringify(fr[fr.length - 1].response).slice(0, 200) : 'U redu.');
+}
+const events = []; const speechQueue = [];
+class FakeSR { start() { setTimeout(() => { this.onstart && this.onstart();
+  if (speechQueue.length) { const r = [{ transcript: speechQueue.shift() }]; r.isFinal = true; this.onresult && this.onresult({ resultIndex: 0, results: [r] }); }
+  this.onend && this.onend(); }, 5); } stop() {} abort() {} }
+const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.github.io/jarvis/',
+  beforeParse(w) {
+    w.localStorage.setItem('jarvis_gemini_key', 'g'); w.localStorage.setItem('jarvis_tuya_id', ID); w.localStorage.setItem('jarvis_tuya_secret', SECRET); w.localStorage.setItem('jarvis_tuya_proxy', 'https://proxy.example'); w.localStorage.setItem('jarvis_boot_sequence', 'false'); w.localStorage.setItem('jarvis_lang', 'hr-HR');
+    Object.defineProperty(w, 'crypto', { value: nodeCrypto.webcrypto, configurable: true });
+    w.TextEncoder = TextEncoder;
+    w.fetch = fakeFetch; w.webkitSpeechRecognition = FakeSR;
+    w.SpeechSynthesisUtterance = function (t) { this.text = t; };
+    w.speechSynthesis = { getVoices: () => [], cancel() {}, speak(u) { events.push(u.text); setTimeout(() => u.onend && u.onend(), 5); } };
+  } });
+const w = dom.window, d = w.document, $ = id => d.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function waitFor(fn, l, ms = 4000) { const t = Date.now(); while (Date.now() - t < ms) { if (fn()) return true; await sleep(20); } console.log('TIMEOUT: ' + l); return false; }
+const click = el => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+const idle = () => $('stateLabel').textContent === 'STANDBY';
+const pass = (c, m) => console.log((c ? 'PASS' : 'FAIL') + ' — ' + m);
+const say = async (u) => { await waitFor(idle, 'idle'); speechQueue.push(u); click($('micBtn')); await sleep(80); await waitFor(() => idle() && !speechQueue.length, 'after ' + u); await sleep(200); await waitFor(idle, 'idle2'); };
+const lastSpeak = () => events[events.length - 1] || '';
+const dev = id => devices.find(x => x.id === id);
+const swOf = (id, code) => (dev(id).status || extraStatus[id]).find(s => s.code === code).value;
+const card = () => [...d.querySelectorAll('.card-util')].filter(c => c.textContent.includes('PAMETNA KUĆA')).pop();
+
+
+const lastCmd = () => [...tuyaLog].reverse().find(x => x.method === 'POST' && /commands$/.test(x.path));
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
+function nextAt(h, mi) { const d = new Date(); d.setSeconds(0, 0); d.setHours(h, mi); if (d <= new Date()) d.setDate(d.getDate() + 1); return d; }
+const timers = () => JSON.parse(w.localStorage.getItem('jarvis_tuya_timers') || '[]');
+
+
+const lastHon = () => honCalls[honCalls.length - 1];
+
+
+const lastCmd2 = () => pcCmds[pcCmds.length - 1];
+const lastAssistant = () => { const m = [...d.querySelectorAll('.msg-assistant .msg-text')]; return m.length ? m[m.length - 1].textContent : ''; };
+const cardBy = t => [...d.querySelectorAll('.card-util')].filter(c => c.querySelector('.card-header').textContent.includes(t)).pop();
+if (!w.Blob.prototype.arrayBuffer) w.Blob.prototype.arrayBuffer = function () { return new Promise(r => { const fr = new w.FileReader(); fr.onload = () => r(fr.result); fr.readAsArrayBuffer(this); }); };
+w.URL.createObjectURL = () => 'blob:x'; w.URL.revokeObjectURL = () => {};
+let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downloaded = this.download; };
+
+(async () => {
+  await sleep(3800);
+  console.log('--- 1. Dodavanje računala ---');
+  click($('settingsBtn')); await sleep(40);
+  pass($('versionLabel').textContent === 'Verzija 13.0', 'Verzija 13.0');
+  pass($('pcList').textContent.includes('Još nema povezanih računala'), 'Postavke: još nema računala');
+  $('pcNameInput').value = 'Staro'; click($('addPcBtn'));
+  await waitFor(() => $('pcStatus').textContent.includes('ABCD-EF23'), 'pair');
+  pass($('pcStatus').textContent.includes('ABCD-EF23') && $('pcStatus').textContent.includes('jarvis-pc.exe'), 'Kod za povezivanje i uputa');
+  $('pcNameInput').value = 'Radno'; click($('addPcBtn')); await waitFor(() => JSON.parse(w.localStorage.getItem('jarvis_pcs')).length === 2, 'pair2');
+  pass(d.querySelectorAll('#pcList .pc-set').length === 2, 'Dva računala na popisu');
+  const sel = d.querySelector('#pcList .pc-rd[data-i="0"]'); sel.value = 'rustdesk'; sel.dispatchEvent(new w.Event('change'));
+  pass(JSON.parse(w.localStorage.getItem('jarvis_pcs'))[0].rd === 'rustdesk', 'Daljinski ekran: RustDesk odabran za Staro');
+  srvVersion = 3;
+  $('pcNameInput').value = 'Treće'; click($('addPcBtn')); await waitFor(() => /v4/.test($('pcStatus').textContent), 'v3');
+  pass($('pcStatus').textContent.includes('zalijepi noviji kod (v4)'), 'Stari posrednik: traži v4');
+  srvVersion = 4;
+  click($('saveSettings')); await sleep(60);
+
+  console.log('--- 2. Naredbe ---');
+  await say('je li staro računalo upaljeno');
+  pass(lastCmd2().type === 'status' && lastCmd2().pc === 'Staro' && lastSpeak().startsWith('Računalo Staro je upaljeno (Windows 7). Procesor 12 %, memorija 3,2 od 8,0 GB, na disku C slobodno 120,0 GB, radi 3 h 20 min.'), 'Stanje računala (ime iz rečenice)');
+  await say('kako je radno računalo');
+  pass(lastCmd2().pc === 'Radno', 'Drugo računalo po imenu');
+  let n = pcCmds.length;
+  await say('ugasi staro računalo');
+  pass(pcCmds.length === n && lastSpeak().includes('Ugasiti računalo staro?'), 'Gašenje prvo pita');
+  await say('da');
+  pass(lastCmd2().type === 'power' && lastCmd2().args.action === 'shutdown' && lastSpeak().includes('30 sekundi'), '"da" → gasi za 30 s');
+  await say('otkaži gašenje staro računala');
+  pass(lastCmd2().args.action === 'cancel', 'Otkaži gašenje');
+  n = pcCmds.length;
+  await say('ugasi staro računalo za 10 minuta');
+  pass(pcCmds.length === n, 'Gašenje s vremenom: ne gasi odmah (ide AI modelu)');
+  await say('zaključaj staro računalo');
+  pass(lastCmd2().args.action === 'lock', 'Zaključaj');
+  await say('uspavaj staro računalo');
+  pass(lastCmd2().args.action === 'sleep', 'Uspavaj');
+  await say('pojačaj zvuk na starom računalu');
+  pass(lastCmd2().type === 'media' && lastCmd2().args.action === 'up' && lastCmd2().args.steps === 8, 'Pojačaj zvuk');
+  await say('stišaj jako zvuk na starom računalu');
+  pass(lastCmd2().args.action === 'down' && lastCmd2().args.steps === 15, 'Stišaj jako');
+  await say('ugasi glazbu na starom računalu');
+  pass(lastCmd2().type === 'media' && lastCmd2().args.action === 'play', '"ugasi glazbu" = pauza, ne gašenje računala');
+  await say('sljedeća pjesma na starom računalu');
+  pass(lastCmd2().args.action === 'next', 'Sljedeća pjesma');
+  await say('pusti glazbu na starom računalu');
+  pass(lastCmd2().type === 'music' && lastSpeak().includes('42 pjesme'), 'Pusti glazbu');
+  await say('otvori chrome na starom računalu');
+  pass(lastCmd2().type === 'open' && lastCmd2().args.target === 'chrome' && lastSpeak().includes('Otvoreno'), 'Otvori chrome');
+  await say('otvori nešto čudno na starom računalu');
+  pass(lastSpeak().includes('ne znam otvoriti'), 'Nepoznato: poruka s računala');
+
+  console.log('--- 3. Datoteke ---');
+  await say('pošalji mi račun struja sa starog računala');
+  await waitFor(() => cardBy('S RAČUNALA'), 'file card');
+  pass(lastCmd2().type === 'send_file' && cardBy('S RAČUNALA').textContent.includes('Račun struja.pdf'), '"pošalji mi račun struja s računala" → nađe i prenese na mobitel');
+  click([...cardBy('S RAČUNALA').querySelectorAll('.util-actions button')].find(b => b.textContent.includes('Spremi')));
+  pass(downloaded === 'Račun struja.pdf', 'Spremi na mobitel s pravim imenom');
+  await say('nađi slika na starom računalu');
+  await waitFor(() => cardBy('RAČUNALO · Staro') && cardBy('RAČUNALO · Staro').querySelectorAll('.pc-item').length === 2, 'list');
+  pass(lastSpeak().includes('Našao sam 2'), 'Više pogodaka: popis za dodir');
+  await say('pokaži dokumente sa starog računala');
+  await waitFor(() => cardBy('DOCUMENTS'), 'browse');
+  const br = cardBy('DOCUMENTS');
+  pass(br && br.querySelector('.pc-item').textContent.includes('📁') && br.textContent.includes('Račun struja.pdf'), 'Preglednik mapa: Dokumenti');
+  click([...br.querySelectorAll('.pc-item')].find(b => b.textContent.includes('Račun struja.pdf')));
+  await waitFor(() => lastCmd2().type === 'send_file', 'tap file'); await sleep(300);
+  pass(lastCmd2().type === 'send_file', 'Dodir datoteke → prijenos na mobitel');
+
+  console.log('--- 4. Mobitel → računalo ---');
+  await say('pošalji sliku na staro računalo');
+  const sc = cardBy('NA RAČUNALO');
+  pass(sc && [...sc.querySelectorAll('button')].some(b => b.textContent.includes('Odaberi datoteku')), 'Kartica za slanje s tipkom "Odaberi datoteku"');
+  const file = new w.File(['abc'], 'Slika 1.jpg', { type: 'image/jpeg' });
+  const origCreate = d.createElement.bind(d);
+  d.createElement = (tag) => { const el = origCreate(tag); if (tag === 'input') { el.click = () => { Object.defineProperty(el, 'files', { value: [file] }); el.dispatchEvent(new w.Event('change')); }; } return el; };
+  click([...sc.querySelectorAll('button')].find(b => b.textContent.includes('Odaberi datoteku')));
+  await waitFor(() => cardBy('NA RAČUNALO').textContent.includes('Spremljeno'), 'upload'); await sleep(100);
+  d.createElement = origCreate;
+  pass(uploads[0] && uploads[0].name === 'Slika 1.jpg' && uploads[0].pc === 'Staro' && String(uploads[0].body) === 'abc', 'Datoteka poslana (binarno, potpisano) i spremljena na računalu');
+  pass(badSigns === 0, 'Svi zahtjevi ispravno potpisani (i binarni)');
+
+  console.log('--- 5. Ekran i daljinski ---');
+  await say('pokaži ekran starog računala');
+  await waitFor(() => cardBy('EKRAN'), 'screen');
+  pass(cardBy('EKRAN') && cardBy('EKRAN').querySelector('img') && lastCmd2().type === 'screenshot', 'Slika ekrana u kartici');
+  await say('daljinski pristup starom računalu');
+  pass(lastSpeak().startsWith('Otvaram RustDesk'), 'Daljinski pristup: RustDesk');
+  let opened = null; w.open = (u) => { opened = u; };
+  const l = JSON.parse(w.localStorage.getItem('jarvis_pcs')); l[1].rd = 'crd'; w.localStorage.setItem('jarvis_pcs', JSON.stringify(l));
+  await say('spoji se na radno računalo');
+  pass(opened === 'https://remotedesktop.google.com/access', 'Daljinski pristup: Chrome Remote Desktop');
+
+  console.log('--- 6. Ugašeno računalo i AI alat ---');
+  pcOnline = false;
+  const t0 = Date.now();
+  await waitFor(idle, 'idle'); speechQueue.push('je li radno računalo upaljeno'); click($('micBtn'));
+  await waitFor(() => /ne javlja/.test(lastSpeak()), 'offline', 35000); await sleep(300); await waitFor(idle, 'idle');
+  pass(lastSpeak().includes('se ne javlja'), 'Ugašeno računalo: "se ne javlja" nakon čekanja');
+  pcOnline = true;
+  modelPlan = (fr) => fr.length === 0 ? { name: 'pc_control', args: { action: 'shutdown', pc: 'Staro' } } : null;
+  n = pcCmds.length;
+  await say('hej ugasi mi onaj stari kompić kad stigneš');
+  pass(pcCmds.length === n, 'AI alat: gašenje bez potvrde se ne izvršava');
+  modelPlan = (fr) => fr.length === 0 ? { name: 'pc_control', args: { action: 'open', pc: 'Staro', target: 'word' } } : null;
+  await say('treba mi word na kompiću');
+  pass(lastCmd2().type === 'open' && lastCmd2().args.target === 'word', 'AI alat: otvori word');
+  modelPlan = null;
+  n = calls.length;
+  await say('koliko košta dobro računalo');
+  pass(calls.length === n + 1 && $('stateLabel').textContent === 'STANDBY', '"računalo" u običnom pitanju više ne otvara kameru za dokument ("račun" ≠ "računalo")');
+  process.exit(0);
+})().catch(e => { console.error('TEST ERROR', e); process.exit(1); });

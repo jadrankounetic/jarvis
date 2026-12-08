@@ -221,6 +221,6 @@ const timers = () => JSON.parse(w.localStorage.getItem('jarvis_tuya_timers') || 
   await say('upali svjetlo u kuhinji');
   pass(swOf('d1', 'switch_1') === true && timers().length === 0, '"upali svjetlo u kuhinji" (riječ "u" bez vremena) → odmah');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 12.1', 'Verzija 12.1');
+  pass($('versionLabel').textContent === 'Verzija 13.0', 'Verzija 13.0');
   process.exit(0);
 })().catch(e => { console.error('TEST ERROR', e); process.exit(1); });

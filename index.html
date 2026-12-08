@@ -344,6 +344,13 @@
   .sh-sw.on { color: var(--gold); border-color: var(--gold); background: rgba(var(--gold-rgb), 0.12); }
   .sh-sw.armed { color: var(--red); border-color: var(--red); }
   .sh-sw:disabled { opacity: 0.4; cursor: not-allowed; }
+  .pc-item { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 8px 6px; background: transparent; border: none; border-bottom: 1px solid var(--border); color: var(--text); font-family: inherit; font-size: 13px; cursor: pointer; }
+  .pc-item:active { background: rgba(var(--accent-rgb), 0.12); }
+  .pc-item .pc-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pc-item .pc-s { color: var(--text-dim); font-size: 11px; flex-shrink: 0; }
+  .pc-set { border: 1px solid var(--border); border-radius: 3px; padding: 8px 10px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .pc-set-h { display: flex; justify-content: space-between; align-items: center; }
+  .pc-code { font-family: 'Orbitron', sans-serif; font-size: 20px; letter-spacing: 0.15em; color: var(--gold); }
   .sh-sub { color: var(--text-dim); font-size: 11px; margin-top: 2px; }
   .sh-sw.sh-mini { min-width: 34px; font-size: 13px; }
   .sh-tl { color: var(--text-dim); font-size: 10px; letter-spacing: 0.15em; padding: 10px 0 2px; }
@@ -1314,6 +1321,21 @@
       Glasom ili tekstom: "upali svjetlo u kuhinji", "ugasi utičnicu", "ugasi sve", "je li bojler upaljen", "pokaži uređaje". Grijanje, bojler, aparati, brave i "upali sve" pale se tek nakon tvog "da"; na kartici takav prekidač treba dodirnuti dvaput.
     </div>
 
+    <h3>Računala (Jarvis PC)</h3>
+    <div id="pcList"></div>
+    <div class="field">
+      <label>Dodaj računalo</label>
+      <input type="text" id="pcNameInput" autocomplete="off" placeholder="ime, npr. Staro ili Radno">
+    </div>
+    <div class="btn-row" style="margin-top:0;">
+      <button class="btn btn-secondary" type="button" id="addPcBtn">Dodaj računalo</button>
+    </div>
+    <div class="field-hint" id="pcStatus" style="margin-top:6px;"></div>
+    <div class="info-note">
+      Na računalo kopiraj <b>jarvis-pc.exe</b> i <b>jarvis-pc.json</b> (u istu mapu), pokreni exe i upiši kod koji ti Jarvis pokaže. Radi na Windowsu 7, 10 i 11 (64-bitnom), ide preko posrednika — na ruteru ništa ne treba otvarati.
+      Glasom ili tekstom: "je li računalo upaljeno", "ugasi računalo", "uspavaj / zaključaj računalo", "pojačaj zvuk na računalu", "pusti glazbu na računalu", "otvori chrome na računalu", "pokaži ekran računala", "pokaži dokumente s računala", "pošalji mi račun struja s računala", "pošalji sliku na računalo", "daljinski pristup računalu". Ako imaš dva računala, reci i ime ("ugasi staro računalo").
+    </div>
+
     <h3>Expenses</h3>
     <div id="expensesSummary" class="usage-table"></div>
     <div id="expensesList" class="reminders-list"></div>
@@ -1502,7 +1524,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '12.1';
+  const JARVIS_VERSION = '13.0';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -1924,6 +1946,20 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
       name: 'climate_status',
       description: "Current state of the user's Haier air conditioner(s): on/off, mode, target temperature, room temperature.",
       input_schema: { type: 'object', properties: {} }
+    },
+    {
+      name: 'pc_control',
+      description: "Control the user's home Windows computers through the Jarvis PC program: status (on? CPU, memory, disk), shutdown/restart (only after the user confirms), cancel_shutdown, sleep, lock, volume, media keys, play music, open a program/folder/web address, screenshot (shown as a card), find a file (shown as a card the user taps to bring the file to the phone), list a folder.",
+      input_schema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['status', 'shutdown', 'restart', 'cancel_shutdown', 'sleep', 'lock', 'volume_up', 'volume_down', 'mute', 'play_pause', 'next_track', 'previous_track', 'play_music', 'open', 'screenshot', 'find_file', 'list_folder'] },
+          pc: { type: 'string', description: 'Computer name, if the user has several.' },
+          target: { type: 'string', description: 'For open: program name (chrome, word, notepad…), folder (dokumenti, slike…) or https address. For find_file: part of the file name. For list_folder: folder name.' },
+          confirmed: { type: 'boolean', description: 'Only true after the user said yes to shutdown/restart.' }
+        },
+        required: ['action']
+      }
     },
     {
       name: 'smart_home_timers',
@@ -5419,10 +5455,10 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (!url) { const m = text.match(/https?:\/\/\S+/); if (m) url = m[0]; }
     const title = String(meta.title || '').trim(); const f = files[0];
     try {
-      if (f && /^image\//.test(f.type)) sharedItem = { kind: 'image', base64: await blobToJpegBase64(f.blob), mime: 'image/jpeg', name: f.name, title, text, url };
+      if (f && /^image\//.test(f.type)) sharedItem = { kind: 'image', base64: await blobToJpegBase64(f.blob), mime: 'image/jpeg', name: f.name, title, text, url, file: new File([f.blob], f.name || 'slika.jpg', { type: f.type }) };
       else if (f && f.type === 'application/pdf') {
         if (f.blob.size > 15e6) throw new Error('PDF je prevelik (najviše 15 MB).');
-        sharedItem = { kind: 'pdf', base64: await blobToBase64(f.blob), mime: 'application/pdf', name: f.name, title, text, url };
+        sharedItem = { kind: 'pdf', base64: await blobToBase64(f.blob), mime: 'application/pdf', name: f.name, title, text, url, file: new File([f.blob], f.name || 'dokument.pdf', { type: 'application/pdf' }) };
       } else if (f && /^text\//.test(f.type)) sharedItem = { kind: 'text', text: (await f.blob.text()).slice(0, 20000), title: title || f.name, url };
       else if (f) throw new Error(`Ne znam otvoriti datoteku vrste "${f.type || 'nepoznato'}".`);
       else sharedItem = { kind: 'text', text, title, url };
@@ -5453,6 +5489,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
          { label: 'Na popis', onClick: () => sharedToShopping(L()) },
          { label: 'U kalendar', onClick: () => sharedAsk('Iz ovog sadržaja napravi događaj u mom kalendaru (alat create_calendar_event). Ako nema jasnog datuma i vremena, pitaj me.', '📥 U kalendar', L()) },
          { label: 'Kao ideju', onClick: () => sharedToIdea(L()) }];
+    if ((s.kind === 'image' || s.kind === 'pdf') && loadPcs().length) buttons.push({ label: '💻 Na računalo', onClick: () => { const f = sharedAsFile(s); if (f) renderPcSendCard(pcPick(''), f); } });
     utilCard(null, s.source === 'gallery' ? 'IZ GALERIJE' : 'PODIJELJENO', body, buttons, s.source === 'gallery' ? '🖼' : '📥');
     if (s.source === 'gallery') return; // the gallery flow speaks its own question
     addMessage('assistant', s.kind === 'image' ? 'Primio sam sliku. Što da napravim s njom?' : s.kind === 'pdf' ? 'Primio sam PDF. Što da napravim s njim?'
@@ -6988,7 +7025,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     in: { label: 'Indija', url: 'https://openapi.tuyain.com' },
     cn: { label: 'Kina', url: 'https://openapi.tuyacn.com' },
   };
-  const TUYA_STORE_KEYS = ['jarvis_tuya_id', 'jarvis_tuya_secret', 'jarvis_tuya_region', 'jarvis_tuya_proxy', 'jarvis_tuya_devices', 'jarvis_tuya_timers', 'jarvis_proxy_info', 'jarvis_hon_devices'];
+  const TUYA_STORE_KEYS = ['jarvis_tuya_id', 'jarvis_tuya_secret', 'jarvis_tuya_region', 'jarvis_tuya_proxy', 'jarvis_tuya_devices', 'jarvis_tuya_timers', 'jarvis_proxy_info', 'jarvis_hon_devices', 'jarvis_pcs'];
   // Turning these ON asks first ("da" / "ne"); switching off never asks.
   const TUYA_RISKY = /grij|bojler|\bpec\b|radijator|klima|brava|vrat|garaz|kapij|pump|perilic|susilic|stednjak|pecnic|kuhal|glacal|pegl|heater|boiler|lock|gate/;
   let tuyaToken = null; // { token, until }
@@ -7758,6 +7795,303 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     try { const r = await jarvisApi('GET', '/jarvis/timers'); serverLog = (r && r.log) || []; } catch {}
   }
 
+  // ---------- Računala: program "Jarvis PC" na kućnim računalima (preko posrednika) ----------
+  // Jarvis → posrednik (naredba u redu čekanja) → Jarvis PC je preuzme za par sekundi → odgovor natrag.
+  const PCS = 'jarvis_pcs'; // [{ name, rd: 'none'|'rustdesk'|'crd', rdId }]
+  const PC_WORD = /\b(racunal\w*|kompjuter\w*|pc|pc-?u|pc-?a)\b/;
+  function loadPcs() { try { return JSON.parse(localStorage.getItem(PCS) || '[]'); } catch { return []; } }
+  function savePcs(l) { try { localStorage.setItem(PCS, JSON.stringify(l)); } catch {} }
+  function pcReady() { const i = serverInfo(); return !!(i && i.version >= 4 && i.kv && proxyBase() && loadPcs().length); }
+  async function jarvisRaw(method, path, bytes, extra) { // binary request/response (files)
+    const c = tuyaCfg(), base = proxyBase();
+    if (!base || !c.secret) throw new Error('Posrednik nije podešen (Settings → Pametna kuća).');
+    const t = String(Date.now());
+    const digest = tuyaHex(await crypto.subtle.digest('SHA-256', bytes || new Uint8Array(0)));
+    const headers = { 'x-jarvis-t': t, 'x-jarvis-sign': await tuyaHmac(c.secret, [t, method, path, digest].join('\n')), ...(extra || {}) };
+    try { return await fetch(base + path, { method, headers, body: bytes && bytes.byteLength ? bytes : undefined }); }
+    catch (e) { throw new Error(`Posrednik se ne javlja (${e.message}).`); }
+  }
+  function pcPick(text) {
+    const list = loadPcs();
+    if (!list.length) return null;
+    if (list.length === 1 || !text) return list[0];
+    const f = tuyaFind(text, list.map(p => ({ id: p.name, name: p.name, sw: [] })));
+    return f && f.device ? list.find(p => p.name === f.device.id) : list[0];
+  }
+  const pcLabel = pc => `Računalo ${pc.name}`;
+  // Send a command and wait for the answer (the PC asks every 2–6 s).
+  async function pcCmd(pc, type, args, timeoutMs) {
+    const { id } = await jarvisApi('POST', '/jarvis/pc/cmd', { pc: pc.name, type, args: args || {} });
+    const end = Date.now() + (timeoutMs || 25000);
+    while (Date.now() < end) {
+      await new Promise(r => setTimeout(r, 1500));
+      const r = await jarvisApi('GET', '/jarvis/pc/result?id=' + id);
+      if (r && r.done) { if (!r.ok) throw new Error(`${pcLabel(pc)}: ${r.error}`); return r.data; }
+    }
+    throw new Error(`${pcLabel(pc)} se ne javlja — ugašeno je, nema interneta ili Jarvis PC na njemu ne radi.`);
+  }
+  const gb = b => (b / 1073741824).toFixed(1).replace('.', ',');
+  function uptimeText(sec) { const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60); return h >= 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : h ? `${h} h ${m} min` : `${m} min`; }
+  function pcStatusText(pc, s) {
+    return `${pcLabel(pc)} je upaljeno (${s.os}). Procesor ${s.cpu} %, memorija ${gb(s.memUsed)} od ${gb(s.memTotal)} GB`
+      + (s.diskTotal ? `, na disku C slobodno ${gb(s.diskFree)} GB` : '') + `, radi ${uptimeText(s.uptime)}.`;
+  }
+  // ---- files PC → phone ----
+  async function pcFetchFile(fileId) {
+    const r = await jarvisRaw('GET', '/jarvis/pc/file?id=' + encodeURIComponent(fileId));
+    if (!r.ok) { let m = `HTTP ${r.status}`; try { m = (await r.json()).msg || m; } catch {} throw new Error(m); }
+    const blob = await r.blob();
+    const name = decodeURIComponent(r.headers.get('x-file-name') || 'datoteka');
+    return new File([blob], name, { type: r.headers.get('x-file-type') || blob.type || 'application/octet-stream' });
+  }
+  function fileSize(n) { return n >= 1048576 ? `${(n / 1048576).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(n / 1024))} kB`; }
+  function renderPcFileCard(pc, file) {
+    const url = URL.createObjectURL(file);
+    let body = utilRow('Datoteka', file.name) + utilRow('Veličina', fileSize(file.size)) + utilRow('S računala', pc.name);
+    if (/^image\//.test(file.type)) body = `<img src="${url}" alt="${escapeHtml(file.name)}" style="width:100%;max-height:320px;object-fit:contain;background:#000;display:block;margin-bottom:6px;">` + body;
+    const buttons = [
+      { label: '💾 Spremi', cls: 'util-save', onClick: () => downloadFile(file) },
+      { label: '📤 Podijeli', onClick: async () => { try { if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: file.name }); else downloadFile(file); } catch {} } },
+      { label: 'Otvori', onClick: () => window.open(url, '_blank', 'noopener') },
+    ];
+    utilCard(null, 'S RAČUNALA', body, buttons, '💻');
+  }
+  async function pcGetFile(pc, path) {
+    const d = await pcCmd(pc, 'send_file', { path }, 60000);
+    const f = await pcFetchFile(d.fileId);
+    renderPcFileCard(pc, f);
+    return f;
+  }
+  // File browser: roots → folders → tap a file to bring it to the phone.
+  let pcBrowser = null; // { card, pc, path, parent, items }
+  function renderPcBrowser(msg) {
+    const b = pcBrowser;
+    let body = msg ? `<div class="util-done">${escapeHtml(msg)}</div>` : '';
+    body += b.items.length ? b.items.map((it, i) => `<button type="button" class="pc-item" data-i="${i}"><span>${it.dir ? '📁' : /\.(jpe?g|png|gif|webp|bmp)$/i.test(it.name) ? '🖼' : '📄'}</span><span class="pc-n">${escapeHtml(it.name)}</span><span class="pc-s">${it.dir ? '' : fileSize(it.size || 0)}</span></button>`).join('')
+      : '<div class="util-done">Prazno.</div>';
+    if (b.total > b.items.length) body += `<div class="util-done">Prikazano ${b.items.length} od ${b.total}.</div>`;
+    const title = `RAČUNALO · ${b.pc.name}${b.path ? ' · ' + b.path.split(/[\\/]/).pop().toUpperCase() : ''}`;
+    const buttons = [];
+    if (b.path) buttons.push({ label: '⬆ Gore', onClick: () => pcBrowse(b.pc, b.parent || '') });
+    buttons.push({ label: 'Zatvori', cls: 'util-cancel', onClick: () => { b.card.remove(); pcBrowser = null; } });
+    b.card = utilCard(b.card, escapeHtml(title), body, buttons, '💻');
+    b.card.querySelectorAll('.pc-item').forEach(el => el.addEventListener('click', async () => {
+      const it = b.items[+el.dataset.i];
+      if (it.dir) { pcBrowse(b.pc, it.path); return; }
+      renderPcBrowser(`Prenosim ${it.name}…`);
+      try { await pcGetFile(b.pc, it.path); renderPcBrowser(); } catch (e) { renderPcBrowser('✕ ' + e.message); }
+    }));
+  }
+  async function pcBrowse(pc, folder) {
+    if (!pcBrowser || pcBrowser.pc.name !== pc.name) pcBrowser = { card: pcBrowser && pcBrowser.card, pc, path: '', parent: '', items: [], total: 0 };
+    renderPcBrowser('Učitavam…');
+    try {
+      const d = await pcCmd(pc, 'list', { folder: folder || '' }, 25000);
+      Object.assign(pcBrowser, { path: d.roots ? '' : d.path, parent: d.parent || '', items: d.items || [], total: d.total || (d.items || []).length });
+      renderPcBrowser();
+    } catch (e) { renderPcBrowser('✕ ' + e.message); }
+  }
+  // ---- files phone → PC ----
+  async function pcSendBlob(pc, file, open) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.byteLength > 20 * 1048576) throw new Error('Datoteka je veća od 20 MB.');
+    const r = await jarvisRaw('POST', `/jarvis/pc/upload?pc=${encodeURIComponent(pc.name)}${open ? '&open=1' : ''}`, bytes,
+      { 'Content-Type': 'application/octet-stream', 'x-file-name': encodeURIComponent(file.name || 'datoteka'), 'x-file-type': file.type || '' });
+    let j; try { j = await r.json(); } catch { throw new Error(`Posrednik je vratio neočekivan odgovor (HTTP ${r.status}).`); }
+    if (!j.success) throw new Error(j.msg || 'Slanje nije uspjelo.');
+    const end = Date.now() + 60000;
+    while (Date.now() < end) {
+      await new Promise(res => setTimeout(res, 1500));
+      const x = await jarvisApi('GET', '/jarvis/pc/result?id=' + j.result.cmdId);
+      if (x && x.done) { if (!x.ok) throw new Error(x.error); return x.data; }
+    }
+    throw new Error(`${pcLabel(pc)} još nije preuzelo datoteku — preuzet će je kad se javi (čuva se 24 h).`);
+  }
+  function sharedAsFile(s) {
+    if (!s) return null;
+    if (s.file) return s.file;
+    if (!s.base64) return null;
+    const bin = Uint8Array.from(atob(s.base64), ch => ch.charCodeAt(0));
+    return new File([bin], s.name || (s.kind === 'pdf' ? 'dokument.pdf' : 'slika.jpg'), { type: s.mime || 'application/octet-stream' });
+  }
+  function renderPcSendCard(pc, preset) {
+    let card = null;
+    const send = async (file) => {
+      card = utilCard(card, `NA RAČUNALO · ${escapeHtml(pc.name)}`, `<div class="util-done">Šaljem ${escapeHtml(file.name)} (${fileSize(file.size)})…</div>`, [], '💻');
+      try {
+        const d = await pcSendBlob(pc, file, false);
+        card = utilCard(card, `NA RAČUNALO · ${escapeHtml(pc.name)}`, utilRow('Spremljeno', d.path) + utilRow('Veličina', fileSize(d.size)), [], '💻');
+        const msg = `Poslano na ${pcLabel(pc).toLowerCase()}: ${file.name}, u mapi Preuzimanja\\Jarvis.`;
+        addMessage('assistant', msg); speak(msg, currentLang()).catch(() => {});
+      } catch (e) { card = utilCard(card, `NA RAČUNALO · ${escapeHtml(pc.name)}`, `<div class="util-problem">✕ ${escapeHtml(e.message)}</div>`, [], '💻'); }
+    };
+    const pick = () => {
+      const inp = document.createElement('input'); inp.type = 'file';
+      inp.addEventListener('change', () => { if (inp.files && inp.files[0]) send(inp.files[0]); });
+      inp.click();
+    };
+    const buttons = [{ label: '📎 Odaberi datoteku', cls: 'util-save', onClick: pick }];
+    if (preset) buttons.unshift({ label: `Pošalji ${preset.name.length > 18 ? 'zadnju' : '"' + preset.name + '"'}`, onClick: () => send(preset) });
+    card = utilCard(null, `NA RAČUNALO · ${escapeHtml(pc.name)}`, '<div class="util-done">Datoteka se sprema u Preuzimanja\\Jarvis na računalu (najviše 20 MB).</div>', buttons, '💻');
+  }
+  // ---- screen ----
+  async function pcScreenshot(pc) {
+    const d = await pcCmd(pc, 'screenshot', {}, 45000);
+    const f = await pcFetchFile(d.fileId);
+    const url = URL.createObjectURL(f);
+    utilCard(null, `EKRAN · ${escapeHtml(pc.name)}`, `<img src="${url}" alt="Ekran računala" style="width:100%;display:block;background:#000;">`, [
+      { label: '↻ Ponovno', onClick: () => smartBusy(null, async () => { await pcScreenshot(pc); return ''; }, currentLang()) },
+      { label: '💾 Spremi', onClick: () => downloadFile(f) },
+      { label: '🖥 Daljinski', onClick: () => pcRemote(pc) },
+    ], '🖥');
+  }
+  function pcRemote(pc) { // option 3: full remote screen in RustDesk or Chrome Remote Desktop
+    if (pc.rd === 'crd') { window.open('https://remotedesktop.google.com/access', '_blank', 'noopener'); return 'Otvaram Chrome Remote Desktop.'; }
+    if (pc.rd === 'rustdesk') {
+      const fallback = encodeURIComponent('https://play.google.com/store/apps/details?id=com.carriez.flutter_hbb');
+      location.href = `intent://#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=com.carriez.flutter_hbb;S.browser_fallback_url=${fallback};end`;
+      return `Otvaram RustDesk${pc.rdId ? ` — ID računala ${pc.rdId}` : ''}.`;
+    }
+    return `Za ${pcLabel(pc).toLowerCase()} nije odabran daljinski pristup — Settings → Računala.`;
+  }
+  // ---- voice ----
+  function matchPcIntent(t) {
+    if (!loadPcs().length) return null;
+    const x = normText(t).replace(/[.!?]+$/, '').trim();
+    if (!PC_WORD.test(x)) return null;
+    const pc = pcPick(x.replace(PC_WORD, ' '));
+    let m;
+    if (/\b(otkazi|prekini|zaustavi|ponisti)\b.*\b(gasenj\w*|restart\w*|iskljucivanj\w*)\b/.test(x)) return { pc, a: 'power', act: 'cancel' };
+    if (/\b(ugasi|iskljuci|zaustavi)\b.*\b(glazb\w*|muzik\w*|pjesm\w*)\b/.test(x)) return { pc, a: 'media', act: 'play' };
+    const timed = TIME_HINT.test(x.replace(/\bza\b(?!\s+\d|\s+(pola|sat|jedan|dva|tri|pet|deset))/g, ' '));
+    if (/\b(ugasi|iskljuci|gasi)\b/.test(x) && !/\bzvuk\w*\b/.test(x)) return timed ? null : { pc, a: 'power', act: 'shutdown', confirm: true };
+    if (/\b(restart\w*|resetiraj|ponovno pokreni|ponovo pokreni)\b/.test(x)) return timed ? null : { pc, a: 'power', act: 'restart', confirm: true };
+    if (/\b(uspavaj|spavanj\w*|sleep)\b/.test(x)) return { pc, a: 'power', act: 'sleep' };
+    if (/\bzakljucaj\b/.test(x)) return { pc, a: 'power', act: 'lock' };
+    if (/\b(utisaj|mute|bez zvuka)\b|iskljuci zvuk/.test(x)) return { pc, a: 'media', act: 'mute' };
+    if (/\b(pojacaj|glasnije)\b/.test(x)) return { pc, a: 'media', act: 'up', steps: /\bjako|puno|dosta\b/.test(x) ? 15 : 8 };
+    if (/\b(stisaj|tise|smanji (zvuk|glasnocu))\b/.test(x)) return { pc, a: 'media', act: 'down', steps: /\bjako|puno|dosta\b/.test(x) ? 15 : 8 };
+    if (/\b(sljedec\w*|iduc\w*|preskoci)\b.*\b(pjesm\w*|stvar)\b/.test(x)) return { pc, a: 'media', act: 'next' };
+    if (/\b(prethodn\w*)\b.*\b(pjesm\w*)\b/.test(x)) return { pc, a: 'media', act: 'prev' };
+    if (/\b(pauziraj|pauza|zaustavi glazbu|nastavi glazbu)\b/.test(x)) return { pc, a: 'media', act: 'play' };
+    if (/\b(pusti|sviraj|stavi)\b.*\b(glazb\w*|muzik\w*|pjesm\w*)\b/.test(x)) return { pc, a: 'music' };
+    if (/\b(ekran|zaslon)\w*\b/.test(x) && /\b(daljinsk\w*|upravljaj|preuzmi)\b/.test(x)) return { pc, a: 'remote' };
+    if (/\b(daljinsk\w* (pristup|upravljanj\w*)|spoji se na)\b/.test(x)) return { pc, a: 'remote' };
+    if (/\b(ekran|zaslon)\w*\b/.test(x)) return { pc, a: 'screenshot' };
+    if (/\b(je li|jel|da li je|dali je|kako je|stanje|opterecen\w*|status)\b/.test(x)) return { pc, a: 'status' };
+    if (/\bposalji\b.*\bna (\w+ ){0,2}(racunal\w*|kompjuter\w*|pc)\b/.test(x)) return { pc, a: 'send' };
+    if ((m = /\b(?:posalji|daj|nadi|pronadi|trazi|potrazi|donesi)\s+(?:mi\s+)?(?:datoteku|dokument|sliku|fajl|file)?\s*(.+?)\s+(?:s|sa|na|iz)\s+(?:\w+\s+){0,2}(?:racunal\w*|kompjuter\w*|pc\w*)\b/.exec(x))) {
+      const what = m[1].replace(/\b(mi|datoteku|dokument|fajl)\b/g, ' ').trim();
+      if (what) return { pc, a: 'find', what };
+    }
+    if (/\b(datotek\w*|map\w*|dokument\w*|slik\w*|preuzimanj\w*|radn\w* povrsin\w*)\b/.test(x) && /\b(pokazi|prikazi|otvori|pregledaj|sto ima)\b/.test(x) && /\b(s|sa|na|iz)\b/.test(x)) {
+      const folder = /dokument/.test(x) ? 'dokumenti' : /slik|fotograf/.test(x) ? 'slike' : /preuzimanj|download/.test(x) ? 'preuzimanja' : /radn\w* povrsin|desktop/.test(x) ? 'radna površina' : /glazb/.test(x) ? 'glazba' : '';
+      return { pc, a: 'browse', folder };
+    }
+    if ((m = /^(?:otvori|pokreni|upali)\s+(?:mi\s+)?(.+?)\s+na\s+(?:\w+\s+){0,2}(?:racunal\w*|kompjuter\w*|pc\w*)/.exec(x))) return { pc, a: 'open', target: m[1] };
+    return null;
+  }
+  async function voicePc(userText, it, lang) {
+    const pc = it.pc;
+    if (!(serverInfo() && serverInfo().version >= 4)) { try { await refreshServerInfo(); } catch {} }
+    if (!(serverInfo() && serverInfo().version >= 4)) { await localReply(userText, 'Za računala treba posrednik v4 na Cloudflareu — zalijepi noviji kod posrednika.', lang); return; }
+    if (it.a === 'send') {
+      addMessage('user', userText);
+      const recent = sharedItem && Date.now() - (sharedItem.at || 0) < 30 * 60000 ? sharedAsFile(sharedItem) : null;
+      renderPcSendCard(pc, recent);
+      const reply = recent ? `Pošalji zadnju sliku ili odaberi datoteku za ${pcLabel(pc).toLowerCase()}.` : `Odaberi datoteku za ${pcLabel(pc).toLowerCase()}.`;
+      await localReply(userText, reply, lang, true);
+      return;
+    }
+    if (it.a === 'browse') { addMessage('user', userText); pcBrowse(pc, it.folder); await localReply(userText, `Otvaram datoteke s računala ${pc.name}.`, lang, true); return; }
+    if (it.a === 'remote') { await localReply(userText, pcRemote(pc), lang); return; }
+    if (it.confirm && !it.confirmed) {
+      setPendingConfirm((lg, tx) => voicePc(tx, { ...it, confirmed: true }, lg), (lg, tx) => localReply(tx, 'U redu, ništa.', lg));
+      await localReply(userText, `${it.act === 'restart' ? 'Ponovno pokrenuti' : 'Ugasiti'} ${pcLabel(pc).toLowerCase()}? Nespremljeni rad na njemu se gubi. Reci "da" ili "ne".`, lang);
+      return;
+    }
+    await smartBusy(userText, async () => {
+      switch (it.a) {
+        case 'status': return pcStatusText(pc, await pcCmd(pc, 'status'));
+        case 'power': {
+          await pcCmd(pc, 'power', { action: it.act });
+          return { shutdown: `${pcLabel(pc)} se gasi za 30 sekundi. Za prekid reci: otkaži gašenje računala.`, restart: `${pcLabel(pc)} se ponovno pokreće za 30 sekundi.`,
+            cancel: `Gašenje računala ${pc.name} je otkazano.`, sleep: `${pcLabel(pc)} ide na spavanje.`, lock: `${pcLabel(pc)} je zaključano.` }[it.act];
+        }
+        case 'media': await pcCmd(pc, 'media', { action: it.act, steps: it.steps }); return { up: 'Pojačao sam zvuk.', down: 'Stišao sam zvuk.', mute: 'Zvuk je utišan (ponovi za uključiti).', play: 'U redu.', next: 'Sljedeća pjesma.', prev: 'Prethodna pjesma.' }[it.act];
+        case 'music': { const d = await pcCmd(pc, 'music', {}); return `Puštam glazbu na računalu ${pc.name}${d.tracks ? ` (${d.tracks} ${plural(d.tracks, 'pjesma', 'pjesme', 'pjesama')}, nasumično)` : ''}.`; }
+        case 'open': { const d = await pcCmd(pc, 'open', { target: it.target }); return `Otvoreno na računalu ${pc.name}: ${d.kind === 'folder' ? d.opened.split(/[\\/]/).pop() : d.opened}.`; }
+        case 'screenshot': await pcScreenshot(pc); return `Evo ekrana računala ${pc.name}.`;
+        case 'find': {
+          const d = await pcCmd(pc, 'find', { name: it.what }, 35000);
+          const items = d.items || [];
+          if (!items.length) return `Na računalu ${pc.name} ne nalazim datoteku "${it.what}".`;
+          if (items.length === 1) { await pcGetFile(pc, items[0].path); return `Evo datoteke ${items[0].name} s računala ${pc.name}.`; }
+          pcBrowser = { card: pcBrowser && pcBrowser.card, pc, path: '', parent: '', items, total: items.length };
+          renderPcBrowser(`Pronađeno ${items.length} — dodirni datoteku:`);
+          return `Našao sam ${items.length} ${plural(items.length, 'datoteku', 'datoteke', 'datoteka')}. Dodirni onu koju želiš.`;
+        }
+      }
+      return '';
+    }, lang);
+  }
+  async function toolPc(input) {
+    if (!pcReady()) { try { await refreshServerInfo(); } catch {} if (!pcReady()) return 'No PC is connected (Settings → Računala; needs proxy v4 and the Jarvis PC program on the computer).'; }
+    const pc = pcPick(normText(input.pc || ''));
+    const a = input.action;
+    const map = { shutdown: ['power', 'shutdown'], restart: ['power', 'restart'], cancel_shutdown: ['power', 'cancel'], sleep: ['power', 'sleep'], lock: ['power', 'lock'],
+      volume_up: ['media', 'up'], volume_down: ['media', 'down'], mute: ['media', 'mute'], play_pause: ['media', 'play'], next_track: ['media', 'next'], previous_track: ['media', 'prev'] };
+    if ((a === 'shutdown' || a === 'restart') && !input.confirmed) return `NOT done: ask the user to confirm ${a} of computer ${pc.name} (unsaved work is lost); call again with confirmed: true only after they say yes.`;
+    if (map[a]) { await pcCmd(pc, map[a][0], { action: map[a][1], steps: 8 }); return `Done (${pc.name}: ${a}).`; }
+    if (a === 'status') return JSON.stringify(await pcCmd(pc, 'status'));
+    if (a === 'play_music') return 'Done: ' + JSON.stringify(await pcCmd(pc, 'music', {}));
+    if (a === 'open') return 'Done: ' + JSON.stringify(await pcCmd(pc, 'open', { target: input.target || '' }));
+    if (a === 'screenshot') { await pcScreenshot(pc); return 'Shown the screenshot to the user as a card.'; }
+    if (a === 'find_file') {
+      const d = await pcCmd(pc, 'find', { name: input.target || '' }, 35000);
+      const items = d.items || [];
+      if (items.length) { pcBrowser = { card: null, pc, path: '', parent: '', items, total: items.length }; renderPcBrowser('Dodirni datoteku da je preneseš na mobitel:'); }
+      return items.length ? `Found ${items.length}, shown as a card (user taps to fetch): ${items.slice(0, 10).map(i => i.name).join(', ')}` : 'Nothing found.';
+    }
+    if (a === 'list_folder') { await pcBrowse(pc, input.target || ''); return 'Shown the folder as a card.'; }
+    return 'Unknown action.';
+  }
+  // ---- settings ----
+  function renderPcSettings() {
+    const box = $('pcList'); if (!box) return;
+    const list = loadPcs();
+    box.innerHTML = list.length ? list.map((p, i) => `<div class="pc-set" data-i="${i}">
+        <div class="pc-set-h"><b>💻 ${escapeHtml(p.name)}</b><button type="button" class="reminder-delete pc-del" data-i="${i}" title="Ukloni">✕</button></div>
+        <label>Daljinski ekran</label>
+        <select class="pc-rd" data-i="${i}"><option value="none">— nije odabrano —</option><option value="rustdesk">RustDesk (radi i na Windowsu 7)</option><option value="crd">Chrome Remote Desktop (Windows 10/11)</option></select>
+        <input type="text" class="pc-rdid" data-i="${i}" placeholder="RustDesk ID (neobavezno)" value="${escapeHtml(p.rdId || '')}">
+      </div>`).join('') : '<div class="field-hint">Još nema povezanih računala.</div>';
+    box.querySelectorAll('.pc-rd').forEach(s => { s.value = list[+s.dataset.i].rd || 'none'; s.addEventListener('change', () => { const l = loadPcs(); l[+s.dataset.i].rd = s.value; savePcs(l); }); });
+    box.querySelectorAll('.pc-rdid').forEach(inp => inp.addEventListener('change', () => { const l = loadPcs(); l[+inp.dataset.i].rdId = inp.value.trim(); savePcs(l); }));
+    box.querySelectorAll('.pc-del').forEach(b => b.addEventListener('click', async () => {
+      const l = loadPcs(), p = l[+b.dataset.i];
+      if (!(await requirePassword(`Ukloniti računalo ${p.name}? Jarvis PC na njemu više neće primati naredbe.`))) return;
+      try { await jarvisApi('DELETE', '/jarvis/pc?name=' + encodeURIComponent(p.name)); } catch (e) { $('pcStatus').textContent = '✕ ' + e.message; }
+      savePcs(l.filter(x => x.name !== p.name)); renderPcSettings();
+    }));
+  }
+  async function addPc() {
+    const st = $('pcStatus'), name = $('pcNameInput').value.trim();
+    st.style.color = '';
+    if (!name) { st.textContent = 'Upiši ime računala, npr. Staro ili Radno.'; return; }
+    if (!proxyBase() || !tuyaConfigured()) { st.textContent = 'Prvo podesi posrednik u dijelu Pametna kuća.'; return; }
+    st.textContent = 'Spajanje…';
+    try {
+      const info = await refreshServerInfo();
+      if (info.version < 4) throw new Error('na Cloudflareu je posrednik v' + info.version + ' — zalijepi noviji kod (v4).');
+      const { code } = await jarvisApi('POST', '/jarvis/pc/pair', { name });
+      const l = loadPcs().filter(p => p.name !== name); l.push({ name, rd: 'none' }); savePcs(l); renderPcSettings();
+      $('pcNameInput').value = '';
+      st.style.color = 'var(--gold)';
+      st.innerHTML = `Kod za računalo <b>${escapeHtml(name)}</b>: <span class="pc-code">${escapeHtml(code)}</span><br>Na tom računalu pokreni <b>jarvis-pc.exe</b> i upiši ovaj kod. Vrijedi 15 minuta.`;
+    } catch (e) { st.style.color = 'var(--red)'; st.textContent = '✕ ' + e.message; }
+  }
+
   async function localReply(userText, reply, lang, skipUserBubble) {
     if (userText && !skipUserBubble) addMessage('user', userText);
     addMessage('assistant', reply);
@@ -7806,6 +8140,8 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (smart) { voiceSmart(t, smart, lang); return; }
     const clima = matchClimaIntent(t);
     if (clima) { voiceClima(t, clima, lang); return; }
+    const pcIt = matchPcIntent(t);
+    if (pcIt) { voicePc(t, pcIt, lang); return; }
     if (isImportContactsIntent(t)) { voiceImportContacts(t, lang); return; }
     const newContact = matchSaveContactIntent(t);
     // Only handled locally when a number was actually spoken; otherwise the AI model
@@ -8440,6 +8776,9 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
             return 'Done: ' + r.msg;
           } catch (e) { return 'NOT changed: ' + e.message; }
         }
+        case 'pc_control':
+          try { return await toolPc(toolUse.input || {}); }
+          catch (e) { return 'Error: ' + e.message; }
         case 'climate_control':
         case 'climate_status':
           try { return await toolClima(toolUse.name, toolUse.input || {}); }
@@ -8923,7 +9262,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
 
   function isDocumentIntent(text) {
     const t = (text || '').toLowerCase();
-    return /ra[čc]un|priznanic|dokument|skeniraj\s+(ra[čc]un|dokument)|receipt|invoice|scan\s+(this\s+)?document|read\s+(this\s+)?document|extract\s+(data|text)|posjetnic/.test(t);
+    return /ra[čc]un(?!a(l|t|nj))|priznanic|dokument|skeniraj\s+(ra[čc]un|dokument)|receipt|invoice|scan\s+(this\s+)?document|read\s+(this\s+)?document|extract\s+(data|text)|posjetnic/.test(t);
   }
 
   async function callVisionAnthropic(base64Jpeg, promptText, systemPrompt, maxTokens, mime = 'image/jpeg') {
@@ -9256,6 +9595,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     $('rezijeAuthInput').value = state.rezijeAuth;
     $('rezijeAppUrlInput').value = state.rezijeAppUrl;
     $('rezijeTitleInput').value = state.rezijeTitle;
+    renderPcSettings(); $('pcStatus').textContent = '';
     { const c = tuyaCfg(); $('tuyaIdInput').value = c.id; $('tuyaSecretInput').value = c.secret; $('tuyaRegionSelect').value = c.region; $('tuyaProxyInput').value = c.proxy; $('tuyaStatus').textContent = ''; }
     $('rezijeStatus').textContent = '';
     $('morningBriefingToggle').checked = state.morningBriefingEnabled;
@@ -9679,6 +10019,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     tuyaToken = null; localStorage.removeItem('jarvis_tuya_devices'); localStorage.removeItem('jarvis_proxy_info'); localStorage.removeItem('jarvis_hon_devices');
     return tuyaConfigured();
   }
+  $('addPcBtn').addEventListener('click', addPc);
   $('tuyaTestBtn').addEventListener('click', async () => {
     saveTuyaInputs();
     const st = $('tuyaStatus');
@@ -9697,7 +10038,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
           extra = ' · Posrednik v' + info.version + ': raspored ' + (info.kv && info.tuya
             ? (cronAgo == null ? '⚠ Cron još nije radio (novi Cron proradi za do 15 min)' : cronAgo <= 12 ? `✓ (Cron radi, zadnja oznaka prije ${cronAgo} min)` : `⚠ Cron se nije javio ${cronAgo} min`)
             : '✕ (KV / tajne)');
-          if (info.version < 3) extra += ' · ⚠ na Cloudflareu je posrednik v2 — zalijepi noviji kod (v3)';
+          if (info.version < 4) extra += ` · ⚠ na Cloudflareu je posrednik v${info.version} — za računala zalijepi noviji kod (v4)`;
           if (info.hon) {
             try { const acs = await honRefresh(true); extra += ' · klima ' + (acs.length ? '✓ ' + acs.map(acName).join(', ') : '✕ nema klime u hOn računu'); }
             catch (e) { extra += ' · klima ✕ ' + e.message; }

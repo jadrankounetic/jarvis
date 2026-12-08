@@ -17,7 +17,7 @@ const extraStatus = { d3: [{ code: 'switch', value: false }, { code: 'cur_power'
 let cloudTimers = [], timerSeq = 0, timerForbid = false, v1Forbid = false, lastDeleteBody = '', v1Timers = [];
 const tuyaLog = [];
 // --- fake posrednik v2 ---
-let srvVersion = 3, oldWorker = false, honSecrets = true, srvTimers = [], honCalls = [], badSigns = 0;
+let srvVersion = 4, oldWorker = false, honSecrets = true, srvTimers = [], honCalls = [], badSigns = 0;
 let ac = { mac: 'aa-bb', type: 'AC', name: 'Klima dnevni', model: 'AS71PEPHRA', limits: { min: 16, max: 30, modes: ['0', '1', '2', '4', '6'] }, state: { online: true, on: false, mode: 4, temp: 21, room: 19.5, fan: 3 } };
 function worker(url, opts) {
   const u = new URL(url), method = opts.method || 'GET', body = opts.body || '';
@@ -138,7 +138,7 @@ const lastHon = () => honCalls[honCalls.length - 1];
 
 (async () => {
   await sleep(3800);
-  pass(JSON.parse(w.localStorage.getItem('jarvis_proxy_info') || '{}').version === 3, 'Pri pokretanju: posrednik v3 prepoznat');
+  pass(JSON.parse(w.localStorage.getItem('jarvis_proxy_info') || '{}').version === 4, 'Pri pokretanju: posrednik v4 prepoznat');
   pass(JSON.parse(w.localStorage.getItem('jarvis_hon_devices') || '[]').length === 1, 'Pri pokretanju: klima učitana (perilica preskočena)');
 
   console.log('--- 1. Klima glasom ---');
@@ -210,13 +210,13 @@ const lastHon = () => honCalls[honCalls.length - 1];
 
   console.log('--- 5. Postavke i stari posrednik ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 12.1', 'Verzija 12.1');
+  pass($('versionLabel').textContent === 'Verzija 13.0', 'Verzija 13.0');
   click($('tuyaTestBtn')); await waitFor(() => /klima/.test($('tuyaStatus').textContent), 'test');
-  pass($('tuyaStatus').textContent.includes('Posrednik v3: raspored ✓ (Cron radi, zadnja oznaka prije 4 min)') && $('tuyaStatus').textContent.includes('klima ✓ Klima dnevni'), 'Test veze: posrednik v3, raspored ✓ (Cron prije 4 min), klima ✓');
+  pass($('tuyaStatus').textContent.includes('Posrednik v4: raspored ✓ (Cron radi, zadnja oznaka prije 4 min)') && $('tuyaStatus').textContent.includes('klima ✓ Klima dnevni'), 'Test veze: posrednik v4, raspored ✓ (Cron prije 4 min), klima ✓');
   srvVersion = 2;
   click($('tuyaTestBtn')); await waitFor(() => /noviji kod/.test($('tuyaStatus').textContent), 'v2 warn');
-  pass($('tuyaStatus').textContent.includes('zalijepi noviji kod (v3)'), 'Posrednik v2: upozorenje da treba noviji kod');
-  srvVersion = 3;
+  pass($('tuyaStatus').textContent.includes('zalijepi noviji kod (v4)'), 'Posrednik v2: upozorenje da treba noviji kod');
+  srvVersion = 4;
   pass(badSigns === 0, 'Svi zahtjevi posredniku ispravno potpisani');
   oldWorker = true;
   click($('tuyaTestBtn')); await waitFor(() => /stara verzija/.test($('tuyaStatus').textContent), 'old');

@@ -2,11 +2,13 @@
 // 1) Tuya: prosljeđuje Jarvisove potpisane zahtjeve (preglednik ne smije izravno — CORS).
 // 2) Raspored: pamti timere (KV) i izvršava ih svake minute (Cron) — i kad je Jarvis zatvoren.
 // 3) hOn (Haier klima): prijava tvojim hOn računom i slanje naredbi klimi.
+// 4) Računala: program "Jarvis PC" na računalu preuzima naredbe i datoteke (/agent/*).
 // Potrebno na Cloudflareu: KV veza JARVIS_KV, tajne TUYA_ID, TUYA_SECRET, HON_EMAIL, HON_PASSWORD, Cron "* * * * *".
 const ALLOWED_ORIGINS = ['https://<korisnik>.github.io'];
 const TUYA_HOST = /^https:\/\/openapi(-[a-z]+)?\.tuya(eu|us|cn|in)\.com$/;
 const PASS = ['client_id', 'sign', 't', 'sign_method', 'access_token', 'nonce', 'content-type'];
-const VERSION = 3; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day)
+const VERSION = 4; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
+const MAX_FILE = 20 * 1024 * 1024; // KV value limit is 25 MiB
 
 // hOn (kao službena aplikacija; prema otvorenom projektu pyhOn)
 const HON_API = 'https://api-iot.he.services';
@@ -17,7 +19,7 @@ const HON_UA = 'Chrome/999.999.999.999';
 
 const enc = new TextEncoder();
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
-const sha256 = async s => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
+const sha256 = async s => hex(await crypto.subtle.digest('SHA-256', typeof s === 'string' ? enc.encode(s) : s));
 async function hmac(key, msg) {
   const k = await crypto.subtle.importKey('raw', enc.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return hex(await crypto.subtle.sign('HMAC', k, enc.encode(msg))).toUpperCase();
@@ -27,23 +29,29 @@ const json = (o, status, cors) => new Response(JSON.stringify(o), { status: stat
 
 export default {
   async fetch(request, env) {
+    const url0 = new URL(request.url);
+    if (url0.pathname.startsWith('/agent/')) return agentRoute(request, env, url0); // the PC program: no browser, no Origin
     const origin = request.headers.get('Origin') || '';
     if (!ALLOWED_ORIGINS.includes(origin)) return new Response('Forbidden', { status: 403 });
     const cors = {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': PASS.join(', ') + ', x-tuya-base, x-jarvis-t, x-jarvis-sign',
+      'Access-Control-Allow-Headers': PASS.join(', ') + ', x-tuya-base, x-jarvis-t, x-jarvis-sign, x-file-name, x-file-type',
+      'Access-Control-Expose-Headers': 'x-file-name, x-file-type',
       'Access-Control-Max-Age': '86400',
       'Vary': 'Origin',
     };
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     const url = new URL(request.url);
     if (url.pathname.startsWith('/jarvis/')) {
-      const body = ['GET', 'HEAD'].includes(request.method) ? '' : await request.text();
+      const raw = ['GET', 'HEAD'].includes(request.method) ? new Uint8Array(0) : new Uint8Array(await request.arrayBuffer());
       try {
-        const who = await checkJarvis(request, env, url, body);
+        const who = await checkJarvis(request, env, url, raw);
         if (who) return json({ success: false, msg: who }, 401, cors);
-        return json(await jarvisRoute(request.method, url, body ? JSON.parse(body) : null, env), 200, cors);
+        if (url.pathname === '/jarvis/pc/upload') return json(await pcUpload(env, url, raw, request), 200, cors);
+        if (url.pathname === '/jarvis/pc/file') return await fileResponse(env, url.searchParams.get('id'), cors);
+        const text = new TextDecoder().decode(raw);
+        return json(await jarvisRoute(request.method, url, text ? JSON.parse(text) : null, env), 200, cors);
       } catch (e) {
         return json({ success: false, msg: String(e && e.message || e) }, 200, cors);
       }
@@ -94,6 +102,7 @@ async function jarvisRoute(method, url, body, env) {
       return { success: true, result: true };
     }
   }
+  if (p.startsWith('/jarvis/pc')) return { success: true, result: await pcRoute(method, url, body, env) };
   if (p === '/jarvis/hon/devices') return { success: true, result: await honDevices(env, url.searchParams.get('refresh') === '1') };
   if (p === '/jarvis/hon/set' && method === 'POST') return { success: true, result: await honSet(env, body || {}) };
   throw new Error('nepoznata putanja ' + p);
@@ -331,4 +340,112 @@ async function honSet(env, body) {
   await honSend(env, app, 'settings', settings, buildGroup(settings.parameters, shadow, changes));
   const st = acState(ctx);
   return { ...st, on: true, mode: changes.machMode !== undefined ? Number(changes.machMode) : st.mode, temp: changes.tempSel !== undefined ? Number(changes.tempSel) : st.temp, fan: changes.windSpeed !== undefined ? Number(changes.windSpeed) : st.fan };
+}
+
+// ---------- Računala (Jarvis PC) ----------
+// KV: pcs = [names] · pc:<name> = {key} · pcq:<name> = [commands, last 3 min] · pcr:<id> = result (10 min) · f:<id> = file (1 day)
+// pair:<code> = {name, key} (15 min). Agents sign requests with their own key; nothing else may use /agent/*.
+const PAIR_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const randId = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
+function needKv(env) { if (!env.JARVIS_KV) throw new Error('KV baza JARVIS_KV nije povezana'); }
+async function pcRoute(method, url, body, env) {
+  needKv(env);
+  const p = url.pathname;
+  if (p === '/jarvis/pc/list') {
+    const names = await kvGet(env, 'pcs', []);
+    return names;
+  }
+  if (p === '/jarvis/pc/pair' && method === 'POST') {
+    const name = String((body || {}).name || '').trim().slice(0, 40);
+    if (!name) throw new Error('računalo treba ime');
+    const code = [...crypto.getRandomValues(new Uint8Array(8))].map(b => PAIR_ABC[b % PAIR_ABC.length]).join('');
+    const key = randId(32);
+    await env.JARVIS_KV.put('pair:' + code, JSON.stringify({ name, key }), { expirationTtl: 900 });
+    await env.JARVIS_KV.put('pc:' + name, JSON.stringify({ key, created: Date.now() }));
+    const names = await kvGet(env, 'pcs', []);
+    if (!names.includes(name)) await env.JARVIS_KV.put('pcs', JSON.stringify([...names, name]));
+    return { code: code.slice(0, 4) + '-' + code.slice(4) };
+  }
+  if (p === '/jarvis/pc' && method === 'DELETE') {
+    const name = url.searchParams.get('name') || '';
+    await env.JARVIS_KV.put('pcs', JSON.stringify((await kvGet(env, 'pcs', [])).filter(n => n !== name)));
+    await env.JARVIS_KV.delete('pc:' + name);
+    return true;
+  }
+  if (p === '/jarvis/pc/cmd' && method === 'POST') {
+    const b = body || {};
+    if (!(await env.JARVIS_KV.get('pc:' + b.pc))) throw new Error(`računalo "${b.pc}" nije povezano`);
+    return { id: await enqueue(env, b.pc, b.type, b.args || {}) };
+  }
+  if (p === '/jarvis/pc/result') {
+    const r = await kvGet(env, 'pcr:' + url.searchParams.get('id'), null);
+    return r ? { done: true, ...r } : { done: false };
+  }
+  throw new Error('nepoznata putanja ' + p);
+}
+async function enqueue(env, pc, type, args) {
+  const now = Date.now(), id = randId(8);
+  const q = (await kvGet(env, 'pcq:' + pc, [])).filter(c => now - c.ts < 3 * 60000);
+  q.push({ id, ts: now, type: String(type || ''), args });
+  await env.JARVIS_KV.put('pcq:' + pc, JSON.stringify(q.slice(-20)));
+  return id;
+}
+async function storeFile(env, raw, name, type, to) {
+  if (raw.byteLength > MAX_FILE) throw new Error('datoteka je veća od 20 MB');
+  const id = randId(12);
+  await env.JARVIS_KV.put('f:' + id, raw, { expirationTtl: 86400, metadata: { name: String(name || 'datoteka').slice(0, 200), type: type || 'application/octet-stream', size: raw.byteLength, to: to || '' } });
+  return id;
+}
+async function pcUpload(env, url, raw, request) { // phone → PC: store the file, then tell the PC to fetch it
+  needKv(env);
+  const pc = url.searchParams.get('pc') || '';
+  if (!(await env.JARVIS_KV.get('pc:' + pc))) throw new Error(`računalo "${pc}" nije povezano`);
+  const name = decodeURIComponent(request.headers.get('x-file-name') || 'datoteka');
+  const fileId = await storeFile(env, raw, name, request.headers.get('x-file-type'), pc);
+  const cmdId = await enqueue(env, pc, 'save_file', { fileId, name, open: url.searchParams.get('open') === '1' });
+  return { success: true, result: { fileId, cmdId } };
+}
+async function fileResponse(env, id, cors) {
+  const r = env.JARVIS_KV ? await env.JARVIS_KV.getWithMetadata('f:' + String(id || ''), { type: 'arrayBuffer' }) : null;
+  if (!r || !r.value) return json({ success: false, msg: 'datoteka više ne postoji (čuva se 24 h)' }, 404, cors);
+  const m = r.metadata || {};
+  return new Response(r.value, { headers: { ...(cors || {}), 'Content-Type': m.type || 'application/octet-stream', 'x-file-name': encodeURIComponent(m.name || 'datoteka'), 'x-file-type': m.type || '' } });
+}
+async function agentRoute(request, env, url) {
+  try {
+    needKv(env);
+    const raw = ['GET', 'HEAD'].includes(request.method) ? new Uint8Array(0) : new Uint8Array(await request.arrayBuffer());
+    if (url.pathname === '/agent/claim') { // first start of the PC program: the code from Jarvis → its name and key
+      const code = String(JSON.parse(new TextDecoder().decode(raw) || '{}').code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const pair = code.length === 8 ? await kvGet(env, 'pair:' + code, null) : null;
+      if (!pair) return json({ success: false, msg: 'kod nije ispravan ili je istekao (vrijedi 15 minuta)' }, 404);
+      await env.JARVIS_KV.delete('pair:' + code);
+      return json({ success: true, result: pair });
+    }
+    const name = decodeURIComponent(request.headers.get('x-pc-name') || '');
+    const pc = await kvGet(env, 'pc:' + name, null);
+    const t = request.headers.get('x-pc-t') || '';
+    if (!pc || !/^\d{13}$/.test(t) || Math.abs(Date.now() - Number(t)) > 5 * 60000) return json({ success: false, msg: 'računalo nije povezano ili mu je sat krivo namješten' }, 401);
+    const expect = await hmac(pc.key, [t, request.method, url.pathname + url.search, await sha256(raw)].join('\n'));
+    if ((request.headers.get('x-pc-sign') || '') !== expect) return json({ success: false, msg: 'neispravan potpis računala — poveži ga ponovno' }, 401);
+    if (url.pathname === '/agent/poll') {
+      const since = Number(url.searchParams.get('since')) || 0, now = Date.now();
+      const q = (await kvGet(env, 'pcq:' + name, [])).filter(c => c.ts > since && now - c.ts < 3 * 60000);
+      return json({ success: true, result: { cmds: q, now } });
+    }
+    if (url.pathname === '/agent/result' && request.method === 'POST') {
+      const b = JSON.parse(new TextDecoder().decode(raw) || '{}');
+      if (!b.id) throw new Error('nema id');
+      await env.JARVIS_KV.put('pcr:' + b.id, JSON.stringify({ ok: !!b.ok, data: b.data === undefined ? null : b.data, error: b.error || '', pc: name, at: Date.now() }), { expirationTtl: 600 });
+      return json({ success: true, result: true });
+    }
+    if (url.pathname === '/agent/upload' && request.method === 'POST') {
+      const id = await storeFile(env, raw, decodeURIComponent(request.headers.get('x-file-name') || 'datoteka'), request.headers.get('x-file-type'), 'phone');
+      return json({ success: true, result: { id } });
+    }
+    if (url.pathname === '/agent/file') return fileResponse(env, url.searchParams.get('id'), {});
+    return json({ success: false, msg: 'nepoznata putanja' }, 404);
+  } catch (e) {
+    return json({ success: false, msg: String(e && e.message || e) }, 200);
+  }
 }

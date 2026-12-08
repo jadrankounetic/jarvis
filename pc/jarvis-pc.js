@@ -1,0 +1,421 @@
+'use strict';
+// Jarvis PC — mali program za Windows računalo (7, 10, 11).
+// Svakih nekoliko sekundi pita Jarvisov posrednik (Cloudflare) ima li naredbu za ovo računalo,
+// izvrši je i vrati odgovor. Javlja se samo prema van — na ruteru ne treba ništa otvarati.
+// Izvršava samo naredbe s popisa ispod; nikad proizvoljne naredbe ni programe izvan postavki.
+// Pisano za Node 12 (zadnji koji radi na Windowsu 7): bez ?. i ??, bez fetch.
+const https = require('https');
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+const cp = require('child_process');
+const net = require('net');
+
+const VERSION = 1;
+let IS_WIN = process.platform === 'win32';
+const DIR = process.pkg ? path.dirname(process.execPath) : __dirname;
+const CFG_FILE = path.join(DIR, 'jarvis-pc.json');
+const LOG_FILE = path.join(DIR, 'jarvis-pc.log');
+const MAX_FILE = 20 * 1024 * 1024;
+const HOME = os.homedir();
+
+// ---------- config & log ----------
+function loadCfg() { try { return JSON.parse(fs.readFileSync(CFG_FILE, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { return {}; } }
+function saveCfg(c) { fs.writeFileSync(CFG_FILE, JSON.stringify(c, null, 2)); }
+function log(msg) {
+  const line = new Date().toISOString() + ' ' + msg + '\n';
+  if (!HIDDEN) process.stdout.write(line);
+  try {
+    if (fs.existsSync(LOG_FILE) && fs.statSync(LOG_FILE).size > 1024 * 1024) fs.renameSync(LOG_FILE, LOG_FILE + '.old');
+    fs.appendFileSync(LOG_FILE, line);
+  } catch (e) { /* ignore */ }
+}
+const HIDDEN = process.argv.indexOf('--hidden') >= 0;
+
+// ---------- HTTP (signed) ----------
+function sha256(buf) { return crypto.createHash('sha256').update(buf).digest('hex'); }
+function request(cfg, method, p, body, extra) {
+  return new Promise(function (resolve, reject) {
+    const u = new URL(cfg.proxy.replace(/\/+$/, '') + p);
+    const buf = body == null ? Buffer.alloc(0) : Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
+    const headers = Object.assign({ 'User-Agent': 'JarvisPC/' + VERSION }, extra || {});
+    if (cfg.key && cfg.name) {
+      const t = String(Date.now());
+      headers['x-pc-name'] = encodeURIComponent(cfg.name);
+      headers['x-pc-t'] = t;
+      headers['x-pc-sign'] = crypto.createHmac('sha256', cfg.key).update([t, method, u.pathname + u.search, sha256(buf)].join('\n')).digest('hex').toUpperCase();
+    }
+    if (buf.length) { headers['Content-Length'] = buf.length; if (!headers['Content-Type']) headers['Content-Type'] = 'application/json'; }
+    const mod = u.protocol === 'http:' ? http : https;
+    const req = mod.request({ method: method, hostname: u.hostname, port: u.port || undefined, path: u.pathname + u.search, headers: headers }, function (res) {
+      const chunks = [];
+      res.on('data', function (c) { chunks.push(c); });
+      res.on('end', function () { resolve({ status: res.statusCode, headers: res.headers, buf: Buffer.concat(chunks) }); });
+    });
+    req.setTimeout(60000, function () { req.destroy(new Error('timeout')); });
+    req.on('error', reject);
+    if (buf.length) req.write(buf);
+    req.end();
+  });
+}
+async function api(cfg, method, p, body, extra) {
+  const r = await request(cfg, method, p, body, extra);
+  let j = null;
+  try { j = JSON.parse(r.buf.toString('utf8')); } catch (e) { throw new Error('posrednik je vratio neočekivan odgovor (HTTP ' + r.status + ')'); }
+  if (!j.success) { const e = new Error(j.msg || ('HTTP ' + r.status)); e.status = r.status; throw e; }
+  return j.result;
+}
+
+// ---------- folders the phone may see ----------
+function knownFolders() {
+  const f = [
+    ['radna površina', path.join(HOME, 'Desktop')],
+    ['dokumenti', path.join(HOME, 'Documents')],
+    ['preuzimanja', path.join(HOME, 'Downloads')],
+    ['slike', path.join(HOME, 'Pictures')],
+    ['glazba', path.join(HOME, 'Music')],
+    ['videozapisi', path.join(HOME, 'Videos')],
+  ];
+  const cfg = loadCfg();
+  (cfg.folders || []).forEach(function (p) { if (typeof p === 'string') f.push([path.basename(p) || p, p]); });
+  return f.filter(function (x) { try { return fs.statSync(x[1]).isDirectory(); } catch (e) { return false; } })
+    .map(function (x) { return { name: x[0], path: path.resolve(x[1]) }; });
+}
+function insideRoots(p) {
+  const full = path.resolve(p);
+  return knownFolders().some(function (r) {
+    const a = r.path.toLowerCase(), b = full.toLowerCase();
+    return b === a || b.indexOf(a.endsWith(path.sep) ? a : a + path.sep) === 0;
+  });
+}
+function resolveFolder(name) {
+  if (!name) return null;
+  const n = norm(name);
+  const roots = knownFolders();
+  const hit = roots.find(function (r) { return norm(r.name) === n || norm(r.name).indexOf(n) === 0 || n.indexOf(norm(r.name)) === 0; })
+    || roots.find(function (r) { return ALIAS_FOLDERS[n] && norm(r.name) === ALIAS_FOLDERS[n]; });
+  if (hit) return hit.path;
+  if (insideRoots(name)) return path.resolve(name);
+  return null;
+}
+const ALIAS_FOLDERS = { desktop: 'radna povrsina', 'radnu povrsinu': 'radna povrsina', documents: 'dokumenti', downloads: 'preuzimanja', pictures: 'slike', fotografije: 'slike', music: 'glazba', muzika: 'glazba', videos: 'videozapisi', video: 'videozapisi', filmovi: 'videozapisi' };
+function norm(s) { return String(s || '').toLowerCase().replace(/[čć]/g, 'c').replace(/đ/g, 'd').replace(/š/g, 's').replace(/ž/g, 'z').trim(); }
+
+// ---------- programs ----------
+function programs() {
+  const pf = process.env.ProgramFiles || 'C:\\Program Files', pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const local = process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local');
+  const cand = {
+    'chrome': [path.join(pf, 'Google\\Chrome\\Application\\chrome.exe'), path.join(pf86, 'Google\\Chrome\\Application\\chrome.exe'), path.join(local, 'Google\\Chrome\\Application\\chrome.exe')],
+    'firefox': [path.join(pf, 'Mozilla Firefox\\firefox.exe'), path.join(pf86, 'Mozilla Firefox\\firefox.exe')],
+    'edge': [path.join(pf86, 'Microsoft\\Edge\\Application\\msedge.exe'), path.join(pf, 'Microsoft\\Edge\\Application\\msedge.exe')],
+    'word': [], 'excel': [], 'powerpoint': [], 'outlook': [],
+    'vlc': [path.join(pf, 'VideoLAN\\VLC\\vlc.exe'), path.join(pf86, 'VideoLAN\\VLC\\vlc.exe')],
+    'spotify': [path.join(process.env.APPDATA || '', 'Spotify\\Spotify.exe')],
+    'windows media player': [path.join(pf, 'Windows Media Player\\wmplayer.exe'), path.join(pf86, 'Windows Media Player\\wmplayer.exe')],
+  };
+  ['Office16', 'Office15', 'Office14', 'Office12', 'root\\Office16'].forEach(function (o) {
+    [pf, pf86].forEach(function (base) {
+      cand.word.push(path.join(base, 'Microsoft Office', o, 'WINWORD.EXE'));
+      cand.excel.push(path.join(base, 'Microsoft Office', o, 'EXCEL.EXE'));
+      cand.powerpoint.push(path.join(base, 'Microsoft Office', o, 'POWERPNT.EXE'));
+      cand.outlook.push(path.join(base, 'Microsoft Office', o, 'OUTLOOK.EXE'));
+    });
+  });
+  const out = { 'notepad': 'notepad.exe', 'kalkulator': 'calc.exe', 'paint': 'mspaint.exe', 'explorer': 'explorer.exe', 'upravitelj zadataka': 'taskmgr.exe' };
+  Object.keys(cand).forEach(function (k) { const f = cand[k].find(function (p) { try { return fs.statSync(p).isFile(); } catch (e) { return false; } }); if (f) out[k] = f; });
+  const cfg = loadCfg();
+  Object.keys(cfg.programs || {}).forEach(function (k) { out[norm(k)] = cfg.programs[k]; });
+  return out;
+}
+const PROGRAM_ALIASES = { 'blok za pisanje': 'notepad', 'biljeznica': 'notepad', 'calc': 'kalkulator', 'digitron': 'kalkulator', 'google chrome': 'chrome', 'preglednik': 'chrome', 'mozilla': 'firefox', 'media player': 'windows media player', 'task manager': 'upravitelj zadataka', 'microsoft word': 'word', 'microsoft excel': 'excel' };
+
+// ---------- running things (Windows) ----------
+let exec = function (file, args) { // detached, no console window, never through cmd.exe
+  return new Promise(function (resolve, reject) {
+    const ch = cp.spawn(file, args || [], { detached: true, stdio: 'ignore', windowsHide: true });
+    ch.on('error', reject);
+    ch.unref();
+    setTimeout(resolve, 300);
+  });
+};
+let execOut = function (file, args, timeoutMs) {
+  return new Promise(function (resolve, reject) {
+    cp.execFile(file, args || [], { windowsHide: true, timeout: timeoutMs || 20000, maxBuffer: 4 * 1024 * 1024 }, function (err, out) { if (err) reject(err); else resolve(String(out)); });
+  });
+};
+function tmp(name) { return path.join(os.tmpdir(), 'jarvis-pc-' + process.pid + '-' + name); }
+async function vbs(code) { // small VBScript (works on every Windows from 7 on)
+  const f = tmp(Date.now() + '.vbs');
+  fs.writeFileSync(f, code);
+  try { await execOut('cscript.exe', ['//nologo', '//B', f], 15000); } finally { setTimeout(function () { try { fs.unlinkSync(f); } catch (e) { /* */ } }, 3000); }
+}
+async function sendKeys(code, times) { // media keys: 173 mute, 174 vol-, 175 vol+, 176 next, 177 prev, 179 play/pause
+  await vbs('Set s = CreateObject("WScript.Shell")\r\nFor i = 1 To ' + Math.max(1, Math.min(50, times | 0)) + '\r\n s.SendKeys ChrW(' + code + ')\r\n WScript.Sleep 30\r\nNext\r\n');
+}
+
+// ---------- commands ----------
+function windowsName() {
+  const r = os.release().split('.');
+  const major = +r[0], minor = +r[1], build = +r[2];
+  if (major === 6 && minor === 1) return 'Windows 7';
+  if (major === 6 && minor === 2) return 'Windows 8';
+  if (major === 6 && minor === 3) return 'Windows 8.1';
+  if (major === 10) return build >= 22000 ? 'Windows 11' : 'Windows 10';
+  return os.type() + ' ' + os.release();
+}
+function cpuSample() { return os.cpus().map(function (c) { const t = c.times; return { idle: t.idle, total: t.user + t.nice + t.sys + t.idle + t.irq }; }); }
+async function status() {
+  const a = cpuSample();
+  await new Promise(function (r) { setTimeout(r, 1000); });
+  const b = cpuSample();
+  let idle = 0, total = 0;
+  b.forEach(function (x, i) { idle += x.idle - a[i].idle; total += x.total - a[i].total; });
+  const out = {
+    name: os.hostname(), os: IS_WIN ? windowsName() : os.type(), user: (os.userInfo() || {}).username,
+    cpu: total ? Math.round(100 * (1 - idle / total)) : 0,
+    memUsed: os.totalmem() - os.freemem(), memTotal: os.totalmem(), uptime: Math.round(os.uptime()), agent: VERSION,
+  };
+  if (IS_WIN) {
+    try {
+      const w = await execOut('wmic', ['logicaldisk', 'where', 'DeviceID="C:"', 'get', 'FreeSpace,Size', '/value'], 8000);
+      const fsz = /FreeSpace=(\d+)/.exec(w), sz = /Size=(\d+)/.exec(w);
+      if (fsz && sz) { out.diskFree = +fsz[1]; out.diskTotal = +sz[1]; }
+    } catch (e) { /* wmic may be missing on new Windows 11 */ }
+  }
+  return out;
+}
+async function power(action) {
+  if (!IS_WIN) throw new Error('samo na Windowsu');
+  if (action === 'shutdown') return exec('shutdown.exe', ['/s', '/t', '30', '/c', 'Jarvis: računalo se gasi za 30 sekundi.']);
+  if (action === 'restart') return exec('shutdown.exe', ['/r', '/t', '30', '/c', 'Jarvis: računalo se ponovno pokreće za 30 sekundi.']);
+  if (action === 'cancel') return exec('shutdown.exe', ['/a']);
+  if (action === 'lock') return exec('rundll32.exe', ['user32.dll,LockWorkStation']);
+  if (action === 'sleep') return new Promise(function (resolve) { // answer first, then sleep
+    setTimeout(function () { exec('rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0']).catch(function () {}); }, 3000);
+    resolve();
+  });
+  throw new Error('nepoznata radnja ' + action);
+}
+async function media(action, steps) {
+  const map = { up: 175, down: 174, mute: 173, play: 179, next: 176, prev: 177 };
+  if (!map[action]) throw new Error('nepoznata radnja ' + action);
+  await sendKeys(map[action], action === 'up' || action === 'down' ? (steps || 5) : 1); // one key = 2 %
+}
+async function open(target) {
+  const t = String(target || '').trim();
+  if (!t) throw new Error('što otvoriti?');
+  if (/^https?:\/\//i.test(t)) { await exec('explorer.exe', [t]); return { opened: t, kind: 'url' }; }
+  const n = norm(t).replace(/^(program|aplikacij\w*|mapu|mapa|folder)\s+/, '');
+  const progs = programs();
+  const key = progs[n] ? n : PROGRAM_ALIASES[n] && progs[PROGRAM_ALIASES[n]] ? PROGRAM_ALIASES[n] : Object.keys(progs).find(function (k) { return k.indexOf(n) === 0 || n.indexOf(k) === 0; });
+  if (key) { await exec(progs[key], []); return { opened: key, kind: 'program' }; }
+  const folder = resolveFolder(t);
+  if (folder) { await exec('explorer.exe', [folder]); return { opened: folder, kind: 'folder' }; }
+  if (insideRoots(t) && fs.existsSync(t)) { await exec('explorer.exe', [path.resolve(t)]); return { opened: path.resolve(t), kind: 'file' }; }
+  const e = new Error('ne znam otvoriti "' + t + '". Programi koje znam: ' + Object.keys(progs).join(', ')); throw e;
+}
+const AUDIO = /\.(mp3|wma|wav|flac|m4a|aac|ogg)$/i;
+async function playMusic(what) {
+  const cfg = loadCfg();
+  let src = what ? resolveFolder(what) : (cfg.music || resolveFolder('glazba'));
+  if (!src) throw new Error('ne nalazim mapu s glazbom');
+  if (fs.statSync(src).isFile()) { await exec('explorer.exe', [src]); return { playing: src }; }
+  const files = walk(src, function (f) { return AUDIO.test(f); }, 500, 6);
+  if (!files.length) throw new Error('u mapi ' + src + ' nema glazbe');
+  for (let i = files.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const x = files[i]; files[i] = files[j]; files[j] = x; }
+  const pl = path.join(os.tmpdir(), 'jarvis-glazba.m3u');
+  fs.writeFileSync(pl, '#EXTM3U\r\n' + files.map(function (f) { return f.path; }).join('\r\n') + '\r\n');
+  await exec('explorer.exe', [pl]);
+  return { playing: src, tracks: files.length };
+}
+function walk(root, test, limit, depth, deadline) {
+  const out = [];
+  const end = deadline || Date.now() + 8000;
+  (function go(dir, d) {
+    if (out.length >= limit || d > depth || Date.now() > end) return;
+    let items; try { items = fs.readdirSync(dir); } catch (e) { return; }
+    for (let i = 0; i < items.length && out.length < limit; i++) {
+      const p = path.join(dir, items[i]);
+      let st; try { st = fs.statSync(p); } catch (e) { continue; }
+      if (st.isDirectory()) { if (!/^(\.|\$|node_modules$|AppData$)/.test(items[i])) go(p, d + 1); }
+      else if (test(items[i])) out.push({ name: items[i], path: p, size: st.size, mtime: st.mtimeMs });
+    }
+  })(root, 0);
+  return out;
+}
+function list(folder) {
+  if (!folder) return { path: '', roots: true, items: knownFolders().map(function (r) { return { name: r.name, path: r.path, dir: true }; }) };
+  const dir = resolveFolder(folder);
+  if (!dir) throw new Error('mapa nije dopuštena ili ne postoji: ' + folder);
+  const items = [];
+  fs.readdirSync(dir).forEach(function (n) {
+    if (/^(desktop\.ini|thumbs\.db|~\$)/i.test(n) || n[0] === '.' || n[0] === '$') return;
+    try { const st = fs.statSync(path.join(dir, n)); items.push({ name: n, path: path.join(dir, n), dir: st.isDirectory(), size: st.isDirectory() ? 0 : st.size, mtime: st.mtimeMs }); } catch (e) { /* */ }
+  });
+  items.sort(function (a, b) { return a.dir !== b.dir ? (a.dir ? -1 : 1) : b.mtime - a.mtime; });
+  const parent = path.dirname(dir);
+  return { path: dir, parent: insideRoots(parent) && parent !== dir ? parent : '', items: items.slice(0, 300), total: items.length };
+}
+function find(name) {
+  const q = norm(name).replace(/\s+/g, ' ');
+  if (q.length < 2) throw new Error('upiši barem 2 slova naziva');
+  const words = q.split(' ');
+  const deadline = Date.now() + 10000;
+  let hits = [];
+  knownFolders().forEach(function (r) {
+    hits = hits.concat(walk(r.path, function (f) { const n = norm(f); return words.every(function (w) { return n.indexOf(w) >= 0; }); }, 40, 6, deadline));
+  });
+  hits.sort(function (a, b) { return b.mtime - a.mtime; });
+  return { query: name, items: hits.slice(0, 20) };
+}
+const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.pdf': 'application/pdf', '.txt': 'text/plain', '.mp3': 'audio/mpeg', '.mp4': 'video/mp4', '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.xls': 'application/vnd.ms-excel', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.zip': 'application/zip' };
+async function sendFile(cfg, p) {
+  const full = path.resolve(String(p || ''));
+  if (!insideRoots(full)) throw new Error('ta datoteka nije u dopuštenim mapama');
+  const st = fs.statSync(full);
+  if (!st.isFile()) throw new Error('to nije datoteka');
+  if (st.size > MAX_FILE) throw new Error('datoteka je veća od 20 MB');
+  const name = path.basename(full), type = MIME[path.extname(full).toLowerCase()] || 'application/octet-stream';
+  const r = await api(cfg, 'POST', '/agent/upload', fs.readFileSync(full), { 'Content-Type': 'application/octet-stream', 'x-file-name': encodeURIComponent(name), 'x-file-type': type });
+  return { fileId: r.id, name: name, size: st.size, type: type };
+}
+async function saveFile(cfg, args) {
+  const r = await request(cfg, 'GET', '/agent/file?id=' + encodeURIComponent(args.fileId || ''));
+  if (r.status !== 200) { let m = 'HTTP ' + r.status; try { m = JSON.parse(r.buf.toString()).msg || m; } catch (e) { /* */ } throw new Error(m); }
+  const dir = path.join(HOME, 'Downloads', 'Jarvis');
+  fs.mkdirSync(dir, { recursive: true });
+  let name = path.basename(String(args.name || 'datoteka')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') || 'datoteka';
+  let full = path.join(dir, name), i = 1;
+  while (fs.existsSync(full)) { const ext = path.extname(name); full = path.join(dir, path.basename(name, ext) + ' (' + (i++) + ')' + ext); }
+  fs.writeFileSync(full, r.buf);
+  if (args.open && IS_WIN) await exec('explorer.exe', [full]);
+  return { path: full, size: r.buf.length };
+}
+async function screenshot(cfg) {
+  if (!IS_WIN) throw new Error('samo na Windowsu');
+  const out = tmp('ekran.jpg');
+  const ps = [
+    'Add-Type -AssemblyName System.Windows.Forms', 'Add-Type -AssemblyName System.Drawing',
+    '$b = [System.Windows.Forms.SystemInformation]::VirtualScreen',
+    '$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height',
+    '$g = [System.Drawing.Graphics]::FromImage($bmp)',
+    '$g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)',
+    "$bmp.Save('" + out.replace(/'/g, "''") + "', [System.Drawing.Imaging.ImageFormat]::Jpeg)",
+  ].join('; ');
+  await execOut('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ps], 30000);
+  try {
+    const buf = fs.readFileSync(out);
+    const r = await api(cfg, 'POST', '/agent/upload', buf, { 'Content-Type': 'application/octet-stream', 'x-file-name': encodeURIComponent('ekran-' + os.hostname() + '.jpg'), 'x-file-type': 'image/jpeg' });
+    return { fileId: r.id, name: 'ekran.jpg', size: buf.length, type: 'image/jpeg' };
+  } finally { try { fs.unlinkSync(out); } catch (e) { /* */ } }
+}
+async function run(cfg, c) {
+  const a = c.args || {};
+  switch (c.type) {
+    case 'status': return status();
+    case 'power': await power(a.action); return { action: a.action };
+    case 'media': await media(a.action, a.steps); return { action: a.action };
+    case 'open': return open(a.target);
+    case 'music': return playMusic(a.what);
+    case 'programs': return { programs: Object.keys(programs()), folders: knownFolders().map(function (f) { return f.name; }) };
+    case 'list': return list(a.folder);
+    case 'find': return find(a.name);
+    case 'send_file': return sendFile(cfg, a.path);
+    case 'save_file': return saveFile(cfg, a);
+    case 'screenshot': return screenshot(cfg);
+    default: throw new Error('nepoznata naredba ' + c.type);
+  }
+}
+
+// ---------- main loop ----------
+const done = [];
+let since = 0, fastUntil = 0, stopped = false;
+async function tick(cfg) {
+  const r = await api(cfg, 'GET', '/agent/poll?since=' + since);
+  for (const c of r.cmds || []) {
+    since = Math.max(since, c.ts);
+    if (done.indexOf(c.id) >= 0) continue;
+    done.push(c.id); if (done.length > 200) done.shift();
+    fastUntil = Date.now() + 90000;
+    log('naredba ' + c.type + ' ' + JSON.stringify(c.args || {}).slice(0, 200));
+    let res;
+    try { res = { id: c.id, ok: true, data: await run(cfg, c) }; }
+    catch (e) { res = { id: c.id, ok: false, error: String(e && e.message || e) }; log('  greška: ' + res.error); }
+    try { await api(cfg, 'POST', '/agent/result', res); } catch (e) { log('  odgovor nije poslan: ' + e.message); }
+  }
+  return r;
+}
+async function loop() {
+  const cfg = loadCfg();
+  log('Jarvis PC ' + VERSION + ' radi kao "' + cfg.name + '" (' + (IS_WIN ? windowsName() : os.type()) + ').');
+  since = Date.now() - 60000;
+  let errors = 0;
+  while (!stopped) {
+    try { await tick(cfg); errors = 0; }
+    catch (e) {
+      errors++;
+      if (e.status === 401) log('Posrednik ne prepoznaje ovo računalo: ' + e.message + ' — pokreni s --povezi za novi kod.');
+      else if (errors === 1 || errors % 20 === 0) log('nema veze s posrednikom: ' + e.message);
+    }
+    const wait = errors ? Math.min(60000, 5000 * errors) : Date.now() < fastUntil ? 2000 : 6000;
+    await new Promise(function (r) { setTimeout(r, wait); });
+  }
+}
+function ask(q) {
+  return new Promise(function (resolve) {
+    const rl = require('readline').createInterface({ input: process.stdin, output: process.stdout });
+    rl.question(q, function (a) { rl.close(); resolve(String(a || '').trim()); });
+  });
+}
+async function claim(cfg, code) {
+  const r = await api({ proxy: cfg.proxy }, 'POST', '/agent/claim', { code: code });
+  cfg.name = r.name; cfg.key = r.key; saveCfg(cfg);
+  return r;
+}
+function startupVbs() { return path.join(process.env.APPDATA || '', 'Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Jarvis PC.vbs'); }
+async function setup(cfg) {
+  console.log('\n=== Jarvis PC — povezivanje ===\n');
+  while (!cfg.proxy) cfg.proxy = await ask('Adresa posrednika (https://...workers.dev): ');
+  for (;;) {
+    const code = await ask('Upiši kod iz Jarvisa (Settings -> Računala -> Dodaj računalo): ');
+    try {
+      const r = await claim(cfg, code);
+      console.log('\nPovezano! Ovo računalo se u Jarvisu zove "' + r.name + '".');
+      break;
+    } catch (e) { console.log('Nije uspjelo: ' + e.message + '\n'); }
+  }
+  if (IS_WIN) {
+    const a = norm(await ask('Pokretati Jarvis PC automatski kad se upali računalo? (D/N): '));
+    if (a[0] !== 'n') {
+      const exe = process.pkg ? process.execPath : process.execPath + '" "' + __filename;
+      fs.writeFileSync(startupVbs(), 'CreateObject("WScript.Shell").Run """' + exe + '"" --hidden", 0, False\r\n');
+      console.log('Dodano u automatsko pokretanje.');
+    }
+  }
+  console.log('\nGotovo. Jarvis PC sada radi. Ovaj prozor možeš smanjiti (ne zatvarati) —');
+  console.log('nakon sljedećeg paljenja računala radit će skriveno, bez prozora.\n');
+}
+function singleInstance() { // a second copy exits quietly
+  return new Promise(function (resolve) {
+    const srv = net.createServer();
+    srv.once('error', function () { resolve(false); });
+    srv.listen(47911, '127.0.0.1', function () { resolve(true); });
+  });
+}
+async function main() {
+  const cfg = loadCfg();
+  if (process.argv.indexOf('--povezi') >= 0) { delete cfg.key; delete cfg.name; }
+  if (!(await singleInstance())) { if (!HIDDEN) { console.log('Jarvis PC već radi na ovom računalu.'); await new Promise(function (r) { setTimeout(r, 4000); }); } return; }
+  if (!cfg.key || !cfg.name) {
+    if (HIDDEN) { log('Nije povezano — pokreni jarvis-pc.exe dvoklikom.'); return; }
+    await setup(cfg);
+  }
+  await loop();
+}
+if (require.main === module) main().catch(function (e) { log('greška: ' + (e && e.stack || e)); if (!HIDDEN) setTimeout(function () {}, 10000); });
+module.exports = { run: run, tick: tick, list: list, find: find, open: open, playMusic: playMusic, status: status, knownFolders: knownFolders, insideRoots: insideRoots,
+  claim: claim, loadCfg: loadCfg, saveCfg: saveCfg,
+  _set: function (o) { if (o.exec) exec = o.exec; if (o.execOut) execOut = o.execOut; if (o.win !== undefined) IS_WIN = o.win; }, _stop: function () { stopped = true; }, VERSION: VERSION };

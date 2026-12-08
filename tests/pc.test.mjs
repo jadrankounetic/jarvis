@@ -1,0 +1,147 @@
+// Računala: posrednik (/jarvis/pc/*, /agent/*) + program Jarvis PC (pc/jarvis-pc.js), stvarni HTTP na localhostu.
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, copyFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
+import { createHash, createHmac } from 'node:crypto';
+import http from 'node:http';
+const here = dirname(fileURLToPath(import.meta.url));
+const pass = (c, m) => console.log((c ? 'PASS' : 'FAIL') + ' — ' + m);
+const ORIGIN = 'https://example.github.io';
+// --- worker with an in-memory KV (incl. metadata, binary values) ---
+const src = readFileSync(join(here, '..', 'proxy', 'jarvis-posrednik.js'), 'utf8').replace('https://<korisnik>.github.io', ORIGIN);
+const wdir = mkdtempSync(join(tmpdir(), 'pcw-')); writeFileSync(join(wdir, 'w.mjs'), src);
+const { default: worker } = await import(pathToFileURL(join(wdir, 'w.mjs')).href);
+const kv = new Map(); let writes = 0;
+const env = { TUYA_ID: 'tid', TUYA_SECRET: 'tsecret', JARVIS_KV: {
+  get: async (k) => (kv.has(k) ? (typeof kv.get(k).v === 'string' ? kv.get(k).v : null) : null),
+  getWithMetadata: async (k) => (kv.has(k) ? { value: kv.get(k).v, metadata: kv.get(k).m || null } : { value: null, metadata: null }),
+  put: async (k, v, o) => { writes++; kv.set(k, { v: typeof v === 'string' ? v : (v.buffer ? v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength) : v), m: o && o.metadata }); },
+  delete: async (k) => { kv.delete(k); },
+} };
+const server = http.createServer(async (req, res) => {
+  const chunks = []; for await (const c of req) chunks.push(c);
+  const body = Buffer.concat(chunks);
+  const r = await worker.fetch(new Request('http://x' + req.url, { method: req.method, headers: req.headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : body }), env);
+  res.writeHead(r.status, Object.fromEntries(r.headers)); res.end(Buffer.from(await r.arrayBuffer()));
+});
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const PROXY = `http://127.0.0.1:${server.address().port}`;
+// --- Jarvis-side signed calls ---
+async function jarvis(method, path, body, extraHeaders) {
+  const t = String(Date.now());
+  const buf = body == null ? Buffer.alloc(0) : Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
+  const sign = createHmac('sha256', 'tsecret').update([t, method, path, createHash('sha256').update(buf).digest('hex')].join('\n')).digest('hex').toUpperCase();
+  const r = await fetch(PROXY + path, { method, headers: { Origin: ORIGIN, 'x-jarvis-t': t, 'x-jarvis-sign': sign, ...(extraHeaders || {}) }, body: buf.length ? buf : undefined });
+  return r;
+}
+const jj = async (...a) => (await jarvis(...a)).json();
+// --- the PC program in a temp "home" ---
+const home = mkdtempSync(join(tmpdir(), 'pchome-'));
+for (const d of ['Desktop', 'Documents', 'Downloads', 'Pictures', 'Music']) mkdirSync(join(home, d));
+mkdirSync(join(home, 'Documents', 'Računi'));
+writeFileSync(join(home, 'Documents', 'Računi', 'Račun struja studeni.pdf'), '%PDF-1.4 struja');
+writeFileSync(join(home, 'Documents', 'popis.txt'), 'mlijeko, kruh');
+writeFileSync(join(home, 'Pictures', 'more.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]));
+writeFileSync(join(home, 'Music', 'pjesma.mp3'), 'ID3');
+writeFileSync(join(home, 'tajno.txt'), 'nije za mobitel');
+process.env.HOME = home; process.env.USERPROFILE = home;
+const adir = mkdtempSync(join(tmpdir(), 'pcagent-'));
+copyFileSync(join(here, '..', 'pc', 'jarvis-pc.js'), join(adir, 'jarvis-pc.js'));
+const agent = createRequire(import.meta.url)(join(adir, 'jarvis-pc.js'));
+const spawned = [], scripts = [];
+agent._set({ win: true,
+  exec: async (file, args) => { spawned.push([file, ...(args || [])]); },
+  execOut: async (file, args) => { if (file === 'cscript.exe') scripts.push(readFileSync(args[args.length - 1], 'utf8')); return ''; } });
+
+// 1. pairing
+let r = await jj('POST', '/jarvis/pc/pair', { name: 'Staro' });
+pass(r.success && /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(r.result.code), 'Jarvis: "Dodaj računalo" daje kod oblika XXXX-XXXX');
+const cfg = { proxy: PROXY };
+let err = null; try { await agent.claim(cfg, 'AAAA-BBBB'); } catch (e) { err = e; }
+pass(err && /istekao/.test(err.message), 'Krivi kod: odbijen');
+await agent.claim(cfg, r.result.code.toLowerCase());
+pass(cfg.name === 'Staro' && /^[0-9a-f]{64}$/.test(cfg.key) && existsSync(join(adir, 'jarvis-pc.json')), 'Program na računalu: kod prihvaćen (i malim slovima), ključ spremljen u jarvis-pc.json');
+err = null; try { await agent.claim({ proxy: PROXY }, r.result.code); } catch (e) { err = e; }
+pass(err, 'Isti kod ne vrijedi drugi put');
+pass(JSON.stringify((await jj('GET', '/jarvis/pc/list')).result) === '["Staro"]', 'Popis računala: Staro');
+
+// helper: command → agent tick → result
+async function cmd(type, args) {
+  const c = await jj('POST', '/jarvis/pc/cmd', { pc: 'Staro', type, args });
+  if (!c.success) return { ok: false, error: c.msg };
+  await agent.tick(cfg);
+  const res = (await jj('GET', '/jarvis/pc/result?id=' + c.result.id)).result;
+  return res;
+}
+// 2. status
+let s = await cmd('status');
+pass(s.done && s.ok && s.data.cpu >= 0 && s.data.memTotal > 0 && s.data.agent === 1, 'Stanje: procesor, memorija, verzija programa');
+// 3. power / media / open
+s = await cmd('power', { action: 'shutdown' });
+pass(s.ok && JSON.stringify(spawned.pop()).includes('"shutdown.exe","/s","/t","30"'), 'Ugasi: shutdown /s /t 30 (30 s upozorenja)');
+s = await cmd('power', { action: 'cancel' });
+pass(s.ok && JSON.stringify(spawned.pop()) === '["shutdown.exe","/a"]', 'Otkaži gašenje: shutdown /a');
+s = await cmd('power', { action: 'lock' });
+pass(s.ok && spawned.pop()[1] === 'user32.dll,LockWorkStation', 'Zaključaj');
+s = await cmd('power', { action: 'format' });
+pass(!s.ok, 'Nepoznata radnja odbijena');
+s = await cmd('media', { action: 'up', steps: 5 });
+pass(s.ok && /For i = 1 To 5/.test(scripts.pop()) , 'Pojačaj: 5 koraka tipke za glasnoću');
+s = await cmd('media', { action: 'play' });
+pass(s.ok && /ChrW\(179\)/.test(scripts.pop()), 'Play/pauza');
+s = await cmd('open', { target: 'notepad' });
+pass(s.ok && spawned.pop()[0] === 'notepad.exe', 'Otvori notepad');
+s = await cmd('open', { target: 'https://www.youtube.com' });
+pass(s.ok && JSON.stringify(spawned.pop()) === '["explorer.exe","https://www.youtube.com"]', 'Otvori adresu u pregledniku');
+s = await cmd('open', { target: 'dokumenti' });
+pass(s.ok && spawned.pop()[1] === join(home, 'Documents'), 'Otvori mapu Dokumenti');
+s = await cmd('open', { target: 'cmd.exe /c del' });
+pass(!s.ok && spawned.length === 0, 'Proizvoljna naredba se ne izvršava');
+s = await cmd('music');
+pass(s.ok && s.data.tracks === 1 && /jarvis-glazba\.m3u$/.test(spawned.pop()[1]), 'Pusti glazbu: popis pjesama iz mape Glazba');
+// 4. files: PC → phone
+s = await cmd('list');
+pass(s.ok && s.data.roots && s.data.items.map(i => i.name).join(',') === 'radna površina,dokumenti,preuzimanja,slike,glazba', 'Mape: samo osobne mape korisnika');
+s = await cmd('list', { folder: 'dokumenti' });
+pass(s.ok && s.data.items[0].name === 'Računi' && s.data.items[0].dir && s.data.items.some(i => i.name === 'popis.txt'), 'Sadržaj Dokumenata (mape prve)');
+s = await cmd('list', { folder: home });
+pass(!s.ok, 'Korisnička mapa iznad dopuštenih: odbijeno');
+s = await cmd('find', { name: 'racun struja' });
+pass(s.ok && s.data.items.length === 1 && s.data.items[0].name === 'Račun struja studeni.pdf', 'Traži "racun struja" (bez kvačica) → nađe "Račun struja studeni.pdf"');
+s = await cmd('send_file', { path: s.data.items[0].path });
+pass(s.ok && s.data.type === 'application/pdf', 'Pošalji datoteku na mobitel');
+let fr = await jarvis('GET', '/jarvis/pc/file?id=' + s.data.fileId);
+pass(fr.status === 200 && (await fr.text()) === '%PDF-1.4 struja' && decodeURIComponent(fr.headers.get('x-file-name')) === 'Račun struja studeni.pdf', 'Mobitel preuzme točan sadržaj i ime');
+s = await cmd('send_file', { path: join(home, 'tajno.txt') });
+pass(!s.ok && /dopuštenim/.test(s.error), 'Datoteka izvan dopuštenih mapa: odbijeno');
+s = await cmd('send_file', { path: join(home, 'Documents', '..', 'tajno.txt') });
+pass(!s.ok, 'Trik s ".." ne prolazi');
+// 5. phone → PC
+r = await (await jarvis('POST', '/jarvis/pc/upload?pc=Staro&open=0', Buffer.from('slika s mobitela'), { 'x-file-name': encodeURIComponent('Slika 1.jpg'), 'x-file-type': 'image/jpeg', 'Content-Type': 'application/octet-stream' })).json();
+pass(r.success && r.result.cmdId, 'Mobitel šalje datoteku (binarno, potpisano)');
+await agent.tick(cfg);
+s = (await jj('GET', '/jarvis/pc/result?id=' + r.result.cmdId)).result;
+pass(s.ok && s.data.path === join(home, 'Downloads', 'Jarvis', 'Slika 1.jpg') && readFileSync(s.data.path, 'utf8') === 'slika s mobitela', 'Spremljeno u Preuzimanja\\Jarvis');
+r = await (await jarvis('POST', '/jarvis/pc/upload?pc=Staro', Buffer.from('druga'), { 'x-file-name': encodeURIComponent('Slika 1.jpg') })).json();
+await agent.tick(cfg);
+s = (await jj('GET', '/jarvis/pc/result?id=' + r.result.cmdId)).result;
+pass(s.data.path.endsWith('Slika 1 (1).jpg'), 'Isto ime: ne prepisuje, dodaje (1)');
+// 6. security & housekeeping
+const bad = await fetch(PROXY + '/agent/poll?since=0', { headers: { 'x-pc-name': 'Staro', 'x-pc-t': String(Date.now()), 'x-pc-sign': 'X' } });
+pass(bad.status === 401, 'Program s krivim ključem: 401');
+const nocors = await fetch(PROXY + '/jarvis/pc/list');
+pass(nocors.status === 403, '/jarvis/* bez Jarvisove stranice: Forbidden');
+r = await jj('POST', '/jarvis/pc/cmd', { pc: 'Nepoznato', type: 'status' });
+pass(!r.success && /nije povezano/.test(r.msg), 'Naredba nepovezanom računalu: jasna poruka');
+const q = JSON.parse(kv.get('pcq:Staro').v); q.forEach(c => { c.ts -= 4 * 60000; }); kv.set('pcq:Staro', { v: JSON.stringify(q) });
+const before = spawned.length; await agent.tick(cfg);
+pass(spawned.length === before, 'Naredbe starije od 3 min se ne izvršavaju');
+const big = Buffer.alloc(21 * 1024 * 1024);
+r = await (await jarvis('POST', '/jarvis/pc/upload?pc=Staro', big, { 'x-file-name': 'velika.bin' })).json();
+pass(!r.success && /20 MB/.test(r.msg), 'Datoteka veća od 20 MB: odbijena');
+pass((await jj('DELETE', '/jarvis/pc?name=Staro')).success && !kv.has('pc:Staro'), 'Uklanjanje računala briše i njegov ključ');
+s = await jj('POST', '/jarvis/pc/cmd', { pc: 'Staro', type: 'status' });
+pass(!s.success, 'Nakon uklanjanja naredbe se ne primaju');
+server.close();
