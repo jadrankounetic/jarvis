@@ -17,7 +17,7 @@ const extraStatus = { d3: [{ code: 'switch', value: false }, { code: 'cur_power'
 let cloudTimers = [], timerSeq = 0, timerForbid = false, v1Forbid = false, lastDeleteBody = '', v1Timers = [];
 const tuyaLog = [];
 // --- fake posrednik v2 ---
-let oldWorker = false, honSecrets = true, srvTimers = [], honCalls = [], badSigns = 0;
+let srvVersion = 3, oldWorker = false, honSecrets = true, srvTimers = [], honCalls = [], badSigns = 0;
 let ac = { mac: 'aa-bb', type: 'AC', name: 'Klima dnevni', model: 'AS71PEPHRA', limits: { min: 16, max: 30, modes: ['0', '1', '2', '4', '6'] }, state: { online: true, on: false, mode: 4, temp: 21, room: 19.5, fan: 3 } };
 function worker(url, opts) {
   const u = new URL(url), method = opts.method || 'GET', body = opts.body || '';
@@ -26,7 +26,7 @@ function worker(url, opts) {
   const expect = nodeCrypto.createHmac('sha256', SECRET).update([h['x-jarvis-t'], method, u.pathname + u.search, nodeCrypto.createHash('sha256').update(body).digest('hex')].join('\n')).digest('hex').toUpperCase();
   if (h['x-jarvis-sign'] !== expect) { badSigns++; return res({ success: false, msg: 'neispravan potpis' }, 401); }
   const b = body ? JSON.parse(body) : null;
-  if (u.pathname === '/jarvis/ping') return res({ success: true, result: { version: 2, kv: true, tuya: true, hon: honSecrets, cron: Date.now() - 30000 } });
+  if (u.pathname === '/jarvis/ping') return res({ success: true, result: { version: srvVersion, kv: true, tuya: true, hon: honSecrets, cron: Date.now() - 4 * 60000 } });
   if (u.pathname === '/jarvis/timers') {
     if (method === 'POST') { srvTimers.push(b); return res({ success: true, result: true }); }
     if (method === 'DELETE') { const ids = u.searchParams.get('id').split(','); srvTimers = srvTimers.filter(t => !ids.includes(t.id)); return res({ success: true, result: true }); }
@@ -138,7 +138,7 @@ const lastHon = () => honCalls[honCalls.length - 1];
 
 (async () => {
   await sleep(3800);
-  pass(JSON.parse(w.localStorage.getItem('jarvis_proxy_info') || '{}').version === 2, 'Pri pokretanju: posrednik v2 prepoznat');
+  pass(JSON.parse(w.localStorage.getItem('jarvis_proxy_info') || '{}').version === 3, 'Pri pokretanju: posrednik v3 prepoznat');
   pass(JSON.parse(w.localStorage.getItem('jarvis_hon_devices') || '[]').length === 1, 'Pri pokretanju: klima učitana (perilica preskočena)');
 
   console.log('--- 1. Klima glasom ---');
@@ -210,9 +210,13 @@ const lastHon = () => honCalls[honCalls.length - 1];
 
   console.log('--- 5. Postavke i stari posrednik ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 12.0', 'Verzija 12.0');
+  pass($('versionLabel').textContent === 'Verzija 12.1', 'Verzija 12.1');
   click($('tuyaTestBtn')); await waitFor(() => /klima/.test($('tuyaStatus').textContent), 'test');
-  pass($('tuyaStatus').textContent.includes('Posrednik v2: raspored ✓') && $('tuyaStatus').textContent.includes('klima ✓ Klima dnevni'), 'Test veze: posrednik v2, raspored ✓, klima ✓');
+  pass($('tuyaStatus').textContent.includes('Posrednik v3: raspored ✓ (Cron radi, zadnja oznaka prije 4 min)') && $('tuyaStatus').textContent.includes('klima ✓ Klima dnevni'), 'Test veze: posrednik v3, raspored ✓ (Cron prije 4 min), klima ✓');
+  srvVersion = 2;
+  click($('tuyaTestBtn')); await waitFor(() => /noviji kod/.test($('tuyaStatus').textContent), 'v2 warn');
+  pass($('tuyaStatus').textContent.includes('zalijepi noviji kod (v3)'), 'Posrednik v2: upozorenje da treba noviji kod');
+  srvVersion = 3;
   pass(badSigns === 0, 'Svi zahtjevi posredniku ispravno potpisani');
   oldWorker = true;
   click($('tuyaTestBtn')); await waitFor(() => /stara verzija/.test($('tuyaStatus').textContent), 'old');

@@ -6,7 +6,7 @@
 const ALLOWED_ORIGINS = ['https://<korisnik>.github.io'];
 const TUYA_HOST = /^https:\/\/openapi(-[a-z]+)?\.tuya(eu|us|cn|in)\.com$/;
 const PASS = ['client_id', 'sign', 't', 'sign_method', 'access_token', 'nonce', 'content-type'];
-const VERSION = 2;
+const VERSION = 3; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day)
 
 // hOn (kao službena aplikacija; prema otvorenom projektu pyhOn)
 const HON_API = 'https://api-iot.he.services';
@@ -111,7 +111,9 @@ function localParts(ms, tz) {
 }
 async function runDue(env, now) {
   if (!env.JARVIS_KV) return;
-  await env.JARVIS_KV.put('cron_at', String(now));
+  // Free KV allows 1000 writes a day — the "Cron is alive" mark is written only every ~10 minutes.
+  const last = Number(await env.JARVIS_KV.get('cron_at')) || 0;
+  if (now - last > 9 * 60000) { try { await env.JARVIS_KV.put('cron_at', String(now)); } catch {} } // never let the mark block the timers
   const list = await kvGet(env, 'timers', []);
   if (!list.length) return;
   const keep = [], log = [];

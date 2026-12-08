@@ -10,8 +10,8 @@ const { default: w } = await import(pathToFileURL(tmp).href);
 import { createHash, createHmac } from 'node:crypto';
 const pass = (c, m) => console.log((c ? 'PASS' : 'FAIL') + ' — ' + m);
 const O = 'https://example.github.io', P = 'https://jarvis-tuya.x.workers.dev';
-const kvStore = new Map();
-const env = { TUYA_ID: 'tid', TUYA_SECRET: 'tsecret', HON_EMAIL: 'a@b.c', HON_PASSWORD: 'pw', JARVIS_KV: { get: async k => kvStore.get(k) ?? null, put: async (k, v) => { kvStore.set(k, v); } } };
+const kvStore = new Map(); let cronMarks = 0;
+const env = { TUYA_ID: 'tid', TUYA_SECRET: 'tsecret', HON_EMAIL: 'a@b.c', HON_PASSWORD: 'pw', JARVIS_KV: { get: async k => kvStore.get(k) ?? null, put: async (k, v) => { if (k === 'cron_at') cronMarks++; kvStore.set(k, v); } } };
 // ---- fake hOn ----
 const AC = { macAddress: 'aa-bb', applianceTypeName: 'AC', nickName: 'Klima dnevni', modelName: 'AS71PEPHRA', applianceModelId: 123, serialNumber: '1234567890ABCDEFGH', eepromId: 'E1', fwVersion: '1.0' };
 const SETTINGS = { description: 'x', protocolType: 'y',
@@ -68,7 +68,7 @@ pass(r.status === 403, 'Tuđa stranica: Forbidden');
 let x = await jreq('GET', '/jarvis/ping', null, 'krivo');
 pass(x.status === 401 && /Access Secret/.test(x.j.msg), 'Krivi potpis: 401 s jasnom porukom');
 x = await jreq('GET', '/jarvis/ping');
-pass(x.j.success && x.j.result.version === 2 && x.j.result.kv && x.j.result.tuya && x.j.result.hon && x.cors === O, 'Ping: verzija 2, KV, Tuya i hOn tajne postoje');
+pass(x.j.success && x.j.result.version === 3 && x.j.result.kv && x.j.result.tuya && x.j.result.hon && x.cors === O, 'Ping: verzija 3, KV, Tuya i hOn tajne postoje');
 // hOn devices
 x = await jreq('GET', '/jarvis/hon/devices');
 const ac = x.j.result && x.j.result.find(d => d.type === 'AC');
@@ -126,6 +126,10 @@ const before = tuyaLog.length;
 await w.scheduled({}, env, { waitUntil: p => ctx.p = p }); await ctx.p;
 await w.scheduled({}, env, { waitUntil: p => ctx.p = p }); await ctx.p; // same minute again
 pass(tuyaLog.filter(l => l.path.endsWith('/commands')).length === 2 && JSON.parse(kvStore.get('timers')).length === 1 && JSON.parse(kvStore.get('timers'))[0].lastRun, 'Ponavljajući timer: izvršen jednom u toj minuti i ostaje za sutra');
+pass(cronMarks === 1, 'Oznaka "Cron radi" upisana samo jednom u 3 minute (besplatni KV: 1000 upisa dnevno)');
+Date.now = () => now + 11 * 60000;
+await w.scheduled({}, env, { waitUntil: p => ctx.p = p }); await ctx.p;
+pass(cronMarks === 2, 'Nakon 10 minuta oznaka se obnovi');
 Date.now = fakeNow;
 x = await jreq('DELETE', '/jarvis/timers?id=t3');
 pass(JSON.parse(kvStore.get('timers')).length === 0, 'Brisanje timera');

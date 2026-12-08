@@ -1502,7 +1502,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '12.0';
+  const JARVIS_VERSION = '12.1';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -9693,7 +9693,11 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
         try {
           const info = await refreshServerInfo();
           const cronAgo = info.cron ? Math.round((Date.now() - info.cron) / 60000) : null;
-          extra = ' · Posrednik v' + info.version + ': raspored ' + (info.kv && info.tuya ? (cronAgo != null && cronAgo <= 3 ? '✓' : '⚠ Cron još nije radio') : '✕ (KV / tajne)');
+          // the Worker marks "Cron is alive" only every ~10 min (free KV write limit)
+          extra = ' · Posrednik v' + info.version + ': raspored ' + (info.kv && info.tuya
+            ? (cronAgo == null ? '⚠ Cron još nije radio (novi Cron proradi za do 15 min)' : cronAgo <= 12 ? `✓ (Cron radi, zadnja oznaka prije ${cronAgo} min)` : `⚠ Cron se nije javio ${cronAgo} min`)
+            : '✕ (KV / tajne)');
+          if (info.version < 3) extra += ' · ⚠ na Cloudflareu je posrednik v2 — zalijepi noviji kod (v3)';
           if (info.hon) {
             try { const acs = await honRefresh(true); extra += ' · klima ' + (acs.length ? '✓ ' + acs.map(acName).join(', ') : '✕ nema klime u hOn računu'); }
             catch (e) { extra += ' · klima ✕ ' + e.message; }
