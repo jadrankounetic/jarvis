@@ -538,7 +538,7 @@
     display: block; font-size: 10px; letter-spacing: 0.2em;
     color: var(--text-dim); text-transform: uppercase; margin-bottom: 6px;
   }
-  .field input, .field select {
+  .field input, .field select, .field textarea {
     width: 100%;
     background: rgba(var(--accent-rgb), 0.05);
     border: 1px solid var(--border); color: var(--text);
@@ -546,7 +546,7 @@
     font-family: 'JetBrains Mono', monospace; font-size: 13px;
     outline: none; transition: border-color 0.2s;
   }
-  .field input:focus, .field select:focus { border-color: var(--cyan); }
+  .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--cyan); }
   .field-hint { font-size: 10px; color: var(--text-dim); margin-top: 4px; line-height: 1.5; }
   .field-hint a { color: var(--cyan); }
   .field-inline { display: flex; gap: 8px; align-items: center; }
@@ -1132,6 +1132,10 @@
       <input type="text" id="rescueCallerInput" autocomplete="off" placeholder="Ured">
       <div class="field-hint">Reci ili (diskretnije) napiši "spas od punice" — za minutu, ili "spas od punice za 5 minuta" / "odmah". Mobitel zazvoni s lažnim dolaznim pozivom (i uz ugašen ekran — preko glasnoće medija); kad upališ ekran i javiš se, "pozivatelj" te hitno treba. Chrome ne zatvaraj. Otkazivanje: "otkaži spas".</div>
     </div>
+    <div class="field">
+      <label>Spas od punice — što pozivatelj kaže (neobavezno)</label>
+      <textarea id="rescueLinesInput" rows="3" placeholder="Prazno = ugrađeni razlozi (hitno testiranje zadatka na IIM Inventoryju). Vlastiti razlozi: svaki u svoj red."></textarea>
+    </div>
     <div id="protocolsList" class="reminders-list"></div>
     <div class="field">
       <label>Protocol Name</label>
@@ -1543,7 +1547,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '13.8';
+  const JARVIS_VERSION = '13.9';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -8223,11 +8227,15 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   // Armed quietly (text only, never spoken). When the time comes the phone "rings" with a full-screen
   // incoming call; on answer Jarvis plays the caller with an urgent reason to leave. Needs Jarvis open.
   const RESCUE_LINES = [
-    'Dobar dan, oprostite što smetam. Imamo hitan problem na poslu i trebamo vas odmah. Možete li doći u roku od pola sata? Hvala, čekamo vas.',
-    'Bok, oprosti što zovem ovako. Pukla je cijev i voda curi na sve strane, trebam pomoć odmah. Možeš li doći što prije? Hvala ti, spasio si me.',
-    'Dobar dan, zovem zbog dostave. Kurir je pred vašim vratima s paketom koji morate osobno preuzeti i čeka još petnaest minuta. Možete li doći? U redu, čekamo.',
-    'Hej, ja sam. Auto mi je stao nasred ceste i nemam koga drugog zvati. Možeš li doći po mene što prije? Hvala ti, javim ti točno gdje sam.',
+    'Bok, oprosti što zovem ovako kasno. Imamo problem na IIM Inventoryju: nakon sinoćnje nadogradnje noćno zatvaranje zaliha u hotelu ne prolazi i skladište je blokirano. Trebam te hitno da testiraš zadatak 4 7 1 2, zatvaranje inventure po odjelima. Možeš li sjesti za računalo u idućih pola sata? Super, hvala ti, šaljem ti detalje na mail.',
+    'Hej, ja sam. Klijent je upravo javio da im se na IIM Inventoryju ne slažu količine nakon međuskladišnice između glavnog skladišta i kuhinje. Hotel sutra ujutro ima inventuru i ovo mora biti riješeno večeras. Trebam te da hitno testiraš zadatak 5 0 3 8, prijenos robe između skladišta. Možeš li odmah? Odlično, čekam te na pozivu za dvadeset minuta.',
+    'Bok, oprosti na smetnji. Isporuka nove verzije IIM Inventoryja ide večeras, a test primke s djelomičnom isporukom nije prošao. Bez tvoje potvrde ne možemo pustiti verziju hotelima. Trebam te da prođeš zadatak 4 9 6 1, zaprimanje robe po narudžbenici, i javiš je li u redu. Može u idućih pola sata? Hvala ti, puno mi značiš.',
+    'Hej, hitno je. Na IIM Inventoryju izvještaj o utrošku namirnica za hotelski restoran prikazuje krive normative, a kontroling ga treba sutra u osam. Trebam te da testiraš zadatak 5 1 2 0, obračun utroška po normativima, prije nego ispravak pustimo dalje. Možeš li se spojiti što prije? Super, šaljem ti pristupne podatke.',
   ];
+  function rescueLines() { // own lines from Settings (one per row) replace the built-in ones
+    const own = (localStorage.getItem('jarvis_rescue_lines') || '').split('\n').map(x => x.trim()).filter(x => x.length > 10);
+    return own.length ? own : RESCUE_LINES;
+  }
   let rescueLineNo = Math.floor(Math.random() * 4); // each call a different reason, in turn
   let rescue = null; // { at, tick, card, audio, ringTimer, overlay }
   function rescueCaller() { return (localStorage.getItem('jarvis_rescue_caller') || '').trim() || 'Ured'; }
@@ -8336,7 +8344,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       if (rescue === me) {
         // wait out anything Jarvis is still saying, otherwise speak() of the caller would be skipped or cut
         for (let i = 0; state.speaking && i < 40; i++) await new Promise(r => setTimeout(r, 100));
-        const line = RESCUE_LINES[rescueLineNo++ % RESCUE_LINES.length];
+        const lines = rescueLines(), line = lines[rescueLineNo++ % lines.length];
         await speak(line, 'hr-HR');
       }
       state.textMode = wasText;
@@ -9881,6 +9889,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     $('continuousConvToggle').checked = state.continuousConversation;
     $('textSpeakToggle').checked = state.textSpeak;
     $('rescueCallerInput').value = localStorage.getItem('jarvis_rescue_caller') || '';
+    $('rescueLinesInput').value = localStorage.getItem('jarvis_rescue_lines') || '';
     $('memoryRetentionSelect').value = String(state.memoryRetentionDays);
     $('rezijeUrlInput').value = state.rezijeUrl;
     $('rezijeNodeInput').value = state.rezijeNode;
@@ -9954,6 +9963,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     state.continuousConversation = $('continuousConvToggle').checked;
     state.textSpeak = $('textSpeakToggle').checked;
     { const v = $('rescueCallerInput').value.trim(); try { v ? localStorage.setItem('jarvis_rescue_caller', v) : localStorage.removeItem('jarvis_rescue_caller'); } catch {} }
+    { const v = $('rescueLinesInput').value.trim(); try { v ? localStorage.setItem('jarvis_rescue_lines', v) : localStorage.removeItem('jarvis_rescue_lines'); } catch {} }
     try { localStorage.setItem('jarvis_text_speak', String(state.textSpeak)); } catch {}
     state.memoryRetentionDays = parseInt($('memoryRetentionSelect').value, 10);
     readRezijeInputs();
@@ -10061,7 +10071,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       'jarvis_last_briefing_date', 'jarvis_protocols',
       'jarvis_continuous_conv', 'jarvis_memories', 'jarvis_memory_retention',
       'jarvis_contacts', 'jarvis_expenses', 'jarvis_usage_stats',
-      'jarvis_anthropic_effort', 'jarvis_ideas', 'jarvis_theme', 'jarvis_mode', 'jarvis_quiz_best', 'jarvis_quiz_seen', 'jarvis_quiz_voice', 'jarvis_text_speak', 'jarvis_text_open', 'jarvis_rescue_caller', ...TUYA_STORE_KEYS,
+      'jarvis_anthropic_effort', 'jarvis_ideas', 'jarvis_theme', 'jarvis_mode', 'jarvis_quiz_best', 'jarvis_quiz_seen', 'jarvis_quiz_voice', 'jarvis_text_speak', 'jarvis_text_open', 'jarvis_rescue_caller', 'jarvis_rescue_lines', ...TUYA_STORE_KEYS,
       'jarvis_openai_key', 'jarvis_openai_model', 'jarvis_provider_enabled', 'jarvis_wa_country',
       'jarvis_shopping', 'jarvis_warranties', 'jarvis_dates', 'jarvis_last_notice_date',
       'jarvis_rezije_url', 'jarvis_rezije_node', 'jarvis_rezije_auth', 'jarvis_rezije_app_url', 'jarvis_rezije_title',

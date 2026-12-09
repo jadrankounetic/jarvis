@@ -48,7 +48,7 @@ const card = () => [...d.querySelectorAll('.card-util')].filter(c => c.textConte
   click($('rcAccept'));
   pass(w.__tracks[w.__tracks.length - 1].paused, 'Javljanje zaustavlja zvonjavu');
   await waitFor(() => events.length === 1, 'speaks', 4000);
-  pass(events.length === 1 && /hitan|odmah|što prije|osobno preuzeti/.test(events[0]), 'Nakon javljanja "pozivatelj" izgovara hitan razlog (i u tihom načinu pisanja)');
+  pass(events.length === 1 && /IIM Inventory/.test(events[0]) && /zadatak \d \d \d \d/.test(events[0]), 'Nakon javljanja "pozivatelj" traži hitno testiranje zadatka na IIM Inventoryju (i u tihom načinu pisanja)');
   pass($('rcEnd') && /\d\d:\d\d/.test($('rcSub').textContent), 'Tijekom poziva: trajanje i tipka Završi');
   click($('rcEnd')); await sleep(50);
   pass(!$('rescueCall'), 'Završi zatvara poziv');
@@ -82,9 +82,14 @@ const card = () => [...d.querySelectorAll('.card-util')].filter(c => c.textConte
   await type('spas od punice 2 minute'); await sleep(150);
   pass(lastA().includes('Ekran mora ostati upaljen'), 'Ako preglednik ne dopusti zvuk: jasno kaže da ekran mora ostati upaljen');
   await type('otkaži spas'); w.__playFails = false;
+  click($('settingsBtn')); await sleep(40); $('rescueLinesInput').value = 'Trebam te hitno na sastanku s klijentom, možeš li doći?'; click($('saveSettings')); await sleep(60);
+  await type('spas od punice odmah'); await waitFor(() => $('rescueCall'), 'call5', 8000);
+  const ev5 = events.length; click($('rcAccept')); await waitFor(() => events.length === ev5 + 1, 'own line', 5000);
+  pass(events[ev5] === 'Trebam te hitno na sastanku s klijentom, možeš li doći?', 'Vlastiti razlog iz postavki zamjenjuje ugrađene');
+  click($('rcEnd')); await sleep(50);
   const n = aiCalls; await type('kako spasiti biljku koja vene'); await sleep(300);
   pass(aiCalls === n + 1, 'Obično pitanje sa "spasiti" nije protokol');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 13.8', 'Verzija 13.8');
+  pass($('versionLabel').textContent === 'Verzija 13.9', 'Verzija 13.9');
   process.exit(0);
 })().catch(e => { console.error('TEST ERROR', e); process.exit(1); });
