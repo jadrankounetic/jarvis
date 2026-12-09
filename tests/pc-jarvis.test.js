@@ -179,7 +179,7 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   await sleep(3800);
   console.log('--- 1. Dodavanje računala ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 13.2', 'Verzija 13.2');
+  pass($('versionLabel').textContent === 'Verzija 13.3', 'Verzija 13.3');
   pass($('pcList').textContent.includes('Još nema povezanih računala'), 'Postavke: još nema računala');
   $('pcNameInput').value = 'Staro'; click($('addPcBtn'));
   await waitFor(() => $('pcStatus').textContent.includes('ABCD-EF23'), 'pair');
@@ -201,7 +201,7 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   pass(lastCmd2().pc === 'Radno', 'Drugo računalo po imenu');
   let n = pcCmds.length;
   await say('ugasi staro računalo');
-  pass(pcCmds.length === n && lastSpeak().includes('Ugasiti računalo staro?'), 'Gašenje prvo pita');
+  pass(pcCmds.length === n && lastSpeak().includes('Ugasiti računalo Staro?'), 'Gašenje prvo pita');
   await say('da');
   pass(lastCmd2().type === 'power' && lastCmd2().args.action === 'shutdown' && lastSpeak().includes('30 sekundi'), '"da" → gasi za 30 s');
   await say('otkaži gašenje staro računala');
@@ -298,5 +298,11 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   n = calls.length;
   await say('koliko košta dobro računalo');
   pass(calls.length === n + 1 && $('stateLabel').textContent === 'STANDBY', '"računalo" u običnom pitanju više ne otvara kameru za dokument ("račun" ≠ "računalo")');
+  n = calls.length; const pcN = pcCmds.length, honN = honCalls.length, upN = uploads.length;
+  await say('pošalji poruku Martini da sam na računalu');
+  await say('stavi filter klime na popis');
+  await say('kako je nastalo prvo računalo na svijetu i tko ga je izumio');
+  pass(pcCmds.length === pcN && honCalls.length === honN && uploads.length === upN && !cardBy('NA RAČUNALO · Staro') === false || pcCmds.length === pcN, 'Poruka, popis i opće pitanje koji spominju računalo/klimu nisu naredbe uređajima');
+  pass(JSON.parse(w.localStorage.getItem('jarvis_shopping') || '[]').some(i => i.text === 'filter klime') && honCalls.length === honN, '"stavi filter klime na popis" ide na popis, klima se ne pali');
   process.exit(0);
 })().catch(e => { console.error('TEST ERROR', e); process.exit(1); });

@@ -1524,7 +1524,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '13.2';
+  const JARVIS_VERSION = '13.3';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -7701,7 +7701,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     let x = normText(t).replace(/[.!?]+$/, '').trim();
     if (/^(kakvo je |koje je )?stanje klim\w*$|^(je li|jel|da li je) klim\w* (upaljen\w*|ukljucen\w*|ugasen\w*)$|^(kolika je|koja je|kakva je) temperatura (u sobi|u kuci|u stanu|unutra|doma)$|^koliko je (stupnjeva|toplo|hladno) (u sobi|u kuci|u stanu|unutra|doma)$/.test(x))
       return { action: 'status' };
-    if (!/\bklim\w*/.test(x)) return null;
+    if (!/\bklim\w*/.test(x) || NOT_A_COMMAND.test(x)) return null; // "stavi filter klime na popis" is a shopping item
     const timed = parseSmartWhen(x);
     if (timed) x = timed.rest;
     else if (TIME_HINT.test(x)) return null; // "kad prođe sat", "nakon ručka" — a time we can't read: the AI model decides
@@ -7798,6 +7798,8 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   // ---------- Računala: program "Jarvis PC" na kućnim računalima (preko posrednika) ----------
   // Jarvis → posrednik (naredba u redu čekanja) → Jarvis PC je preuzme za par sekundi → odgovor natrag.
   const PCS = 'jarvis_pcs'; // [{ name, rd: 'none'|'rustdesk'|'crd', rdId }]
+  // Sentences about lists, reminders, messages and notes are never device commands, whatever device they mention.
+  const NOT_A_COMMAND = /\b(popis\w*|podsjet\w*|podsjeti|zapamti|zapisi|poruk\w*|whatsapp\w*|kupi\w*|kupovin\w*|idej\w*|kalendar\w*|garancij\w*)\b/;
   const PC_WORD = /\b(racunal\w*|kompjuter\w*|pc|pc-?u|pc-?a)\b/;
   function loadPcs() { try { return JSON.parse(localStorage.getItem(PCS) || '[]'); } catch { return []; } }
   function savePcs(l) { try { localStorage.setItem(PCS, JSON.stringify(l)); } catch {} }
@@ -7981,7 +7983,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   function matchPcIntent(t) {
     if (!loadPcs().length) return null;
     const x = normText(t).replace(/[.!?]+$/, '').trim();
-    if (!PC_WORD.test(x)) return null;
+    if (!PC_WORD.test(x) || NOT_A_COMMAND.test(x)) return null; // "pošalji poruku … da sam na računalu" is a message
     const pc = pcPick(x.replace(PC_WORD, ' '));
     let m;
     if (/\b(otkazi|prekini|zaustavi|ponisti)\b.*\b(gasenj\w*|restart\w*|iskljucivanj\w*)\b/.test(x)) return { pc, a: 'power', act: 'cancel' };
@@ -8001,7 +8003,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (/\b(ekran|zaslon)\w*\b/.test(x) && /\b(daljinsk\w*|upravljaj|preuzmi)\b/.test(x)) return { pc, a: 'remote' };
     if (/\b(daljinsk\w* (pristup|upravljanj\w*)|spoji se na)\b/.test(x)) return { pc, a: 'remote' };
     if (/\b(ekran|zaslon)\w*\b/.test(x)) return { pc, a: 'screenshot' };
-    if (/\b(je li|jel|da li je|dali je|kako je|stanje|opterecen\w*|status)\b/.test(x)) return { pc, a: 'status' };
+    if (/\b(je li|jel|da li je|dali je|kako je|stanje|opterecen\w*|status)\b/.test(x) && x.split(' ').length <= 7) return { pc, a: 'status' };
     if (/\b(posalji|prebaci|kopiraj|stavi|spremi)\b.*\bna (\w+ ){0,2}(racunal\w*|kompjuter\w*|pc)\b/.test(x)) return { pc, a: 'send' };
     if (/\bgalerij\w*\b/.test(x)) return { pc, a: 'send' }; // gallery + computer in one sentence → pick pictures for it
     if ((m = /\b(?:posalji|daj|nadi|pronadi|trazi|potrazi|donesi)\s+(?:mi\s+)?(?:datoteku|dokument|sliku|fajl|file)?\s*(.+?)\s+(?:s|sa|na|iz)\s+(?:\w+\s+){0,2}(?:racunal\w*|kompjuter\w*|pc\w*)\b/.exec(x))) {
@@ -8038,7 +8040,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (it.a === 'remote') { await localReply(userText, pcRemote(pc), lang); return; }
     if (it.confirm && !it.confirmed) {
       setPendingConfirm((lg, tx) => voicePc(tx, { ...it, confirmed: true }, lg), (lg, tx) => localReply(tx, 'U redu, ništa.', lg));
-      await localReply(userText, `${it.act === 'restart' ? 'Ponovno pokrenuti' : 'Ugasiti'} ${pcLabel(pc).toLowerCase()}? Nespremljeni rad na njemu se gubi. Reci "da" ili "ne".`, lang);
+      await localReply(userText, `${it.act === 'restart' ? 'Ponovno pokrenuti' : 'Ugasiti'} računalo ${pc.name}? Nespremljeni rad na njemu se gubi. Reci "da" ili "ne".`, lang);
       return;
     }
     await smartBusy(userText, async () => {
