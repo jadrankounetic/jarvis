@@ -10,6 +10,9 @@ const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true
     w.SpeechSynthesisUtterance = function (t) { this.text = t; };
     w.speechSynthesis = { getVoices: () => [], cancel() {}, speak(u) { events.push(u.text); setTimeout(() => u.onend && u.onend(), 5); } };
     w.navigator.vibrate = (p) => { vib.push(p); return true; };
+    w.__tracks = [];
+    w.URL.createObjectURL = (b) => { w.__lastBlob = b; return 'blob:ring'; }; w.URL.revokeObjectURL = () => {};
+    w.Audio = function () { const a = { paused: true, play() { a.paused = false; w.__tracks.push(a); return w.__playFails ? Promise.reject(new Error('NotAllowed')) : Promise.resolve(); }, pause() { a.paused = true; }, removeAttribute() {}, load() {} }; return a; };
   } });
 const w = dom.window, d = w.document, $ = id => d.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -22,9 +25,13 @@ const card = () => [...d.querySelectorAll('.card-util')].filter(c => c.textConte
 (async () => {
   await sleep(300);
   await type('spas od punice za 5 minuta');
-  pass(lastA() === 'Protokol aktiviran. "Ured" zove za 5 min.' && card() && /PROTOKOL P · [45]:\d\d/.test(card().textContent), 'Aktiviranje s vremenom: kartica s odbrojavanjem');
+  pass(lastA().startsWith('Protokol aktiviran. "Ured" zove za 5 min.') && card() && /PROTOKOL P · [45]:\d\d/.test(card().textContent), 'Aktiviranje s vremenom: kartica s odbrojavanjem');
   pass(events.length === 0 && aiCalls === 0, 'Tiho: ništa se ne izgovara, bez AI modela');
+  await sleep(100);
+  pass(w.__tracks.length === 1 && !w.__tracks[0].paused && lastA().includes('i uz ugašen ekran') && card().textContent.includes('Ekran smiješ ugasiti'), 'Zvono kao glazba: zapis svira od aktiviranja; poruka i kartica kažu da ekran smije biti ugašen');
+  pass(w.__lastBlob.type === 'audio/wav' && w.__lastBlob.size === 44 + (300 + 45) * 8000, 'Zapis: 5 min tišine + 45 s zvonjave (WAV)');
   await type('otkaži spas');
+  pass(w.__tracks[0].paused, 'Otkazivanje zaustavlja zapis');
   pass(!card() && lastA() === 'Protokol je otkazan.', '"otkaži spas"');
   click($('settingsBtn')); await sleep(40); $('rescueCallerInput').value = 'Šef Marko'; click($('saveSettings')); await sleep(60);
   await type('spas od punice odmah');
@@ -33,7 +40,9 @@ const card = () => [...d.querySelectorAll('.card-util')].filter(c => c.textConte
   const ov = $('rescueCall');
   pass(ov && ov.textContent.includes('Dolazni poziv') && ov.textContent.includes('Šef Marko') && $('rcAccept') && $('rcDecline'), 'Lažni dolazni poziv preko cijelog ekrana: ime, Prihvati, Odbij');
   pass(vib.length > 0 && !card(), 'Mobitel vibrira (zvoni); kartica odbrojavanja nestala');
+  pass(!w.__tracks[w.__tracks.length - 1].paused, 'Tijekom zvonjave zapis svira');
   click($('rcAccept'));
+  pass(w.__tracks[w.__tracks.length - 1].paused, 'Javljanje zaustavlja zvonjavu');
   await waitFor(() => events.length === 1, 'speaks', 4000);
   pass(events.length === 1 && /hitan|odmah|što prije|osobno preuzeti/.test(events[0]), 'Nakon javljanja "pozivatelj" izgovara hitan razlog (i u tihom načinu pisanja)');
   pass($('rcEnd') && /\d\d:\d\d/.test($('rcSub').textContent), 'Tijekom poziva: trajanje i tipka Završi');
@@ -59,9 +68,19 @@ const card = () => [...d.querySelectorAll('.card-util')].filter(c => c.textConte
   await type('spas od punice odmah'); await waitFor(() => $('rescueCall'), 'call2', 8000);
   click($('rcDecline')); await sleep(50);
   pass(!$('rescueCall'), 'Odbij zatvara poziv');
+  // screen was off when the time came: JS was paused; on return the call shows at once
+  await type('spas od punice 2 minute'); await sleep(100);
+  w.eval("Date.now = (o => () => o() + 125000)(Date.now)");
+  d.dispatchEvent(new w.Event('visibilitychange')); await sleep(100);
+  pass(!!$('rescueCall'), 'Ekran upaljen nakon isteka vremena: poziv se odmah prikaže');
+  click($('rcDecline')); await sleep(50);
+  w.__playFails = true;
+  await type('spas od punice 2 minute'); await sleep(150);
+  pass(lastA().includes('Ekran mora ostati upaljen'), 'Ako preglednik ne dopusti zvuk: jasno kaže da ekran mora ostati upaljen');
+  await type('otkaži spas'); w.__playFails = false;
   const n = aiCalls; await type('kako spasiti biljku koja vene'); await sleep(300);
   pass(aiCalls === n + 1, 'Obično pitanje sa "spasiti" nije protokol');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 13.6', 'Verzija 13.6');
+  pass($('versionLabel').textContent === 'Verzija 13.7', 'Verzija 13.7');
   process.exit(0);
 })().catch(e => { console.error('TEST ERROR', e); process.exit(1); });

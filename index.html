@@ -1130,7 +1130,7 @@
     <div class="field">
       <label>Spas od punice — tko "zove"</label>
       <input type="text" id="rescueCallerInput" autocomplete="off" placeholder="Ured">
-      <div class="field-hint">Reci ili (diskretnije) napiši "spas od punice" — za minutu, ili "spas od punice za 5 minuta" / "odmah". Mobitel zazvoni s lažnim dolaznim pozivom; kad se javiš, "pozivatelj" te hitno treba. Jarvis mora ostati otvoren. Otkazivanje: "otkaži spas".</div>
+      <div class="field-hint">Reci ili (diskretnije) napiši "spas od punice" — za minutu, ili "spas od punice za 5 minuta" / "odmah". Mobitel zazvoni s lažnim dolaznim pozivom (i uz ugašen ekran — preko glasnoće medija); kad upališ ekran i javiš se, "pozivatelj" te hitno treba. Chrome ne zatvaraj. Otkazivanje: "otkaži spas".</div>
     </div>
     <div id="protocolsList" class="reminders-list"></div>
     <div class="field">
@@ -1543,7 +1543,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '13.6';
+  const JARVIS_VERSION = '13.7';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -8243,8 +8243,44 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (rest && !(w && w.when.rel != null)) return { unclear: rest };
     return { sec: w ? Math.min(3600, w.when.rel * 60) : 60 };
   }
+  // "Zvono kao glazba": one sound file — silence for the delay, then 45 s of ringing. A page that plays
+  // sound is not paused when the screen goes off, so the phone rings in the pocket too (media volume).
+  const RESCUE_RING_SEC = 45;
+  function rescueWav(delaySec) {
+    const rate = delaySec <= 600 ? 8000 : 4000; // long waits: smaller file
+    const n = Math.round((delaySec + RESCUE_RING_SEC) * rate);
+    const buf = new Uint8Array(44 + n), dv = new DataView(buf.buffer);
+    const str = (o, t) => { for (let i = 0; i < t.length; i++) buf[o + i] = t.charCodeAt(i); };
+    str(0, 'RIFF'); dv.setUint32(4, 36 + n, true); str(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, rate, true); dv.setUint32(28, rate, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); str(36, 'data'); dv.setUint32(40, n, true);
+    const start = Math.round(delaySec * rate);
+    for (let i = 0; i < start; i++) buf[44 + i] = 128 + (i & 1); // near-silence (a faint dither keeps the stream "alive")
+    for (let i = start; i < n; i++) {
+      const t = (i - start) / rate, c = t % 3; // ring-ring … pause, every 3 s
+      const on = c < 0.4 || (c >= 0.6 && c < 1.0);
+      buf[44 + i] = on ? Math.round(128 + 55 * Math.sin(2 * Math.PI * 480 * t) + 55 * Math.sin(2 * Math.PI * 620 * t)) : 128;
+    }
+    return new Blob([buf], { type: 'audio/wav' });
+  }
+  // Returns true when the track is playing (then the ring also works with the screen off).
+  async function rescueStartTrack(me, delaySec) {
+    try {
+      const a = new Audio(); a.src = URL.createObjectURL(rescueWav(delaySec)); a.preload = 'auto';
+      const p = a.play(); if (!p || !p.then) return false;
+      await p;
+      me.track = a;
+      try {
+        if ('mediaSession' in navigator && window.MediaMetadata) {
+          navigator.mediaSession.metadata = new MediaMetadata({ title: 'Dolazni poziv', artist: rescueCaller(), album: 'Mobitel' });
+          ['play', 'pause', 'seekbackward', 'seekforward', 'previoustrack', 'nexttrack', 'stop'].forEach(k => { try { navigator.mediaSession.setActionHandler(k, () => {}); } catch {} });
+        }
+      } catch {}
+      return true;
+    } catch { return false; }
+  }
   function rescueStopRing() {
     if (!rescue) return;
+    if (rescue.track) { try { rescue.track.pause(); } catch {} }
     clearInterval(rescue.ringTimer); rescue.ringTimer = null;
     try { if (navigator.vibrate) navigator.vibrate(0); } catch {}
   }
@@ -8254,11 +8290,14 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (rescue.overlay) rescue.overlay.remove();
     if (rescue.card && rescue.card.isConnected) rescue.card.remove();
     try { if (rescue.audio) rescue.audio.close(); } catch {}
+    if (rescue.track) { try { URL.revokeObjectURL(rescue.track.src); rescue.track.removeAttribute('src'); rescue.track.load(); } catch {} }
+    try { if ('mediaSession' in navigator) navigator.mediaSession.metadata = null; } catch {}
     if (state.speaking) interruptSpeech();
     rescue = null;
   }
   function rescueRingOnce() {
     try { if (navigator.vibrate) navigator.vibrate([600, 200, 600]); } catch {}
+    if (rescue && rescue.track) return; // the sound track is already ringing
     const ctx = rescue && rescue.audio; if (!ctx) return;
     try {
       [0, 0.45].forEach(off => [480, 620].forEach(f => {
@@ -8282,7 +8321,8 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       <div class="rc-btns"><button type="button" class="rc-btn rc-no" id="rcDecline" aria-label="Odbij">✕</button><button type="button" class="rc-btn rc-yes" id="rcAccept" aria-label="Prihvati">✆</button></div>`;
     document.body.appendChild(ov);
     rescueRingOnce(); rescue.ringTimer = setInterval(rescueRingOnce, 2500);
-    setTimeout(() => { if (rescue === me && me.ringTimer) rescueEnd(); }, 45000); // nobody answered
+    // nobody answered: 45 s from the planned moment (the screen may have been off for part of it, but not less than 15 s from now)
+    setTimeout(() => { if (rescue === me && me.ringTimer) rescueEnd(); }, Math.max(15000, me.at + RESCUE_RING_SEC * 1000 - Date.now()));
     ov.querySelector('#rcDecline').addEventListener('click', rescueEnd);
     ov.querySelector('#rcAccept').addEventListener('click', async () => {
       rescueStopRing();
@@ -8303,6 +8343,12 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       setTimeout(() => { if (rescue === me) rescueEnd(); }, 4000);
     });
   }
+  // Screen back on (or Jarvis back in front) after the time has come: show the call straight away.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !rescue || rescue.overlay) return;
+    if (Date.now() >= rescue.at + (RESCUE_RING_SEC + 30) * 1000) { rescueEnd(); addMessage('assistant', `Propušten poziv: ${rescueCaller()}.`); }
+    else if (Date.now() >= rescue.at) rescueFire();
+  });
   function armRescue(userText, it) {
     if (userText) addMessage('user', userText);
     if (it.cancel) { const had = !!rescue; rescueEnd(); addMessage('assistant', had ? 'Protokol je otkazan.' : 'Protokol nije bio aktivan.'); setState('idle'); updateMic(); return; }
@@ -8313,12 +8359,18 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     try { acquireWakeLock(); } catch {} // the screen must stay on for the "call"
     const left = () => { const s = Math.max(0, Math.round((rescue.at - Date.now()) / 1000)); return `${Math.floor(s / 60)}:${pad2(s % 60)}`; };
     const me = rescue;
-    const draw = () => { if (rescue !== me) return; rescue.card = utilCard(rescue.card, `PROTOKOL P · ${left()}`, `<div class="util-done">Poziv stiže: ${escapeHtml(rescueCaller())}. Ostavi Jarvisa otvorenog i ekran upaljen.</div>`, [{ label: 'Otkaži', cls: 'util-cancel', onClick: rescueEnd }], '🚨'); };
+    const draw = () => { if (rescue !== me) return; rescue.card = utilCard(rescue.card, `PROTOKOL P · ${left()}`, `<div class="util-done">Poziv stiže: ${escapeHtml(rescueCaller())}. ${me.screenOff ? 'Ekran smiješ ugasiti — zvonit će preko glasnoće medija. Chrome ne zatvaraj.' : 'Ostavi Jarvisa otvorenog i ekran upaljen.'}</div>`, [{ label: 'Otkaži', cls: 'util-cancel', onClick: rescueEnd }], '🚨'); };
     draw();
     rescue.tick = setInterval(() => { if (rescue !== me) return; if (Date.now() >= me.at) rescueFire(); else draw(); }, 1000);
     // Quiet on purpose: text only, nothing is spoken.
-    addMessage('assistant', `Protokol aktiviran. "${rescueCaller()}" zove za ${it.sec >= 60 ? Math.round(it.sec / 60) + ' min' : it.sec + ' s'}.`);
+    const msgEl = addMessage('assistant', `Protokol aktiviran. "${rescueCaller()}" zove za ${it.sec >= 60 ? Math.round(it.sec / 60) + ' min' : it.sec + ' s'}.`);
     setState('idle'); updateMic();
+    rescueStartTrack(me, it.sec).then(ok => {
+      if (rescue !== me) return;
+      me.screenOff = ok;
+      updateMessage(msgEl, msgEl.querySelector('.msg-text').textContent + (ok ? ' Zvonit će i uz ugašen ekran (glasnoća medija) — samo ne zatvaraj Chrome.' : ' Ekran mora ostati upaljen.'));
+      draw();
+    });
   }
 
   async function localReply(userText, reply, lang, skipUserBubble) {
