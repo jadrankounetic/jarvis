@@ -7,7 +7,7 @@
 const ALLOWED_ORIGINS = ['https://<korisnik>.github.io'];
 const TUYA_HOST = /^https:\/\/openapi(-[a-z]+)?\.tuya(eu|us|cn|in)\.com$/;
 const PASS = ['client_id', 'sign', 't', 'sign_method', 'access_token', 'nonce', 'content-type'];
-const VERSION = 4; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
+const VERSION = 5; // 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
 const MAX_FILE = 20 * 1024 * 1024; // KV value limit is 25 MiB
 
 // hOn (kao službena aplikacija; prema otvorenom projektu pyhOn)
@@ -383,11 +383,14 @@ async function pcRoute(method, url, body, env) {
   }
   throw new Error('nepoznata putanja ' + p);
 }
-async function enqueue(env, pc, type, args) {
+// Ordinary commands live 3 minutes (a PC that wakes up later must not act on old ones);
+// files for the PC (keep: true) wait 24 hours — as long as the file itself is stored.
+const alive = (c, now) => now - c.ts < (c.keep ? 24 * 3600000 : 3 * 60000);
+async function enqueue(env, pc, type, args, keep) {
   const now = Date.now(), id = randId(8);
-  const q = (await kvGet(env, 'pcq:' + pc, [])).filter(c => now - c.ts < 3 * 60000);
-  q.push({ id, ts: now, type: String(type || ''), args });
-  await env.JARVIS_KV.put('pcq:' + pc, JSON.stringify(q.slice(-20)));
+  const q = (await kvGet(env, 'pcq:' + pc, [])).filter(c => alive(c, now));
+  q.push(keep ? { id, ts: now, type: String(type || ''), args, keep: true } : { id, ts: now, type: String(type || ''), args });
+  await env.JARVIS_KV.put('pcq:' + pc, JSON.stringify(q.slice(-60)));
   return id;
 }
 async function storeFile(env, raw, name, type, to) {
@@ -402,7 +405,7 @@ async function pcUpload(env, url, raw, request) { // phone → PC: store the fil
   if (!(await env.JARVIS_KV.get('pc:' + pc))) throw new Error(`računalo "${pc}" nije povezano`);
   const name = decodeURIComponent(request.headers.get('x-file-name') || 'datoteka');
   const fileId = await storeFile(env, raw, name, request.headers.get('x-file-type'), pc);
-  const cmdId = await enqueue(env, pc, 'save_file', { fileId, name, open: url.searchParams.get('open') === '1' });
+  const cmdId = await enqueue(env, pc, 'save_file', { fileId, name, open: url.searchParams.get('open') === '1' }, true);
   return { success: true, result: { fileId, cmdId } };
 }
 async function fileResponse(env, id, cors) {
@@ -430,12 +433,14 @@ async function agentRoute(request, env, url) {
     if ((request.headers.get('x-pc-sign') || '') !== expect) return json({ success: false, msg: 'neispravan potpis računala — poveži ga ponovno' }, 401);
     if (url.pathname === '/agent/poll') {
       const since = Number(url.searchParams.get('since')) || 0, now = Date.now();
-      const q = (await kvGet(env, 'pcq:' + name, [])).filter(c => c.ts > since && now - c.ts < 3 * 60000);
+      const q = (await kvGet(env, 'pcq:' + name, [])).filter(c => alive(c, now) && (c.keep || c.ts > since));
       return json({ success: true, result: { cmds: q, now } });
     }
     if (url.pathname === '/agent/result' && request.method === 'POST') {
       const b = JSON.parse(new TextDecoder().decode(raw) || '{}');
       if (!b.id) throw new Error('nema id');
+      const q = await kvGet(env, 'pcq:' + name, []);
+      if (q.some(c => c.id === b.id && c.keep)) await env.JARVIS_KV.put('pcq:' + name, JSON.stringify(q.filter(c => c.id !== b.id))); // delivered
       await env.JARVIS_KV.put('pcr:' + b.id, JSON.stringify({ ok: !!b.ok, data: b.data === undefined ? null : b.data, error: b.error || '', pc: name, at: Date.now() }), { expirationTtl: 600 });
       return json({ success: true, result: true });
     }

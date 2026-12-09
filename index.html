@@ -1202,6 +1202,9 @@
         <span class="toggle-slider"></span>
       </label>
     </div>
+    <div class="btn-row" style="margin-top:0;">
+      <button class="btn btn-small-danger" type="button" id="clearQuizBtn">Obriši rezultate kviza</button>
+    </div>
 
     <h3>Memory</h3>
     <div class="field">
@@ -1524,7 +1527,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '13.3';
+  const JARVIS_VERSION = '13.4';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -2074,6 +2077,11 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
       name: 'export_conversation',
       description: 'Export the conversation shown on screen as a text file and open Android sharing (WhatsApp, e-mail…) or save it. Shows a card with Podijeli / Spremi / Kopiraj.',
       input_schema: { type: 'object', properties: {} }
+    },
+    {
+      name: 'delete_ideas',
+      description: 'Delete ideas from the ideas notebook by their numbers (as shown on the ideas card, starting at 1). The user must type the password on screen; you only start the request.',
+      input_schema: { type: 'object', properties: { numbers: { type: 'array', items: { type: 'integer' }, description: 'Idea numbers to delete.' } }, required: ['numbers'] }
     },
     {
       name: 'show_ideas',
@@ -5828,7 +5836,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (!el) return;
     const list = loadIdeas();
     el.innerHTML = list.length
-      ? list.map(i => `<div class="reminder-item"><div><div>💡 ${escapeHtml(i.text)}</div><div class="reminder-time">${ideaDate(i.timestamp)}</div></div>
+      ? list.map((i, n) => `<div class="reminder-item"><div><div><b>${n + 1}.</b> ${escapeHtml(i.text)}</div><div class="reminder-time">${ideaDate(i.timestamp)}</div></div>
           <button data-id="${i.id}" class="reminder-delete" type="button" aria-label="Obriši ideju">×</button></div>`).join('')
       : '<div class="reminders-empty">Još nema ideja. Reci "Jarvis, nova ideja: …".</div>';
     el.querySelectorAll('.reminder-delete').forEach(btn => btn.addEventListener('click', async () => {
@@ -7894,20 +7902,22 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     } catch (e) { renderPcBrowser('✕ ' + e.message); }
   }
   // ---- files phone → PC ----
-  async function pcSendBlob(pc, file, open) {
+  async function pcSendBlob(pc, file, open, waitMs) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (bytes.byteLength > 20 * 1048576) throw new Error('Datoteka je veća od 20 MB.');
     const r = await jarvisRaw('POST', `/jarvis/pc/upload?pc=${encodeURIComponent(pc.name)}${open ? '&open=1' : ''}`, bytes,
       { 'Content-Type': 'application/octet-stream', 'x-file-name': encodeURIComponent(file.name || 'datoteka'), 'x-file-type': file.type || '' });
     let j; try { j = await r.json(); } catch { throw new Error(`Posrednik je vratio neočekivan odgovor (HTTP ${r.status}).`); }
     if (!j.success) throw new Error(j.msg || 'Slanje nije uspjelo.');
-    const end = Date.now() + 60000;
+    const end = Date.now() + (waitMs == null ? 20000 : waitMs);
     while (Date.now() < end) {
       await new Promise(res => setTimeout(res, 1500));
       const x = await jarvisApi('GET', '/jarvis/pc/result?id=' + j.result.cmdId);
       if (x && x.done) { if (!x.ok) throw new Error(x.error); return x.data; }
     }
-    throw new Error(`${pcLabel(pc)} još nije preuzelo datoteku — preuzet će je kad se javi (čuva se 24 h).`);
+    // Not fetched yet: the PC is asleep or off. Proxy v5 keeps the file for 24 h and hands it over when the PC is back.
+    if ((serverInfo() || {}).version >= 5) return { pending: true };
+    throw new Error(`${pcLabel(pc)} se ne javlja. Za čekanje do buđenja treba posrednik v5 na Cloudflareu.`);
   }
   function sharedAsFile(s) {
     if (!s) return null;
@@ -7924,21 +7934,27 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     const sendMany = async (files) => {
       files = [...files].filter(Boolean);
       if (!files.length) return;
-      const done = [], failed = [];
+      const done = [], failed = [], waiting = [];
+      const rows = () => done.map(d => utilRow('✓', d.name)).join('') + waiting.map(n => utilRow('⏳ čeka računalo', n)).join('');
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
-        card = utilCard(card, title, `<div class="util-done">Šaljem ${files.length > 1 ? `${i + 1}/${files.length}: ` : ''}${escapeHtml(f.name)} (${fileSize(f.size)})…</div>`
-          + done.map(d => utilRow('✓', d.name)).join(''), [], '💻');
-        try { const d = await pcSendBlob(pc, f, false); done.push({ name: f.name, path: d.path }); }
-        catch (e) { failed.push(`${f.name}: ${e.message}`); }
+        card = utilCard(card, title, `<div class="util-done">Šaljem ${files.length > 1 ? `${i + 1}/${files.length}: ` : ''}${escapeHtml(f.name)} (${fileSize(f.size)})…</div>` + rows(), [], '💻');
+        try {
+          const d = await pcSendBlob(pc, f, false, waiting.length ? 0 : 20000); // once we know it sleeps, don't wait for each file
+          if (d.pending) waiting.push(f.name); else done.push({ name: f.name, path: d.path });
+        } catch (e) { failed.push(`${f.name}: ${e.message}`); }
       }
-      card = utilCard(card, title, done.map(d => utilRow('✓', d.name)).join('')
+      card = utilCard(card, title, rows()
         + (done.length ? utilRow('Mapa', done[0].path.replace(/[\\/][^\\/]*$/, '')) : '')
+        + (waiting.length ? '<div class="util-warning">Računalo se ne javlja (spava ili je ugašeno). Datoteke čekaju do 24 sata i spremit će se u Preuzimanja\\Jarvis čim se javi.</div>' : '')
         + failed.map(x => `<div class="util-problem">✕ ${escapeHtml(x)}</div>`).join(''), [{ label: '🖼 Još slika', onClick: () => pick('image/*,video/*') }], '💻');
-      const msg = done.length
-        ? `Poslano na računalo ${pc.name}: ${done.length === 1 ? done[0].name : `${done.length} ${plural(done.length, 'datoteka', 'datoteke', 'datoteka')}`}, u mapi Preuzimanja\\Jarvis.` + (failed.length ? ` Nije uspjelo: ${failed.length}.` : '')
-        : `Slanje na računalo ${pc.name} nije uspjelo: ${failed[0] || ''}`;
-      addMessage(done.length ? 'assistant' : 'error', msg); speak(msg, currentLang()).catch(() => {});
+      const cnt = n => `${n} ${plural(n, 'datoteka', 'datoteke', 'datoteka')}`;
+      const parts = [];
+      if (done.length) parts.push(`Poslano na računalo ${pc.name}: ${done.length === 1 ? done[0].name : cnt(done.length)}, u mapi Preuzimanja\\Jarvis.`);
+      if (waiting.length) parts.push(`Računalo ${pc.name} se ne javlja — ${waiting.length === 1 ? waiting[0] + ' čeka' : cnt(waiting.length) + ' čeka'} i spremit će se kad se računalo probudi, u iduća 24 sata.`);
+      if (failed.length) parts.push(`Nije uspjelo: ${failed.length === 1 ? failed[0] : failed.length}.`);
+      const msg = parts.join(' ');
+      addMessage(done.length || waiting.length ? 'assistant' : 'error', msg); speak(msg, currentLang()).catch(() => {});
     };
     // The gallery (Android photo picker) — several pictures at once.
     const pick = (accept) => {
@@ -8125,6 +8141,68 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     } catch (e) { st.style.color = 'var(--red)'; st.textContent = '✕ ' + e.message; }
   }
 
+  // ---------- Deleting ideas by their number ("obriši ideje 2, 4 i 6", "od 3 do 7", "zadnju", "sve") and quiz results ----------
+  // Numbers are the ones shown on the ideas card. Every deletion still needs the password (1234).
+  const HR_ORD = { prv: 1, drug: 2, trec: 3, cetvrt: 4, pet: 5, sest: 6, sedm: 7, osm: 8, devet: 9, deset: 10 };
+  function ideaNum(w, total) {
+    if (/^\d+$/.test(w)) return parseInt(w, 10);
+    if (/^(zadnj|posljednj)/.test(w)) return total;
+    const n = hrNumber(w); if (n) return n;
+    const o = Object.keys(HR_ORD).find(k => w.startsWith(k) && w.length <= k.length + 2);
+    return o ? HR_ORD[o] : null;
+  }
+  function matchDeleteIdeasIntent(t) {
+    const x = normText(t).replace(/[.!?]+$/, '').replace(/(\d)\s*[.)](?=\s|$)/g, '$1').trim();
+    const m = /^(?:obrisi|izbrisi|makni|ukloni|pobrisi)\s+(?:mi\s+)?(.*\bidej\w*.*)$/.exec(x);
+    if (!m) return null;
+    const total = loadIdeas().length;
+    const rest = m[1].replace(/\b(idej\w*|broj\w*|redni|pod|iz|biljeznic\w*|moj\w*|molim|te)\b/g, ' ').replace(/[,;]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (/^(sve|svih|sve napravljene)$/.test(rest)) return { nums: Array.from({ length: total }, (_, i) => i + 1), all: true };
+    const nums = new Set();
+    let s = rest.replace(/\b(?:od\s+)?(\S+)\s*(?:do|-|–)\s*(\S+)/g, (all, a, b) => {
+      const A = ideaNum(a, total), B = ideaNum(b, total);
+      if (A && B && B >= A && B - A < 200) { for (let i = A; i <= B; i++) nums.add(i); return ' '; }
+      return all;
+    });
+    for (const w of s.split(' ').filter(w => w && w !== 'i' && w !== 'te')) { const n = ideaNum(w, total); if (!n) return { nums: [], unclear: true }; nums.add(n); }
+    return { nums: [...nums].sort((a, b) => a - b) };
+  }
+  async function deleteIdeasByNumber(nums, lang, userText) {
+    const list = loadIdeas();
+    if (userText) addMessage('user', userText);
+    const say = (msg) => localReply(userText, msg, lang, true);
+    if (!list.length) return say('Bilježnica ideja je prazna.');
+    const bad = nums.filter(n => n < 1 || n > list.length);
+    if (!nums.length || bad.length) {
+      showIdeasCard();
+      return say(bad.length ? `Nema ideje broj ${bad.join(', ')} — imaš ih ${list.length}. Brojevi su na kartici.` : 'Reci brojeve s kartice, na primjer: obriši ideje 2, 4 i 6, ili od 3 do 7.');
+    }
+    showIdeasCard();
+    const picked = nums.map(n => ({ n, idea: list[n - 1] }));
+    const preview = picked.slice(0, 6).map(p => `${p.n}. ${p.idea.text.length > 60 ? p.idea.text.slice(0, 60) + '…' : p.idea.text}`).join('\n') + (picked.length > 6 ? `\n… i još ${picked.length - 6}` : '');
+    const question = `Obrisati ${picked.length} ${plural(picked.length, 'ideju', 'ideje', 'ideja')}?\n${preview}`;
+    addMessage('assistant', `${question}\nUpiši lozinku za potvrdu.`);
+    setState('idle'); updateMic(); // not listening while the password box is open
+    if (!(await requirePassword(question))) return say('U redu, ništa nisam obrisao.');
+    const ids = new Set(picked.map(p => p.idea.id));
+    saveIdeas(loadIdeas().filter(i => !ids.has(i.id)));
+    renderIdeasInSettings();
+    const left = loadIdeas().length;
+    return say(`Obrisao sam ${picked.length} ${plural(picked.length, 'ideju', 'ideje', 'ideja')}. ${left ? `Ostalo ih je ${left}, s novim brojevima na kartici.` : 'Bilježnica je sada prazna.'}`);
+  }
+  function isClearQuizIntent(t) {
+    return /^(obrisi|izbrisi|pobrisi|resetiraj|ponisti)\s+(mi\s+)?(sve\s+)?(rezultat\w*|povijest|rekord\w*|statistik\w*|pitanja)\s+(od\s+|iz\s+)?kviz\w*$/.test(normText(t).replace(/[.!?]+$/, ''));
+  }
+  async function clearQuizData(lang, userText) {
+    if (userText) addMessage('user', userText);
+    setState('idle'); updateMic();
+    if (!(await requirePassword('Obrisati rekord kviza i popis već postavljenih pitanja?'))) { await localReply(userText, 'U redu, ništa nisam obrisao.', lang, true); return false; }
+    localStorage.removeItem('jarvis_quiz_best'); localStorage.removeItem('jarvis_quiz_seen');
+    if (quiz && quiz.card && quiz.card.isConnected && !quiz.finished) renderQuiz();
+    await localReply(userText, 'Rezultati kviza su obrisani — rekord kreće od nule, a pitanja se smiju ponoviti.', lang, true);
+    return true;
+  }
+
   async function localReply(userText, reply, lang, skipUserBubble) {
     if (userText && !skipUserBubble) addMessage('user', userText);
     addMessage('assistant', reply);
@@ -8158,6 +8236,9 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (courtOnce) { voiceCourtTranslate(t, courtOnce, lang); return; }
     if (state.mode === 'dvor') { voiceCourtTranslate(t, t, lang); return; }
     if (isDayAnalysisIntent(t)) { voiceDayAnalysis(t, lang); return; }
+    const delIdeas = matchDeleteIdeasIntent(t);
+    if (delIdeas) { deleteIdeasByNumber(delIdeas.nums, lang, t); return; }
+    if (isClearQuizIntent(t)) { clearQuizData(lang, t); return; }
     const idea = matchIdeaIntent(t);
     if (idea) { idea.text ? voiceSaveIdea(t, idea.text, lang) : voiceAskForIdea(t, lang); return; }
     if (isReadIdeasIntent(t)) { voiceReadIdeas(t, lang); return; }
@@ -8699,6 +8780,11 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
         case 'export_conversation': {
           const { count } = showExportCard();
           return count ? 'Export card shown; the user taps Podijeli (share to WhatsApp etc.) or Spremi (save the .txt file). Say that in one short sentence.' : 'The conversation is empty.';
+        }
+        case 'delete_ideas': {
+          const nums = [...new Set((toolUse.input.numbers || []).map(Number).filter(Number.isInteger))].sort((a, b) => a - b);
+          pendingAfterReply = () => deleteIdeasByNumber(nums, currentLang(), null);
+          return 'A password prompt for deleting these ideas appears right after your reply; nothing is deleted until the user types the password. Say one short sentence.';
         }
         case 'show_ideas': {
           const n = loadIdeas().length;
@@ -10053,6 +10139,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     return tuyaConfigured();
   }
   $('addPcBtn').addEventListener('click', addPc);
+  $('clearQuizBtn').addEventListener('click', () => clearQuizData(currentLang(), null));
   $('tuyaTestBtn').addEventListener('click', async () => {
     saveTuyaInputs();
     const st = $('tuyaStatus');
@@ -10072,6 +10159,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
             ? (cronAgo == null ? '⚠ Cron još nije radio (novi Cron proradi za do 15 min)' : cronAgo <= 12 ? `✓ (Cron radi, zadnja oznaka prije ${cronAgo} min)` : `⚠ Cron se nije javio ${cronAgo} min`)
             : '✕ (KV / tajne)');
           if (info.version < 4) extra += ` · ⚠ na Cloudflareu je posrednik v${info.version} — za računala zalijepi noviji kod (v4)`;
+          else if (info.version < 5 && loadPcs().length) extra += ' · posrednik v4 radi; v5 dodaje čekanje datoteka dok računalo spava';
           if (info.hon) {
             try { const acs = await honRefresh(true); extra += ' · klima ' + (acs.length ? '✓ ' + acs.map(acName).join(', ') : '✕ nema klime u hOn računu'); }
             catch (e) { extra += ' · klima ✕ ' + e.message; }

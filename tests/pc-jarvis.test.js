@@ -32,7 +32,7 @@ function fakeAgent(c) {
   if (c.type === 'list') return { ok: true, data: a.folder ? { path: 'C:\\Users\\J\\Documents', parent: '', items: [{ name: 'Računi', path: 'C:\\Users\\J\\Documents\\Računi', dir: true }, { name: 'Račun struja.pdf', path: 'C:\\D\\Račun struja.pdf', dir: false, size: 10 }], total: 2 } : { path: '', roots: true, items: [{ name: 'dokumenti', path: 'C:\\Users\\J\\Documents', dir: true }] } };
   return { ok: false, error: 'nepoznato' };
 }
-let srvVersion = 4, oldWorker = false, honSecrets = true, srvTimers = [], honCalls = [], badSigns = 0;
+let srvVersion = 5, oldWorker = false, honSecrets = true, srvTimers = [], honCalls = [], badSigns = 0;
 let ac = { mac: 'aa-bb', type: 'AC', name: 'Klima dnevni', model: 'AS71PEPHRA', limits: { min: 16, max: 30, modes: ['0', '1', '2', '4', '6'] }, state: { online: true, on: false, mode: 4, temp: 21, room: 19.5, fan: 3 } };
 function worker(url, opts) {
   const u = new URL(url), method = opts.method || 'GET';
@@ -59,7 +59,7 @@ function worker(url, opts) {
   if (u.pathname === '/jarvis/pc/result') { const r = pcResults[u.searchParams.get('id')]; return res({ success: true, result: r ? { done: true, ...r } : { done: false } }); }
   if (u.pathname === '/jarvis/pc/upload') {
     const name = decodeURIComponent(h['x-file-name']); uploads.push({ name, body, pc: u.searchParams.get('pc') });
-    const cmdId = 'c' + (++cmdSeq); pcResults[cmdId] = { ok: true, data: { path: 'C:\\Users\\J\\Downloads\\Jarvis\\' + name, size: body.length } };
+    const cmdId = 'c' + (++cmdSeq); if (pcOnline) pcResults[cmdId] = { ok: true, data: { path: 'C:\\Users\\J\\Downloads\\Jarvis\\' + name, size: body.length } };
     return res({ success: true, result: { fileId: 'up' + uploads.length, cmdId } });
   }
   if (u.pathname === '/jarvis/pc/file') { const f = files[u.searchParams.get('id')]; return f ? binRes(f.body, f.name, f.type) : res({ success: false, msg: 'nema' }, 404); }
@@ -179,7 +179,7 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   await sleep(3800);
   console.log('--- 1. Dodavanje računala ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 13.3', 'Verzija 13.3');
+  pass($('versionLabel').textContent === 'Verzija 13.4', 'Verzija 13.4');
   pass($('pcList').textContent.includes('Još nema povezanih računala'), 'Postavke: još nema računala');
   $('pcNameInput').value = 'Staro'; click($('addPcBtn'));
   await waitFor(() => $('pcStatus').textContent.includes('ABCD-EF23'), 'pair');
@@ -191,7 +191,7 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   srvVersion = 3;
   $('pcNameInput').value = 'Treće'; click($('addPcBtn')); await waitFor(() => /v4/.test($('pcStatus').textContent), 'v3');
   pass($('pcStatus').textContent.includes('zalijepi noviji kod (v4)'), 'Stari posrednik: traži v4');
-  srvVersion = 4;
+  srvVersion = 5;
   click($('saveSettings')); await sleep(60);
 
   console.log('--- 2. Naredbe ---');
@@ -264,6 +264,13 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   picks = [];
   const sc = cardBy('NA RAČUNALO');
   pass([...sc.querySelectorAll('button')].some(b => b.textContent.includes('Još slika')), 'Nakon slanja: tipka "Još slika"');
+  pcOnline = false; picks = [];
+  const upBefore = uploads.length;
+  await waitFor(idle, 'idle'); speechQueue.push('pošalji slike na staro računalo'); click($('micBtn'));
+  await waitFor(() => cardBy('NA RAČUNALO').textContent.includes('čekaju do 24 sata'), 'pending', 40000); await sleep(300); await waitFor(idle, 'idle');
+  pass(uploads.length === upBefore + 2 && cardBy('NA RAČUNALO').querySelectorAll('.util-row').length === 2 && cardBy('NA RAČUNALO').textContent.includes('⏳'), 'Računalo spava: obje slike predane posredniku i označene "čeka računalo"');
+  pass([...d.querySelectorAll('.msg-assistant .msg-text')].some(m => m.textContent.includes('2 datoteke čeka') && m.textContent.includes('24 sata')), 'Poruka: čekaju i spremit će se kad se računalo probudi');
+  pcOnline = true;
   d.createElement = origCreate;
 
   console.log('--- 5. Ekran i daljinski ---');

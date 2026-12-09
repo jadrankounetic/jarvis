@@ -144,6 +144,18 @@ pass(!r.success && /20 MB/.test(r.msg), 'Datoteka veća od 20 MB: odbijena');
 pass((await jj('DELETE', '/jarvis/pc?name=Staro')).success && !kv.has('pc:Staro'), 'Uklanjanje računala briše i njegov ključ');
 s = await jj('POST', '/jarvis/pc/cmd', { pc: 'Staro', type: 'status' });
 pass(!s.success, 'Nakon uklanjanja naredbe se ne primaju');
+// 6b. the PC sleeps: a file waits (24 h), an ordinary command does not
+r = await (await jarvis('POST', '/jarvis/pc/pair', { name: 'Spava' })).json();
+const cfg2 = { proxy: PROXY }; await agent.claim(cfg2, r.result.code);
+r = await (await jarvis('POST', '/jarvis/pc/upload?pc=Spava', Buffer.from('za kasnije'), { 'x-file-name': encodeURIComponent('kasnije.txt') })).json();
+const lateCmd = (await jj('POST', '/jarvis/pc/cmd', { pc: 'Spava', type: 'power', args: { action: 'lock' } })).result.id;
+{ const q2 = JSON.parse(kv.get('pcq:Spava').v); q2.forEach(c => { c.ts -= 5 * 3600000; }); kv.set('pcq:Spava', { v: JSON.stringify(q2) }); }
+const sp0 = spawned.length;
+await agent.tick(cfg2);
+s = (await jj('GET', '/jarvis/pc/result?id=' + r.result.cmdId)).result;
+pass(s.done && s.ok && readFileSync(s.data.path, 'utf8') === 'za kasnije', 'Računalo se javi nakon 5 sati: datoteka koja je čekala se spremi');
+pass(spawned.length === sp0 && !(await jj('GET', '/jarvis/pc/result?id=' + lateCmd)).result.done, '… a stara naredba (zaključaj) se NE izvrši');
+pass(!JSON.parse(kv.get('pcq:Spava').v).some(c => c.keep), 'Isporučena datoteka maknuta iz reda čekanja');
 // 7. Windows 11: real folders from the registry (OneDrive)
 const regOut = '\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders\r\n    Desktop    REG_EXPAND_SZ    %USERPROFILE%\\OneDrive\\Radna površina\r\n    Personal    REG_EXPAND_SZ    %USERPROFILE%\\OneDrive\\Dokumenti\r\n    {374DE290-123F-4565-9164-39C4925E467B}    REG_EXPAND_SZ    %USERPROFILE%\\Downloads\r\n    My Pictures    REG_EXPAND_SZ    D:\\Slike\r\n    Favorites    REG_EXPAND_SZ    %USERPROFILE%\\Favorites\r\n';
 const sf = agent.parseShellFolders(regOut);
