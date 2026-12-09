@@ -1524,7 +1524,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '13.1';
+  const JARVIS_VERSION = '13.2';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -5489,7 +5489,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
          { label: 'Na popis', onClick: () => sharedToShopping(L()) },
          { label: 'U kalendar', onClick: () => sharedAsk('Iz ovog sadržaja napravi događaj u mom kalendaru (alat create_calendar_event). Ako nema jasnog datuma i vremena, pitaj me.', '📥 U kalendar', L()) },
          { label: 'Kao ideju', onClick: () => sharedToIdea(L()) }];
-    if ((s.kind === 'image' || s.kind === 'pdf') && loadPcs().length) buttons.push({ label: '💻 Na računalo', onClick: () => { const f = sharedAsFile(s); if (f) renderPcSendCard(pcPick(''), f); } });
+    if ((s.kind === 'image' || s.kind === 'pdf') && loadPcs().length) buttons.push({ label: '💻 Na računalo', onClick: () => { const f = sharedAsFile(s); if (f) renderPcSendCard(pcPick(''), { files: [f] }); } });
     utilCard(null, s.source === 'gallery' ? 'IZ GALERIJE' : 'PODIJELJENO', body, buttons, s.source === 'gallery' ? '🖼' : '📥');
     if (s.source === 'gallery') return; // the gallery flow speaks its own question
     addMessage('assistant', s.kind === 'image' ? 'Primio sam sliku. Što da napravim s njom?' : s.kind === 'pdf' ? 'Primio sam PDF. Što da napravim s njim?'
@@ -7914,25 +7914,42 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     const bin = Uint8Array.from(atob(s.base64), ch => ch.charCodeAt(0));
     return new File([bin], s.name || (s.kind === 'pdf' ? 'dokument.pdf' : 'slika.jpg'), { type: s.mime || 'application/octet-stream' });
   }
-  function renderPcSendCard(pc, preset) {
+  // Phone → PC. opts: { preset: File (last shared picture), files: [File] to send right away, autoPick: open the gallery now }
+  function renderPcSendCard(pc, opts) {
+    opts = opts || {};
+    const title = `NA RAČUNALO · ${escapeHtml(pc.name)}`;
     let card = null;
-    const send = async (file) => {
-      card = utilCard(card, `NA RAČUNALO · ${escapeHtml(pc.name)}`, `<div class="util-done">Šaljem ${escapeHtml(file.name)} (${fileSize(file.size)})…</div>`, [], '💻');
-      try {
-        const d = await pcSendBlob(pc, file, false);
-        card = utilCard(card, `NA RAČUNALO · ${escapeHtml(pc.name)}`, utilRow('Spremljeno', d.path) + utilRow('Veličina', fileSize(d.size)), [], '💻');
-        const msg = `Poslano na ${pcLabel(pc).toLowerCase()}: ${file.name}, u mapi Preuzimanja\\Jarvis.`;
-        addMessage('assistant', msg); speak(msg, currentLang()).catch(() => {});
-      } catch (e) { card = utilCard(card, `NA RAČUNALO · ${escapeHtml(pc.name)}`, `<div class="util-problem">✕ ${escapeHtml(e.message)}</div>`, [], '💻'); }
+    const sendMany = async (files) => {
+      files = [...files].filter(Boolean);
+      if (!files.length) return;
+      const done = [], failed = [];
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        card = utilCard(card, title, `<div class="util-done">Šaljem ${files.length > 1 ? `${i + 1}/${files.length}: ` : ''}${escapeHtml(f.name)} (${fileSize(f.size)})…</div>`
+          + done.map(d => utilRow('✓', d.name)).join(''), [], '💻');
+        try { const d = await pcSendBlob(pc, f, false); done.push({ name: f.name, path: d.path }); }
+        catch (e) { failed.push(`${f.name}: ${e.message}`); }
+      }
+      card = utilCard(card, title, done.map(d => utilRow('✓', d.name)).join('')
+        + (done.length ? utilRow('Mapa', done[0].path.replace(/[\\/][^\\/]*$/, '')) : '')
+        + failed.map(x => `<div class="util-problem">✕ ${escapeHtml(x)}</div>`).join(''), [{ label: '🖼 Još slika', onClick: () => pick('image/*,video/*') }], '💻');
+      const msg = done.length
+        ? `Poslano na računalo ${pc.name}: ${done.length === 1 ? done[0].name : `${done.length} ${plural(done.length, 'datoteka', 'datoteke', 'datoteka')}`}, u mapi Preuzimanja\\Jarvis.` + (failed.length ? ` Nije uspjelo: ${failed.length}.` : '')
+        : `Slanje na računalo ${pc.name} nije uspjelo: ${failed[0] || ''}`;
+      addMessage(done.length ? 'assistant' : 'error', msg); speak(msg, currentLang()).catch(() => {});
     };
-    const pick = () => {
-      const inp = document.createElement('input'); inp.type = 'file';
-      inp.addEventListener('change', () => { if (inp.files && inp.files[0]) send(inp.files[0]); });
+    // The gallery (Android photo picker) — several pictures at once.
+    const pick = (accept) => {
+      const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true;
+      if (accept) inp.accept = accept;
+      inp.addEventListener('change', () => { if (inp.files && inp.files.length) sendMany(inp.files); });
       inp.click();
     };
-    const buttons = [{ label: '📎 Odaberi datoteku', cls: 'util-save', onClick: pick }];
-    if (preset) buttons.unshift({ label: `Pošalji ${preset.name.length > 18 ? 'zadnju' : '"' + preset.name + '"'}`, onClick: () => send(preset) });
-    card = utilCard(null, `NA RAČUNALO · ${escapeHtml(pc.name)}`, '<div class="util-done">Datoteka se sprema u Preuzimanja\\Jarvis na računalu (najviše 20 MB).</div>', buttons, '💻');
+    const buttons = [{ label: '🖼 Odaberi slike', cls: 'util-save', onClick: () => pick('image/*,video/*') }, { label: '📎 Druge datoteke', onClick: () => pick('') }];
+    if (opts.preset) buttons.unshift({ label: `Pošalji ${opts.preset.name.length > 18 ? 'zadnju sliku' : '"' + opts.preset.name + '"'}`, onClick: () => sendMany([opts.preset]) });
+    card = utilCard(null, title, '<div class="util-done">Slike i datoteke spremaju se u Preuzimanja\\Jarvis na računalu (svaka najviše 20 MB).</div>', buttons, '💻');
+    if (opts.files) sendMany(opts.files);
+    else if (opts.autoPick) pick('image/*,video/*'); // the mic tap still counts as a tap → straight into the gallery
   }
   // ---- screen ----
   async function pcScreenshot(pc) {
@@ -7985,7 +8002,8 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (/\b(daljinsk\w* (pristup|upravljanj\w*)|spoji se na)\b/.test(x)) return { pc, a: 'remote' };
     if (/\b(ekran|zaslon)\w*\b/.test(x)) return { pc, a: 'screenshot' };
     if (/\b(je li|jel|da li je|dali je|kako je|stanje|opterecen\w*|status)\b/.test(x)) return { pc, a: 'status' };
-    if (/\bposalji\b.*\bna (\w+ ){0,2}(racunal\w*|kompjuter\w*|pc)\b/.test(x)) return { pc, a: 'send' };
+    if (/\b(posalji|prebaci|kopiraj|stavi|spremi)\b.*\bna (\w+ ){0,2}(racunal\w*|kompjuter\w*|pc)\b/.test(x)) return { pc, a: 'send' };
+    if (/\bgalerij\w*\b/.test(x)) return { pc, a: 'send' }; // gallery + computer in one sentence → pick pictures for it
     if ((m = /\b(?:posalji|daj|nadi|pronadi|trazi|potrazi|donesi)\s+(?:mi\s+)?(?:datoteku|dokument|sliku|fajl|file)?\s*(.+?)\s+(?:s|sa|na|iz)\s+(?:\w+\s+){0,2}(?:racunal\w*|kompjuter\w*|pc\w*)\b/.exec(x))) {
       const what = m[1].replace(/\b(mi|datoteku|dokument|fajl)\b/g, ' ').trim();
       if (what) return { pc, a: 'find', what };
@@ -8002,13 +8020,20 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (!(serverInfo() && serverInfo().version >= 4)) { try { await refreshServerInfo(); } catch {} }
     if (!(serverInfo() && serverInfo().version >= 4)) { await localReply(userText, 'Za računala treba posrednik v4 na Cloudflareu — zalijepi noviji kod posrednika.', lang); return; }
     if (it.a === 'send') {
+      const fresh = tapIsFresh(); // checked first: the gallery may only open right after a tap
       addMessage('user', userText);
       const recent = sharedItem && Date.now() - (sharedItem.at || 0) < 30 * 60000 ? sharedAsFile(sharedItem) : null;
-      renderPcSendCard(pc, recent);
-      const reply = recent ? `Pošalji zadnju sliku ili odaberi datoteku za ${pcLabel(pc).toLowerCase()}.` : `Odaberi datoteku za ${pcLabel(pc).toLowerCase()}.`;
+      if (recent && /\b(ovu|ovaj|ovo|tu|taj|zadnj\w*|otvoren\w*)\b/.test(normText(userText))) { // "pošalji ovu sliku na računalo"
+        renderPcSendCard(pc, { files: [recent] });
+        await localReply(userText, `Šaljem ${recent.name} na računalo ${pc.name}.`, lang, true);
+        return;
+      }
+      renderPcSendCard(pc, { preset: recent, autoPick: fresh });
+      const reply = fresh ? `Odaberi slike za računalo ${pc.name} — može i više odjednom.` : 'Dodirni Odaberi slike na kartici — može i više odjednom.';
       await localReply(userText, reply, lang, true);
       return;
     }
+
     if (it.a === 'browse') { addMessage('user', userText); pcBrowse(pc, it.folder); await localReply(userText, `Otvaram datoteke s računala ${pc.name}.`, lang, true); return; }
     if (it.a === 'remote') { await localReply(userText, pcRemote(pc), lang); return; }
     if (it.confirm && !it.confirmed) {

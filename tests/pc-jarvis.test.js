@@ -179,7 +179,7 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   await sleep(3800);
   console.log('--- 1. Dodavanje računala ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 13.1', 'Verzija 13.1');
+  pass($('versionLabel').textContent === 'Verzija 13.2', 'Verzija 13.2');
   pass($('pcList').textContent.includes('Još nema povezanih računala'), 'Postavke: još nema računala');
   $('pcNameInput').value = 'Staro'; click($('addPcBtn'));
   await waitFor(() => $('pcStatus').textContent.includes('ABCD-EF23'), 'pair');
@@ -246,17 +246,25 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   pass(lastCmd2().type === 'send_file', 'Dodir datoteke → prijenos na mobitel');
 
   console.log('--- 4. Mobitel → računalo ---');
-  await say('pošalji sliku na staro računalo');
-  const sc = cardBy('NA RAČUNALO');
-  pass(sc && [...sc.querySelectorAll('button')].some(b => b.textContent.includes('Odaberi datoteku')), 'Kartica za slanje s tipkom "Odaberi datoteku"');
-  const file = new w.File(['abc'], 'Slika 1.jpg', { type: 'image/jpeg' });
+  let picks = [];
+  const file1 = new w.File(['abc'], 'Slika 1.jpg', { type: 'image/jpeg' }), file2 = new w.File(['defg'], 'Slika 2.jpg', { type: 'image/jpeg' });
   const origCreate = d.createElement.bind(d);
-  d.createElement = (tag) => { const el = origCreate(tag); if (tag === 'input') { el.click = () => { Object.defineProperty(el, 'files', { value: [file] }); el.dispatchEvent(new w.Event('change')); }; } return el; };
-  click([...sc.querySelectorAll('button')].find(b => b.textContent.includes('Odaberi datoteku')));
-  await waitFor(() => cardBy('NA RAČUNALO').textContent.includes('Spremljeno'), 'upload'); await sleep(100);
-  d.createElement = origCreate;
-  pass(uploads[0] && uploads[0].name === 'Slika 1.jpg' && uploads[0].pc === 'Staro' && String(uploads[0].body) === 'abc', 'Datoteka poslana (binarno, potpisano) i spremljena na računalu');
+  d.createElement = (tag) => { const el = origCreate(tag); if (tag === 'input') { el.click = () => { picks.push({ multiple: el.multiple, accept: el.accept }); Object.defineProperty(el, 'files', { value: [file1, file2] }); el.dispatchEvent(new w.Event('change')); }; } return el; };
+  await say('pošalji slike na staro računalo');
+  await waitFor(() => cardBy('NA RAČUNALO') && cardBy('NA RAČUNALO').textContent.includes('Mapa'), 'upload');
+  await sleep(300);
+  pass(picks.length === 1 && picks[0].multiple && picks[0].accept === 'image/*,video/*', 'Glasom: galerija se odmah otvara (dodir mikrofona), više slika odjednom');
+  pass(uploads.length === 2 && uploads[0].name === 'Slika 1.jpg' && uploads[1].name === 'Slika 2.jpg' && String(uploads[1].body) === 'defg' && uploads.every(u => u.pc === 'Staro'), 'Obje slike poslane na računalo (binarno, potpisano)');
+  pass([...d.querySelectorAll('.msg-assistant .msg-text')].some(m => m.textContent.includes('Poslano na računalo Staro: 2 datoteke')), 'Potvrda: "Poslano na računalo Staro: 2 datoteke"');
   pass(badSigns === 0, 'Svi zahtjevi ispravno potpisani (i binarni)');
+  picks = [];
+  await say('otvori galeriju za staro računalo');
+  await waitFor(() => uploads.length === 4 && cardBy('NA RAČUNALO').textContent.includes('Mapa'), 'gal2'); await sleep(200);
+  pass(picks.length === 1 && uploads.length === 4, '"otvori galeriju za računalo" → isto');
+  picks = [];
+  const sc = cardBy('NA RAČUNALO');
+  pass([...sc.querySelectorAll('button')].some(b => b.textContent.includes('Još slika')), 'Nakon slanja: tipka "Još slika"');
+  d.createElement = origCreate;
 
   console.log('--- 5. Ekran i daljinski ---');
   await say('pokaži ekran starog računala');
