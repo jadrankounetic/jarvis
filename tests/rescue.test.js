@@ -30,6 +30,10 @@ const card = () => [...d.querySelectorAll('.card-util')].filter(c => c.textConte
   await sleep(100);
   pass(w.__tracks.length === 1 && !w.__tracks[0].paused && lastA().includes('i uz ugašen ekran') && card().textContent.includes('Ekran smiješ ugasiti'), 'Zvono kao glazba: zapis svira od aktiviranja; poruka i kartica kažu da ekran smije biti ugašen');
   pass(w.__lastBlob.type === 'audio/wav' && w.__lastBlob.size === 44 + (300 + 45) * 8000, 'Zapis: 5 min tišine + 45 s zvonjave (WAV)');
+  { const bytes = new Uint8Array(await new Promise(r => { const fr = new w.FileReader(); fr.onload = () => r(fr.result); fr.readAsArrayBuffer(w.__lastBlob); }));
+    let quiet = true; for (let i = 44; i < 44 + 300 * 8000; i++) if (bytes[i] !== 128) { quiet = false; break; }
+    let rings = false; for (let i = 44 + 300 * 8000; i < 44 + 301 * 8000; i++) if (Math.abs(bytes[i] - 128) > 40) { rings = true; break; }
+    pass(quiet, 'Čekanje je potpuna tišina (bez pištanja)'); pass(rings, 'Nakon čekanja počinje zvonjava'); }
   await type('otkaži spas');
   pass(w.__tracks[0].paused, 'Otkazivanje zaustavlja zapis');
   pass(!card() && lastA() === 'Protokol je otkazan.', '"otkaži spas"');
@@ -81,6 +85,6 @@ const card = () => [...d.querySelectorAll('.card-util')].filter(c => c.textConte
   const n = aiCalls; await type('kako spasiti biljku koja vene'); await sleep(300);
   pass(aiCalls === n + 1, 'Obično pitanje sa "spasiti" nije protokol');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 13.7', 'Verzija 13.7');
+  pass($('versionLabel').textContent === 'Verzija 13.8', 'Verzija 13.8');
   process.exit(0);
 })().catch(e => { console.error('TEST ERROR', e); process.exit(1); });
