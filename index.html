@@ -1564,7 +1564,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '14.0';
+  const JARVIS_VERSION = '14.1';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -1989,13 +1989,14 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
     },
     {
       name: 'pc_control',
-      description: "Control the user's home Windows computers through the Jarvis PC program: status (on? CPU, memory, disk), shutdown/restart (only after the user confirms), cancel_shutdown, sleep, lock, volume, media keys, play music, open a program/folder/web address, screenshot (shown as a card), find a file (shown as a card the user taps to bring the file to the phone), list a folder.",
+      description: "Control the user's home Windows computers through the Jarvis PC program: status (on? CPU, memory, disk), shutdown/restart (only after the user confirms), cancel_shutdown, sleep, lock, volume, media keys, play music, open a program/folder/web address, play a video full screen (a video file on the computer, a YouTube search, or a web link), screenshot (shown as a card), find a file (shown as a card the user taps to bring the file to the phone), list a folder.",
       input_schema: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['status', 'shutdown', 'restart', 'cancel_shutdown', 'sleep', 'lock', 'volume_up', 'volume_down', 'mute', 'play_pause', 'next_track', 'previous_track', 'play_music', 'open', 'screenshot', 'find_file', 'list_folder'] },
+          action: { type: 'string', enum: ['status', 'shutdown', 'restart', 'cancel_shutdown', 'sleep', 'lock', 'volume_up', 'volume_down', 'mute', 'play_pause', 'next_track', 'previous_track', 'play_music', 'play_video', 'open', 'screenshot', 'find_file', 'list_folder'] },
           pc: { type: 'string', description: 'Computer name, if the user has several.' },
-          target: { type: 'string', description: 'For open: program name (chrome, word, notepad…), folder (dokumenti, slike…) or https address. For find_file: part of the file name. For list_folder: folder name.' },
+          target: { type: 'string', description: 'For open: program name (chrome, word, notepad…), folder (dokumenti, slike…) or https address. For play_video: words from the video file name, a YouTube search (with youtube: true) or an https link. For find_file: part of the file name. For list_folder: folder name.' },
+          youtube: { type: 'boolean', description: 'play_video: search YouTube instead of the computer\'s files.' },
           confirmed: { type: 'boolean', description: 'Only true after the user said yes to shutdown/restart.' }
         },
         required: ['action']
@@ -5774,6 +5775,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
          { label: 'Na popis', onClick: () => sharedToShopping(L()) },
          { label: 'U kalendar', onClick: () => sharedAsk('Iz ovog sadržaja napravi događaj u mom kalendaru (alat create_calendar_event). Ako nema jasnog datuma i vremena, pitaj me.', '📥 U kalendar', L()) },
          { label: 'Kao ideju', onClick: () => sharedToIdea(L()) }];
+    if (s.url && s.kind === 'text' && loadPcs().length) buttons.push({ label: '▶ Na računalu', onClick: () => smartBusy('📥 Pusti na računalu', () => pcVideo(pcPick(''), { url: s.url }), L()) });
     if ((s.kind === 'image' || s.kind === 'pdf') && loadPcs().length) buttons.push({ label: '💻 Na računalo', onClick: () => { const f = sharedAsFile(s); if (f) renderPcSendCard(pcPick(''), { files: [f] }); } });
     utilCard(null, s.source === 'gallery' ? 'IZ GALERIJE' : 'PODIJELJENO', body, buttons, s.source === 'gallery' ? '🖼' : '📥');
     if (s.source === 'gallery') return; // the gallery flow speaks its own question
@@ -8273,12 +8275,36 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     return `Za ${pcLabel(pc).toLowerCase()} nije odabran daljinski pristup — Settings → Računala.`;
   }
   // ---- voice ----
+  // A computer can also be called by its own name: "pusti film na NUC-u".
+  function pcNameRe() {
+    const names = loadPcs().map(p => normText(p.name).replace(/[^a-z0-9 ]/g, '').trim()).filter(n => n.length >= 2);
+    return names.length ? new RegExp(`\\b(?:${names.map(n => n.replace(/\s+/g, '\\s*')).join('|')})(?:-?(?:u|a|om|e))?\\b`) : null;
+  }
+  const VIDEO_WORD = /\b(video\w*|film\w*|snimk\w*|serij\w*|epizod\w*|youtube\w*|jutjub\w*)\b/;
+  function matchPcVideo(x, pc) {
+    if (!/^(?:molim te\s+)?(?:pusti|pokreni|stavi|reproduciraj|prikazi|otvori|daj)\b/.test(x)) return null;
+    if (!VIDEO_WORD.test(x) && !/^(?:molim te\s+)?(?:pusti|pokreni|stavi|otvori)\s+(?:mi\s+)?(?:ovo|ovaj|ovu|to|taj|tu|poveznicu|link)\b/.test(x)) return null;
+    const nameRe = pcNameRe();
+    let rest = x.replace(/^(?:molim te\s+)?(?:pusti|pokreni|stavi|reproduciraj|prikazi|otvori|daj)\s+(?:mi\s+)?/, ' ')
+      .replace(/\b(?:na|s|sa|preko)\s+(?:\w+\s+){0,1}(?:racunal\w*|kompjuter\w*|pc-?u|pc)\b/g, ' ');
+    if (nameRe) rest = rest.replace(new RegExp(`\\b(?:na|s|sa|preko)\\s+${nameRe.source}`, 'g'), ' ');
+    const yt = /\b(youtube\w*|jutjub\w*)\b/.test(rest);
+    rest = rest.replace(/\b(?:na|s|sa|preko|iz)\s+(?:youtube\w*|jutjub\w*)\b|\b(?:youtube\w*|jutjub\w*)\b/g, ' ')
+      .replace(/\b(?:video\w*|film\w*|snimk\w*|serij\w*|epizod\w*)\b/g, ' ')
+      .replace(/\b(?:preko cijelog ekrana|cijeli ekran)\b/g, ' ').replace(/\s+/g, ' ').trim()
+      .replace(/^(?:o|od|za|s|sa|naziva|nazvan\w*|koji se zove|pod imenom)\s+/, '').trim();
+    if (/^(ovo|ovaj|ovu|to|taj|tu|poveznic\w*|link)$/.test(rest) || (!rest && !yt)) return { pc, a: 'video', shared: true };
+    return yt ? { pc, a: 'video', yt: rest } : { pc, a: 'video', what: rest };
+  }
   function matchPcIntent(t) {
     if (!loadPcs().length) return null;
     const x = normText(t).replace(/[.!?]+$/, '').trim();
-    if (!PC_WORD.test(x) || NOT_A_COMMAND.test(x)) return null; // "pošalji poruku … da sam na računalu" is a message
+    const nameRe = pcNameRe();
+    if (!(PC_WORD.test(x) || (nameRe && nameRe.test(x))) || NOT_A_COMMAND.test(x)) return null; // "pošalji poruku … da sam na računalu" is a message
     const pc = pcPick(x.replace(PC_WORD, ' '));
     let m;
+    const vid = matchPcVideo(x, pc);
+    if (vid) return vid;
     if (/\b(otkazi|prekini|zaustavi|ponisti)\b.*\b(gasenj\w*|restart\w*|iskljucivanj\w*)\b/.test(x)) return { pc, a: 'power', act: 'cancel' };
     if (/\b(ugasi|iskljuci|zaustavi)\b.*\b(glazb\w*|muzik\w*|pjesm\w*)\b/.test(x)) return { pc, a: 'media', act: 'play' };
     const timed = TIME_HINT.test(x.replace(/\bza\b(?!\s+\d|\s+(pola|sat|jedan|dva|tri|pet|deset))/g, ' '));
@@ -8329,6 +8355,11 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       return;
     }
 
+    if (it.a === 'video' && it.shared) {
+      const url = sharedItem && sharedItem.url && Date.now() - (sharedItem.at || 0) < 30 * 60000 ? sharedItem.url : '';
+      if (!url) { await localReply(userText, 'Nemam poveznicu za pustiti. Podijeli video s mobitela Jarvisu (Dijeli → Jarvis), pa reci "pusti ovo na računalu" ili dodirni ▶ Na računalu.', lang); return; }
+      it = { ...it, url };
+    }
     if (it.a === 'browse') { addMessage('user', userText); pcBrowse(pc, it.folder); await localReply(userText, `Otvaram datoteke s računala ${pc.name}.`, lang, true); return; }
     if (it.a === 'remote') { await localReply(userText, pcRemote(pc), lang); return; }
     if (it.confirm && !it.confirmed) {
@@ -8348,6 +8379,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
         case 'music': { const d = await pcCmd(pc, 'music', {}); return `Puštam glazbu na računalu ${pc.name}${d.tracks ? ` (${d.tracks} ${plural(d.tracks, 'pjesma', 'pjesme', 'pjesama')}, nasumično)` : ''}.`; }
         case 'open': { const d = await pcCmd(pc, 'open', { target: it.target }); return `Otvoreno na računalu ${pc.name}: ${d.kind === 'folder' ? d.opened.split(/[\\/]/).pop() : d.opened}.`; }
         case 'screenshot': await pcScreenshot(pc); return `Evo ekrana računala ${pc.name}.`;
+        case 'video': return pcVideo(pc, it.url ? { url: it.url } : it.yt != null ? { youtube: true, what: it.yt } : { what: it.what });
         case 'find': {
           const d = await pcCmd(pc, 'find', { name: it.what }, 35000);
           const items = d.items || [];
@@ -8361,6 +8393,23 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       return '';
     }, lang);
   }
+  // Video on the computer: a file from its folders, a YouTube search, or a link from the phone. Full screen.
+  async function pcVideo(pc, args) {
+    let d;
+    try { d = await pcCmd(pc, 'video', args, 35000); }
+    catch (e) {
+      if (!/nepoznata naredba/.test(e.message)) throw e;
+      if (args.url) { await pcCmd(pc, 'open', { target: args.url }); return `Otvorio sam poveznicu na računalu ${pc.name}. Za puštanje preko cijelog ekrana i videe s računala tamo treba novi Jarvis PC (verzija 3).`; }
+      return `Za videe na računalu ${pc.name} treba novi Jarvis PC (verzija 3) — zamijeni jarvis-pc.exe na tom računalu.`;
+    }
+    if (d.kind === 'file') {
+      const more = d.others && d.others.length ? ` Našao sam još: ${d.others.slice(0, 3).join(', ')}${d.total > 4 ? ' i druge' : ''} — reci puni naziv ako si mislio na neki drugi.` : '';
+      return `Puštam ${d.playing.replace(/\.[^.]+$/, '')} na računalu ${pc.name}.${d.player === 'vlc' ? '' : ' (Za sigurno puštanje preko cijelog ekrana instaliraj VLC.)'}${more}`;
+    }
+    if (d.kind === 'youtube') return `Puštam na YouTubeu: ${d.playing}.`;
+    if (d.kind === 'youtube_results') return `Otvorio sam YouTube rezultate za "${d.playing}" na računalu ${pc.name} — prvi video nisam mogao sam odabrati.`;
+    return `Puštam poveznicu na računalu ${pc.name}.`;
+  }
   async function toolPc(input) {
     if (!pcReady()) { try { await refreshServerInfo(); } catch {} if (!pcReady()) return 'No PC is connected (Settings → Računala; needs proxy v4 and the Jarvis PC program on the computer).'; }
     const pc = pcPick(normText(input.pc || ''));
@@ -8373,6 +8422,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (a === 'play_music') return 'Done: ' + JSON.stringify(await pcCmd(pc, 'music', {}));
     if (a === 'open') return 'Done: ' + JSON.stringify(await pcCmd(pc, 'open', { target: input.target || '' }));
     if (a === 'screenshot') { await pcScreenshot(pc); return 'Shown the screenshot to the user as a card.'; }
+    if (a === 'play_video') { const t = String(input.target || '').trim(); return 'Done: ' + await pcVideo(pc, /^https?:\/\//i.test(t) ? { url: t } : input.youtube ? { youtube: true, what: t } : { what: t }); }
     if (a === 'find_file') {
       const d = await pcCmd(pc, 'find', { name: input.target || '' }, 35000);
       const items = d.items || [];

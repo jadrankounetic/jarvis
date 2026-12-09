@@ -25,6 +25,12 @@ function fakeAgent(c) {
   if (c.type === 'status') return { ok: true, data: { name: 'STARO-PC', os: 'Windows 7', cpu: 12, memUsed: 3.2 * 1073741824, memTotal: 8 * 1073741824, diskFree: 120 * 1073741824, diskTotal: 500 * 1073741824, uptime: 3 * 3600 + 20 * 60, agent: 1 } };
   if (c.type === 'power' || c.type === 'media') return { ok: true, data: { action: a.action } };
   if (c.type === 'music') return { ok: true, data: { tracks: 42 } };
+  if (c.type === 'video') {
+    if (c.pc === 'Staro') return { ok: false, error: 'nepoznata naredba video' }; // old Jarvis PC 2
+    if (a.url) return { ok: true, data: { kind: 'url', playing: a.url } };
+    if (a.youtube) return { ok: true, data: { kind: 'youtube', playing: 'Sarma — recept', id: 'abcdefghijk' } };
+    return { ok: true, data: { kind: 'file', playing: 'Avatar 2009.mkv', player: 'vlc', others: ['Avatar 2.mp4'], total: 2 } };
+  }
   if (c.type === 'open') return a.target === 'nesto cudno' ? { ok: false, error: 'ne znam otvoriti "nesto cudno"' } : { ok: true, data: { opened: a.target, kind: 'program' } };
   if (c.type === 'find') return { ok: true, data: { items: a.name === 'racun struja' ? [{ name: 'Račun struja.pdf', path: 'C:\\D\\Račun struja.pdf', size: 10 }] : a.name === 'slika' ? [{ name: 'slika1.jpg', path: 'C:\\P\\slika1.jpg', size: 5 }, { name: 'slika2.jpg', path: 'C:\\P\\slika2.jpg', size: 6 }] : [] } };
   if (c.type === 'send_file') return { ok: true, data: { fileId: 'f1', name: 'Račun struja.pdf', size: 10, type: 'application/pdf' } };
@@ -179,7 +185,7 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   await sleep(3800);
   console.log('--- 1. Dodavanje računala ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 14.0', 'Verzija 14.0');
+  pass($('versionLabel').textContent === 'Verzija 14.1', 'Verzija 14.1');
   pass($('pcList').textContent.includes('Još nema povezanih računala'), 'Postavke: još nema računala');
   $('pcNameInput').value = 'Staro'; click($('addPcBtn'));
   await waitFor(() => $('pcStatus').textContent.includes('ABCD-EF23'), 'pair');
@@ -311,5 +317,25 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   await say('kako je nastalo prvo računalo na svijetu i tko ga je izumio');
   pass(pcCmds.length === pcN && honCalls.length === honN && uploads.length === upN && !cardBy('NA RAČUNALO · Staro') === false || pcCmds.length === pcN, 'Poruka, popis i opće pitanje koji spominju računalo/klimu nisu naredbe uređajima');
   pass(JSON.parse(w.localStorage.getItem('jarvis_shopping') || '[]').some(i => i.text === 'filter klime') && honCalls.length === honN, '"stavi filter klime na popis" ide na popis, klima se ne pali');
+  // ---- video (v14.1) ----
+  { const l = JSON.parse(w.localStorage.getItem('jarvis_pcs')); l.push({ name: 'NUC' }); w.localStorage.setItem('jarvis_pcs', JSON.stringify(l)); pcs.add('NUC'); }
+  await say('pusti film avatar na NUC-u');
+  pass(lastCmd2().pc === 'NUC' && lastCmd2().type === 'video' && lastCmd2().args.what === 'avatar' && lastSpeak().startsWith('Puštam Avatar 2009 na računalu NUC.') && lastSpeak().includes('Avatar 2.mp4'),
+    '"pusti film avatar na NUC-u": računalo po imenu, video s računala, spominje i druge pogotke');
+  await say('pusti na NUC-u na youtubeu recept za sarmu');
+  pass(lastCmd2().args.youtube === true && lastCmd2().args.what === 'recept za sarmu' && lastSpeak() === 'Puštam na YouTubeu: Sarma — recept.', 'YouTube: traži "recept za sarmu" i pusti prvi rezultat');
+  await say('pokreni youtube video mačke na nucu');
+  pass(lastCmd2().args.youtube === true && lastCmd2().args.what === 'macke', '"pokreni youtube video mačke na nucu"');
+  await say('pusti video godišnji odmor 2025 na radnom računalu');
+  pass(lastCmd2().pc === 'Radno' && lastCmd2().args.what === 'godisnji odmor 2025', 'Video na računalu nazvanom riječju "računalo"');
+  n = pcCmds.length;
+  await say('pusti ovaj video na NUC-u');
+  pass(pcCmds.length === n && lastSpeak().includes('Podijeli video'), 'Bez podijeljene poveznice: objašnjava kako (ništa ne šalje)');
+  await say('pusti glazbu na NUC-u');
+  pass(lastCmd2().pc === 'NUC' && lastCmd2().type === 'music', 'Glazba na računalu po imenu (bez riječi "računalo")');
+  modelPlan = (fr) => fr.length === 0 ? { name: 'pc_control', args: { action: 'play_video', pc: 'NUC', target: 'lego filmovi', youtube: true } } : null;
+  await say('a možeš li mi na onom malom kompjuteru naći lego filmove');
+  pass(lastCmd2().type === 'video' && lastCmd2().args.youtube && lastCmd2().args.what === 'lego filmovi', 'AI alat: play_video');
+  modelPlan = null;
   process.exit(0);
 })().catch(e => { console.error('TEST ERROR', e); process.exit(1); });

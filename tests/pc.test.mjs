@@ -39,13 +39,14 @@ async function jarvis(method, path, body, extraHeaders) {
 const jj = async (...a) => (await jarvis(...a)).json();
 // --- the PC program in a temp "home" ---
 const home = mkdtempSync(join(tmpdir(), 'pchome-'));
-for (const d of ['Desktop', 'Documents', 'Downloads', 'Pictures', 'Music']) mkdirSync(join(home, d));
+for (const d of ['Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos']) mkdirSync(join(home, d));
 mkdirSync(join(home, 'Documents', 'Računi'));
 writeFileSync(join(home, 'Documents', 'Računi', 'Račun struja studeni.pdf'), '%PDF-1.4 struja');
 writeFileSync(join(home, 'Documents', 'popis.txt'), 'mlijeko, kruh');
 writeFileSync(join(home, 'Pictures', 'more.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]));
 writeFileSync(join(home, 'Music', 'pjesma.mp3'), 'ID3');
 writeFileSync(join(home, 'tajno.txt'), 'nije za mobitel');
+writeFileSync(join(home, 'Videos', 'Avatar.2009.1080p.mkv'), 'v'); writeFileSync(join(home, 'Downloads', 'Ljeto na moru.mp4'), 'v'); writeFileSync(join(home, 'Videos', 'avatar-opis.txt'), 't');
 process.env.HOME = home; process.env.USERPROFILE = home;
 const adir = mkdtempSync(join(tmpdir(), 'pcagent-'));
 copyFileSync(join(here, '..', 'pc', 'jarvis-pc.js'), join(adir, 'jarvis-pc.js'));
@@ -77,7 +78,7 @@ async function cmd(type, args) {
 }
 // 2. status
 let s = await cmd('status');
-pass(s.done && s.ok && s.data.cpu >= 0 && s.data.memTotal > 0 && s.data.agent === 2, 'Stanje: procesor, memorija, verzija programa');
+pass(s.done && s.ok && s.data.cpu >= 0 && s.data.memTotal > 0 && s.data.agent === 3, 'Stanje: procesor, memorija, verzija programa');
 // 3. power / media / open
 s = await cmd('power', { action: 'shutdown' });
 pass(s.ok && JSON.stringify(spawned.pop()).includes('"shutdown.exe","/s","/t","30"'), 'Ugasi: shutdown /s /t 30 (30 s upozorenja)');
@@ -101,9 +102,30 @@ s = await cmd('open', { target: 'cmd.exe /c del' });
 pass(!s.ok && spawned.length === 0, 'Proizvoljna naredba se ne izvršava');
 s = await cmd('music');
 pass(s.ok && s.data.tracks === 1 && /jarvis-glazba\.m3u$/.test(spawned.pop()[1]), 'Pusti glazbu: popis pjesama iz mape Glazba');
+// 3b. video
+const ytPages = [];
+agent._set({ webGet: async (url) => { ytPages.push(url); return url.includes('nema') ? '<html>consent</html>'
+  : '..."videoRenderer":{"videoId":"dQw4w9WgXcQ","thumbnail":{},"title":{"runs":[{"text":"Sarma \\u2014 recept"}]}...' ; } });
+s = await cmd('video', { what: 'avatar' });
+let sp = spawned.pop();
+pass(s.ok && s.data.kind === 'file' && s.data.playing === 'Avatar.2009.1080p.mkv' && sp[0] === 'explorer.exe' && sp[1].endsWith('Avatar.2009.1080p.mkv'), 'Video s računala: "avatar" nađe Avatar.2009.1080p.mkv (ne .txt) i pusti ga');
+s = await cmd('video', { what: 'ljeto more' });
+pass(s.ok && s.data.playing === 'Ljeto na moru.mp4' && spawned.pop()[1].endsWith('Ljeto na moru.mp4'), 'Video iz Preuzimanja po riječima');
+s = await cmd('video', { what: 'titanik' });
+pass(!s.ok && /ne nalazim video "titanik"/.test(s.error) && !spawned.length, 'Nepostojeći video: jasna greška');
+s = await cmd('video', { youtube: true, what: 'recept za sarmu' });
+sp = spawned.pop();
+pass(s.ok && s.data.kind === 'youtube' && s.data.playing === 'Sarma — recept' && sp[1] === 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' && ytPages[0].includes('search_query=recept%20za%20sarmu'), 'YouTube: prvi rezultat pretrage se pušta');
+s = await cmd('video', { youtube: true, what: 'nema rezultata' });
+pass(s.ok && s.data.kind === 'youtube_results' && spawned.pop()[1].startsWith('https://www.youtube.com/results?search_query='), 'YouTube bez prepoznatog rezultata: otvori stranicu rezultata');
+s = await cmd('video', { url: 'https://youtu.be/abc' });
+pass(s.ok && JSON.stringify(spawned.pop()) === '["explorer.exe","https://youtu.be/abc"]', 'Poveznica s mobitela se otvara');
+s = await cmd('video', { url: 'file:///C:/Windows/system32/cmd.exe' });
+pass(!s.ok && !spawned.length, 'Samo http(s) poveznice');
+await new Promise(r => setTimeout(r, 50)); scripts.length = 0;
 // 4. files: PC → phone
 s = await cmd('list');
-pass(s.ok && s.data.roots && s.data.items.map(i => i.name).join(',') === 'radna površina,dokumenti,preuzimanja,slike,glazba', 'Mape: samo osobne mape korisnika');
+pass(s.ok && s.data.roots && s.data.items.map(i => i.name).join(',') === 'radna površina,dokumenti,preuzimanja,slike,glazba,videozapisi', 'Mape: samo osobne mape korisnika');
 s = await cmd('list', { folder: 'dokumenti' });
 pass(s.ok && s.data.items[0].name === 'Računi' && s.data.items[0].dir && s.data.items.some(i => i.name === 'popis.txt'), 'Sadržaj Dokumenata (mape prve)');
 s = await cmd('list', { folder: home });

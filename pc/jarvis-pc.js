@@ -13,7 +13,7 @@ const crypto = require('crypto');
 const cp = require('child_process');
 const net = require('net');
 
-const VERSION = 2; // 2: prave mape iz registra (OneDrive na Windowsu 11), oštra slika ekrana uz povećanje prikaza, disk bez wmic
+const VERSION = 3; // 3: videozapisi (datoteke, YouTube, poveznice s mobitela) preko cijelog ekrana; 2: 2: prave mape iz registra (OneDrive na Windowsu 11), oštra slika ekrana uz povećanje prikaza, disk bez wmic
 let IS_WIN = process.platform === 'win32';
 const DIR = process.pkg ? path.dirname(process.execPath) : __dirname;
 const CFG_FILE = path.join(DIR, 'jarvis-pc.json');
@@ -247,6 +247,75 @@ async function open(target) {
   if (insideRoots(t) && fs.existsSync(t)) { await exec('explorer.exe', [path.resolve(t)]); return { opened: path.resolve(t), kind: 'file' }; }
   const e = new Error('ne znam otvoriti "' + t + '". Programi koje znam: ' + Object.keys(progs).join(', ')); throw e;
 }
+// ---------- video ----------
+const VIDEO = /\.(mp4|mkv|avi|mov|wmv|m4v|webm|mpg|mpeg|ts|flv)$/i;
+const YT = /^https:\/\/(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\//i;
+let webGet = function (url, hops) { // plain GET of a public page (YouTube search); follows a few redirects
+  return new Promise(function (resolve, reject) {
+    const u = new URL(url);
+    const req = https.request({ method: 'GET', hostname: u.hostname, path: u.pathname + u.search, headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
+      'Accept-Language': 'hr,en;q=0.8', Cookie: 'SOCS=CAI; CONSENT=YES+' } }, function (res) {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && (hops || 0) < 3) { res.resume(); resolve(webGet(new URL(res.headers.location, url).href, (hops || 0) + 1)); return; }
+      const chunks = []; res.on('data', function (c) { chunks.push(c); }); res.on('end', function () { resolve(Buffer.concat(chunks).toString('utf8')); });
+    });
+    req.setTimeout(15000, function () { req.destroy(new Error('timeout')); });
+    req.on('error', reject); req.end();
+  });
+};
+function ytFirst(html) { // first real video in a YouTube results page
+  const m = /"videoRenderer":\{"videoId":"([\w-]{11})"[\s\S]{0,4000}?"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"/.exec(html || '');
+  if (!m) return null;
+  let title = m[2]; try { title = JSON.parse('"' + m[2] + '"'); } catch (e) { /* keep raw */ }
+  return { id: m[1], title: title };
+}
+// Full screen: wait until a browser window shows YouTube, bring it to front and press "f" (YouTube's own full-screen key).
+function ytFullscreen() {
+  if (!IS_WIN) return;
+  ps([
+    '$end = (Get-Date).AddSeconds(25); $p = $null',
+    'while ((Get-Date) -lt $end -and -not $p) { Start-Sleep -Milliseconds 700; $p = Get-Process chrome,msedge,firefox,brave,opera -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match "YouTube" } | Select-Object -First 1 }',
+    'if ($p) { Start-Sleep -Seconds 3; $w = New-Object -ComObject WScript.Shell; if ($w.AppActivate($p.Id)) { Start-Sleep -Milliseconds 400; $w.SendKeys("f") } }',
+  ].join('\r\n'), 40000).catch(function () { /* best effort */ });
+}
+async function playVideo(a) {
+  const url = String(a.url || '').trim(), what = String(a.what || '').trim();
+  if (url) {
+    if (!/^https?:\/\//i.test(url)) throw new Error('to nije internetska adresa');
+    await exec('explorer.exe', [url]);
+    if (YT.test(url) && a.fullscreen !== false) ytFullscreen();
+    return { kind: 'url', playing: url };
+  }
+  if (a.youtube) {
+    if (what.length < 2) throw new Error('što da potražim na YouTubeu?');
+    const results = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(what);
+    let hit = null; try { hit = ytFirst(await webGet(results)); } catch (e) { log('  YouTube pretraga: ' + e.message); }
+    if (!hit) { await exec('explorer.exe', [results]); return { kind: 'youtube_results', playing: what }; }
+    await exec('explorer.exe', ['https://www.youtube.com/watch?v=' + hit.id]);
+    if (a.fullscreen !== false) ytFullscreen();
+    return { kind: 'youtube', playing: hit.title, id: hit.id };
+  }
+  const q = norm(what).replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  // Croatian endings change ("more" → "moru"), so only the start of each longer word has to match.
+  const words = q ? q.split(' ').filter(function (w) { return w.length > 1 || /\d/.test(w); }).map(function (w) { return /\d/.test(w) ? w : w.length > 5 ? w.slice(0, -2) : w.length > 3 ? w.slice(0, -1) : w; }) : [];
+  const deadline = Date.now() + 10000;
+  let hits = [];
+  knownFolders().forEach(function (r) {
+    hits = hits.concat(walk(r.path, function (f) {
+      if (!VIDEO.test(f)) return false;
+      const n = norm(f).replace(/[._-]+/g, ' ');
+      return words.every(function (w) { return n.indexOf(w) >= 0; });
+    }, 60, 6, deadline));
+  });
+  const seen = {}; hits = hits.filter(function (h) { return seen[h.path] ? false : (seen[h.path] = true); });
+  if (!hits.length) throw new Error(words.length ? 'ne nalazim video "' + what + '"' : 'na računalu nema videozapisa');
+  hits.sort(function (x, y) { return y.mtime - x.mtime; });
+  const f = hits[0];
+  const vlc = programs().vlc;
+  if (vlc) await exec(vlc, ['--fullscreen', '--play-and-exit', f.path]);
+  else await exec('explorer.exe', [f.path]);
+  return { kind: 'file', playing: f.name, path: f.path, player: vlc ? 'vlc' : 'default', others: hits.slice(1, 6).map(function (h) { return h.name; }), total: hits.length };
+}
 const AUDIO = /\.(mp3|wma|wav|flac|m4a|aac|ogg)$/i;
 async function playMusic(what) {
   const cfg = loadCfg();
@@ -353,6 +422,7 @@ async function run(cfg, c) {
     case 'media': await media(a.action, a.steps); return { action: a.action };
     case 'open': return open(a.target);
     case 'music': return playMusic(a.what);
+    case 'video': return playVideo(a);
     case 'programs': return { programs: Object.keys(programs()), folders: knownFolders().map(function (f) { return f.name; }) };
     case 'list': return list(a.folder);
     case 'find': return find(a.name);
@@ -450,6 +520,6 @@ async function main() {
   await loop();
 }
 if (require.main === module) main().catch(function (e) { log('greška: ' + (e && e.stack || e)); if (!HIDDEN) setTimeout(function () {}, 10000); });
-module.exports = { run: run, tick: tick, list: list, find: find, open: open, playMusic: playMusic, status: status, knownFolders: knownFolders, insideRoots: insideRoots,
+module.exports = { ytFirst: ytFirst, run: run, tick: tick, list: list, find: find, open: open, playMusic: playMusic, status: status, knownFolders: knownFolders, insideRoots: insideRoots,
   claim: claim, loadCfg: loadCfg, saveCfg: saveCfg, parseShellFolders: parseShellFolders, initShellFolders: initShellFolders,
-  _set: function (o) { if (o.exec) exec = o.exec; if (o.execOut) execOut = o.execOut; if (o.win !== undefined) IS_WIN = o.win; }, _stop: function () { stopped = true; }, VERSION: VERSION };
+  _set: function (o) { if (o.exec) exec = o.exec; if (o.execOut) execOut = o.execOut; if (o.webGet) webGet = o.webGet; if (o.win !== undefined) IS_WIN = o.win; }, _stop: function () { stopped = true; }, VERSION: VERSION };
