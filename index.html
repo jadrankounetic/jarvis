@@ -333,6 +333,17 @@
   .quiz-chip { padding: 7px 11px; background: transparent; border: 1px solid var(--border-strong); border-radius: 3px; color: var(--text); font-family: inherit; font-size: 12px; cursor: pointer; }
   .quiz-chip.on { border-color: var(--gold); color: var(--gold); background: rgba(var(--gold-rgb), 0.1); }
 
+  /* Staged incoming call ("spas od punice") */
+  .rescue-call { position: fixed; inset: 0; z-index: 5000; background: linear-gradient(180deg, #10202c, #05080c); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    padding: calc(60px + env(safe-area-inset-top)) 24px calc(70px + env(safe-area-inset-bottom)); font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+  .rc-top { text-align: center; }
+  .rc-name { font-size: 34px; font-weight: 300; margin: 10px 0 6px; }
+  .rc-sub { font-size: 15px; color: #b6c4cf; letter-spacing: 0.02em; }
+  .rc-avatar { width: 130px; height: 130px; border-radius: 50%; background: #2c4a5e; display: grid; place-items: center; font-size: 56px; font-weight: 300; }
+  .rc-btns { display: flex; justify-content: space-around; width: 100%; max-width: 340px; }
+  .rc-btn { width: 74px; height: 74px; border-radius: 50%; border: none; color: #fff; font-size: 30px; cursor: pointer; }
+  .rc-no { background: #e5383b; } .rc-yes { background: #2fb344; animation: pulse-dot 1.2s ease-in-out infinite; }
+
   /* Smart home card */
   .sh-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--border); }
   .sh-row:last-child { border-bottom: none; }
@@ -1116,6 +1127,11 @@
     </div>
 
     <h3>Protocols</h3>
+    <div class="field">
+      <label>Spas od punice — tko "zove"</label>
+      <input type="text" id="rescueCallerInput" autocomplete="off" placeholder="Ured">
+      <div class="field-hint">Reci ili (diskretnije) napiši "spas od punice" — za minutu, ili "spas od punice za 5 minuta" / "odmah". Mobitel zazvoni s lažnim dolaznim pozivom; kad se javiš, "pozivatelj" te hitno treba. Jarvis mora ostati otvoren. Otkazivanje: "otkaži spas".</div>
+    </div>
     <div id="protocolsList" class="reminders-list"></div>
     <div class="field">
       <label>Protocol Name</label>
@@ -1527,7 +1543,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '13.4';
+  const JARVIS_VERSION = '13.5';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -8203,6 +8219,97 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     return true;
   }
 
+  // ---------- Protokol "spas od punice": a staged urgent phone call after a short delay ----------
+  // Armed quietly (text only, never spoken). When the time comes the phone "rings" with a full-screen
+  // incoming call; on answer Jarvis plays the caller with an urgent reason to leave. Needs Jarvis open.
+  const RESCUE_LINES = [
+    'Dobar dan, oprostite što smetam. Imamo hitan problem na poslu i trebamo vas odmah. Možete li doći u roku od pola sata? Hvala, čekamo vas.',
+    'Bok, oprosti što zovem ovako. Pukla je cijev i voda curi na sve strane, trebam pomoć odmah. Možeš li doći što prije? Hvala ti, spasio si me.',
+    'Dobar dan, zovem zbog dostave. Kurir je pred vašim vratima s paketom koji morate osobno preuzeti i čeka još petnaest minuta. Možete li doći? U redu, čekamo.',
+    'Hej, ja sam. Auto mi je stao nasred ceste i nemam koga drugog zvati. Možeš li doći po mene što prije? Hvala ti, javim ti točno gdje sam.',
+  ];
+  let rescue = null; // { at, tick, card, audio, ringTimer, overlay }
+  function rescueCaller() { return (localStorage.getItem('jarvis_rescue_caller') || '').trim() || 'Ured'; }
+  function matchRescueIntent(t) {
+    const x = normText(t).replace(/[.!?]+$/, '').trim();
+    if (/^(otkazi|prekini|ponisti|zaustavi) (spas\w*|protokol punic\w*|evakuacij\w*)( od punice)?$/.test(x)) return { cancel: true };
+    const m = /^(?:pokreni |aktiviraj |ukljuci )?(?:spas od punice|spasi me(?: od punice)?|protokol punic\w*|evakuacij\w*(?: od)? punic\w*|hitna evakuacija|spas od tasta|spas od svekrve)(?:\s+(.*))?$/.exec(x);
+    if (!m) return null;
+    const rest = (m[1] || '').trim();
+    if (/^odmah$/.test(rest)) return { sec: 5 };
+    const w = rest ? parseSmartWhen(' ' + rest) : null;
+    return { sec: w && w.when.rel != null ? Math.min(3600, w.when.rel * 60) : 60 };
+  }
+  function rescueStopRing() {
+    if (!rescue) return;
+    clearInterval(rescue.ringTimer); rescue.ringTimer = null;
+    try { if (navigator.vibrate) navigator.vibrate(0); } catch {}
+  }
+  function rescueEnd() {
+    if (!rescue) return;
+    clearInterval(rescue.tick); rescueStopRing();
+    if (rescue.overlay) rescue.overlay.remove();
+    if (rescue.card && rescue.card.isConnected) rescue.card.remove();
+    try { if (rescue.audio) rescue.audio.close(); } catch {}
+    if (state.speaking) interruptSpeech();
+    rescue = null;
+  }
+  function rescueRingOnce() {
+    try { if (navigator.vibrate) navigator.vibrate([600, 200, 600]); } catch {}
+    const ctx = rescue && rescue.audio; if (!ctx) return;
+    try {
+      [0, 0.45].forEach(off => [480, 620].forEach(f => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.frequency.value = f; g.gain.value = 0.12;
+        o.connect(g); g.connect(ctx.destination);
+        o.start(ctx.currentTime + off); o.stop(ctx.currentTime + off + 0.35);
+      }));
+    } catch {}
+  }
+  function rescueFire() {
+    if (!rescue) return;
+    clearInterval(rescue.tick);
+    if (rescue.card && rescue.card.isConnected) rescue.card.remove();
+    const caller = rescueCaller();
+    const ov = rescue.overlay = document.createElement('div');
+    ov.className = 'rescue-call'; ov.id = 'rescueCall';
+    ov.innerHTML = `<div class="rc-top"><div class="rc-sub" id="rcSub">Dolazni poziv</div><div class="rc-name">${escapeHtml(caller)}</div><div class="rc-sub">Mobitel</div></div>
+      <div class="rc-avatar">${escapeHtml(caller.charAt(0).toUpperCase())}</div>
+      <div class="rc-btns"><button type="button" class="rc-btn rc-no" id="rcDecline" aria-label="Odbij">✕</button><button type="button" class="rc-btn rc-yes" id="rcAccept" aria-label="Prihvati">✆</button></div>`;
+    document.body.appendChild(ov);
+    rescueRingOnce(); rescue.ringTimer = setInterval(rescueRingOnce, 2500);
+    setTimeout(() => { if (rescue && rescue.ringTimer) rescueEnd(); }, 45000); // nobody answered
+    ov.querySelector('#rcDecline').addEventListener('click', rescueEnd);
+    ov.querySelector('#rcAccept').addEventListener('click', async () => {
+      rescueStopRing();
+      const t0 = Date.now(), sub = ov.querySelector('#rcSub');
+      rescue.tick = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); sub.textContent = `${pad2(Math.floor(s / 60))}:${pad2(s % 60)}`; }, 1000);
+      sub.textContent = '00:00';
+      ov.querySelector('.rc-btns').innerHTML = '<button type="button" class="rc-btn rc-no" id="rcEnd" aria-label="Završi">✕</button>';
+      ov.querySelector('#rcEnd').addEventListener('click', rescueEnd);
+      const wasText = state.textMode; state.textMode = false; // the "caller" must be heard
+      await new Promise(r => setTimeout(r, 900));
+      if (rescue) await speak(RESCUE_LINES[Math.floor(Math.random() * RESCUE_LINES.length)], 'hr-HR');
+      state.textMode = wasText;
+      setTimeout(() => { if (rescue && rescue.overlay === ov) rescueEnd(); }, 4000);
+    });
+  }
+  function armRescue(userText, it) {
+    if (userText) addMessage('user', userText);
+    if (it.cancel) { const had = !!rescue; rescueEnd(); addMessage('assistant', had ? 'Protokol je otkazan.' : 'Protokol nije bio aktivan.'); setState('idle'); updateMic(); return; }
+    rescueEnd();
+    let audio = null; try { const AC = window.AudioContext || window.webkitAudioContext; if (AC) audio = new AC(); } catch {} // created now, while the tap still counts
+    rescue = { at: Date.now() + it.sec * 1000, audio, card: null, tick: null, ringTimer: null, overlay: null };
+    try { acquireWakeLock(); } catch {} // the screen must stay on for the "call"
+    const left = () => { const s = Math.max(0, Math.round((rescue.at - Date.now()) / 1000)); return `${Math.floor(s / 60)}:${pad2(s % 60)}`; };
+    const draw = () => { rescue.card = utilCard(rescue.card, `PROTOKOL P · ${left()}`, `<div class="util-done">Poziv stiže: ${escapeHtml(rescueCaller())}. Ostavi Jarvisa otvorenog i ekran upaljen.</div>`, [{ label: 'Otkaži', cls: 'util-cancel', onClick: rescueEnd }], '🚨'); };
+    draw();
+    rescue.tick = setInterval(() => { if (!rescue) return; if (Date.now() >= rescue.at) rescueFire(); else draw(); }, 1000);
+    // Quiet on purpose: text only, nothing is spoken.
+    addMessage('assistant', `Protokol aktiviran. "${rescueCaller()}" zove za ${it.sec >= 60 ? Math.round(it.sec / 60) + ' min' : it.sec + ' s'}.`);
+    setState('idle'); updateMic();
+  }
+
   async function localReply(userText, reply, lang, skipUserBubble) {
     if (userText && !skipUserBubble) addMessage('user', userText);
     addMessage('assistant', reply);
@@ -8236,6 +8343,8 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (courtOnce) { voiceCourtTranslate(t, courtOnce, lang); return; }
     if (state.mode === 'dvor') { voiceCourtTranslate(t, t, lang); return; }
     if (isDayAnalysisIntent(t)) { voiceDayAnalysis(t, lang); return; }
+    const resc = matchRescueIntent(t);
+    if (resc) { armRescue(t, resc); return; }
     const delIdeas = matchDeleteIdeasIntent(t);
     if (delIdeas) { deleteIdeasByNumber(delIdeas.nums, lang, t); return; }
     if (isClearQuizIntent(t)) { clearQuizData(lang, t); return; }
@@ -9708,6 +9817,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     $('bootSequenceToggle').checked = state.bootSequenceEnabled;
     $('continuousConvToggle').checked = state.continuousConversation;
     $('textSpeakToggle').checked = state.textSpeak;
+    $('rescueCallerInput').value = localStorage.getItem('jarvis_rescue_caller') || '';
     $('memoryRetentionSelect').value = String(state.memoryRetentionDays);
     $('rezijeUrlInput').value = state.rezijeUrl;
     $('rezijeNodeInput').value = state.rezijeNode;
@@ -9780,6 +9890,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     setQuizVoiceDefault($('quizVoiceToggle').checked);
     state.continuousConversation = $('continuousConvToggle').checked;
     state.textSpeak = $('textSpeakToggle').checked;
+    { const v = $('rescueCallerInput').value.trim(); try { v ? localStorage.setItem('jarvis_rescue_caller', v) : localStorage.removeItem('jarvis_rescue_caller'); } catch {} }
     try { localStorage.setItem('jarvis_text_speak', String(state.textSpeak)); } catch {}
     state.memoryRetentionDays = parseInt($('memoryRetentionSelect').value, 10);
     readRezijeInputs();
@@ -9887,7 +9998,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       'jarvis_last_briefing_date', 'jarvis_protocols',
       'jarvis_continuous_conv', 'jarvis_memories', 'jarvis_memory_retention',
       'jarvis_contacts', 'jarvis_expenses', 'jarvis_usage_stats',
-      'jarvis_anthropic_effort', 'jarvis_ideas', 'jarvis_theme', 'jarvis_mode', 'jarvis_quiz_best', 'jarvis_quiz_seen', 'jarvis_quiz_voice', 'jarvis_text_speak', 'jarvis_text_open', ...TUYA_STORE_KEYS,
+      'jarvis_anthropic_effort', 'jarvis_ideas', 'jarvis_theme', 'jarvis_mode', 'jarvis_quiz_best', 'jarvis_quiz_seen', 'jarvis_quiz_voice', 'jarvis_text_speak', 'jarvis_text_open', 'jarvis_rescue_caller', ...TUYA_STORE_KEYS,
       'jarvis_openai_key', 'jarvis_openai_model', 'jarvis_provider_enabled', 'jarvis_wa_country',
       'jarvis_shopping', 'jarvis_warranties', 'jarvis_dates', 'jarvis_last_notice_date',
       'jarvis_rezije_url', 'jarvis_rezije_node', 'jarvis_rezije_auth', 'jarvis_rezije_app_url', 'jarvis_rezije_title',
