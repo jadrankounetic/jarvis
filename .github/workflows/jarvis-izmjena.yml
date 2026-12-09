@@ -1,0 +1,104 @@
+# Jarvis izmjena koda (razina 2).
+# Pokreće ga samo posrednik na Jarvisov zahtjev (ili ti ručno: Actions → Jarvis izmjena koda → Run workflow).
+# Claude Code mijenja SAMO index.html i testove, svi testovi moraju proći, a rezultat čeka kao pull request
+# dok ga ti ne odobriš lozinkom u Jarvisu. Ništa ne ide na stranicu bez tvog odobrenja.
+name: Jarvis izmjena koda
+run-name: Jarvis izmjena ${{ inputs.id }}
+on:
+  workflow_dispatch:
+    inputs:
+      zahtjev:
+        description: Što Jarvis treba promijeniti (tvojim riječima)
+        required: true
+        type: string
+      id:
+        description: Oznaka izmjene (mala slova i brojke)
+        required: true
+        type: string
+permissions:
+  contents: write
+  pull-requests: write
+concurrency:
+  group: jarvis-izmjena
+  cancel-in-progress: false
+jobs:
+  izmjena:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Provjera oznake
+        env:
+          ID: ${{ inputs.id }}
+        run: echo "$ID" | grep -Eq '^[a-z0-9]{4,20}$'
+      - name: Alati
+        run: |
+          (cd tests && npm install --no-save --no-package-lock --silent jsdom@24)
+          npm install -g --silent @anthropic-ai/claude-code
+      - name: Testovi prije izmjene
+        run: node tests/run-all.js
+      - name: Claude mijenja kod
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ZAHTJEV: ${{ inputs.zahtjev }}
+          MODEL: ${{ vars.JARVIS_MODEL || 'sonnet' }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then echo "Nedostaje tajna ANTHROPIC_API_KEY (Settings → Secrets and variables → Actions)."; exit 1; fi
+          PROMPT="$(cat .github/jarvis-upute.md)
+          
+          ZAHTJEV KORISNIKA (izgovoren ili utipkan u Jarvisu):
+          $ZAHTJEV"
+          claude -p "$PROMPT" --model "$MODEL" --permission-mode acceptEdits \
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(node:*)" --max-turns 80
+      - name: Samo dopuštene datoteke
+        run: |
+          git checkout -- tests/package.json 2>/dev/null || true
+          rm -f tests/package-lock.json
+          CHANGED=$(git status --porcelain --untracked-files=all | cut -c4- | sed 's/.* -> //' || true)
+          echo "Promijenjene datoteke:"; echo "$CHANGED"
+          if [ -z "$CHANGED" ]; then echo "Claude nije promijenio nijednu datoteku."; exit 1; fi
+          BAD=$(echo "$CHANGED" | grep -Ev '^(index\.html|tests/[A-Za-z0-9_-]+\.test\.m?js)$' || true)
+          if [ -n "$BAD" ]; then echo "Nedopuštene datoteke: $BAD"; exit 1; fi
+      - name: Nova verzija
+        run: |
+          node -e '
+            const fs = require("fs");
+            const h = fs.readFileSync("index.html", "utf8");
+            const m = /const JARVIS_VERSION = .([\d.]+)./.exec(h);
+            if (!m) { console.log("JARVIS_VERSION nije pronađen"); process.exit(1); }
+            const old = m[1], p = old.split(".");
+            const nv = p.length > 2 ? p.slice(0, 2).join(".") + "." + (Number(p[2]) + 1) : old + ".1";
+            fs.writeFileSync("index.html", h.replace(m[0], m[0].replace(old, nv)));
+            for (const f of fs.readdirSync("tests").filter(f => /\.test\.m?js$/.test(f))) {
+              const s = fs.readFileSync("tests/" + f, "utf8"), r = s.split("Verzija " + old).join("Verzija " + nv);
+              if (r !== s) fs.writeFileSync("tests/" + f, r);
+            }
+            fs.appendFileSync(process.env.GITHUB_ENV, "NOVA_VERZIJA=" + nv + "\n");
+            console.log(old + " → " + nv);
+          '
+      - name: Testovi nakon izmjene
+        run: node tests/run-all.js
+      - name: Pull request za odobrenje
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ inputs.id }}
+          ZAHTJEV: ${{ inputs.zahtjev }}
+        run: |
+          {
+            echo "**Zahtjev:** $ZAHTJEV"
+            echo
+            echo "**Verzija:** $NOVA_VERZIJA — svi testovi su prošli."
+            echo
+            if [ -f .jarvis-izmjena.md ]; then head -c 3000 .jarvis-izmjena.md; else echo "(Claude nije napisao sažetak.)"; fi
+          } > /tmp/opis.md
+          rm -f .jarvis-izmjena.md
+          git config user.name "Jarvis izmjena"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "jarvis-izmjena-$ID"
+          git add -A index.html tests
+          git commit -q -m "Jarvis $NOVA_VERZIJA: ${ZAHTJEV:0:60}"
+          git push -q origin "jarvis-izmjena-$ID"
+          gh pr create --base main --head "jarvis-izmjena-$ID" --title "Jarvis $NOVA_VERZIJA: ${ZAHTJEV:0:60}" --body-file /tmp/opis.md

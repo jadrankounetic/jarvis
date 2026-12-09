@@ -3,11 +3,13 @@
 // 2) Raspored: pamti timere (KV) i izvršava ih svake minute (Cron) — i kad je Jarvis zatvoren.
 // 3) hOn (Haier klima): prijava tvojim hOn računom i slanje naredbi klimi.
 // 4) Računala: program "Jarvis PC" na računalu preuzima naredbe i datoteke (/agent/*).
+// 5) Izmjena koda: pokreće GitHub provjeru izmjene, odobrava je, odbija ili vraća prethodnu verziju (/jarvis/code/*).
 // Potrebno na Cloudflareu: KV veza JARVIS_KV, tajne TUYA_ID, TUYA_SECRET, HON_EMAIL, HON_PASSWORD, Cron "* * * * *".
+// Za izmjenu koda još: tajne GITHUB_TOKEN (fine-grained, samo Jarvisov repozitorij) i GITHUB_REPO ("vlasnik/repozitorij").
 const ALLOWED_ORIGINS = ['https://<korisnik>.github.io'];
 const TUYA_HOST = /^https:\/\/openapi(-[a-z]+)?\.tuya(eu|us|cn|in)\.com$/;
 const PASS = ['client_id', 'sign', 't', 'sign_method', 'access_token', 'nonce', 'content-type'];
-const VERSION = 5; // 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
+const VERSION = 6; // 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
 const MAX_FILE = 20 * 1024 * 1024; // KV value limit is 25 MiB
 
 // hOn (kao službena aplikacija; prema otvorenom projektu pyhOn)
@@ -83,7 +85,7 @@ async function checkJarvis(request, env, url, body) {
 async function jarvisRoute(method, url, body, env) {
   const p = url.pathname;
   if (p === '/jarvis/ping') {
-    return { success: true, result: { version: VERSION, kv: !!env.JARVIS_KV, tuya: !!(env.TUYA_ID && env.TUYA_SECRET), hon: !!(env.HON_EMAIL && env.HON_PASSWORD),
+    return { success: true, result: { version: VERSION, kv: !!env.JARVIS_KV, tuya: !!(env.TUYA_ID && env.TUYA_SECRET), hon: !!(env.HON_EMAIL && env.HON_PASSWORD), code: !!(env.GITHUB_TOKEN && env.GITHUB_REPO),
       cron: env.JARVIS_KV ? Number(await env.JARVIS_KV.get('cron_at')) || 0 : 0 } };
   }
   if (p === '/jarvis/timers') {
@@ -102,6 +104,7 @@ async function jarvisRoute(method, url, body, env) {
       return { success: true, result: true };
     }
   }
+  if (p.startsWith('/jarvis/code/')) return { success: true, result: await codeRoute(method, url, body, env) };
   if (p.startsWith('/jarvis/pc')) return { success: true, result: await pcRoute(method, url, body, env) };
   if (p === '/jarvis/hon/devices') return { success: true, result: await honDevices(env, url.searchParams.get('refresh') === '1') };
   if (p === '/jarvis/hon/set' && method === 'POST') return { success: true, result: await honSet(env, body || {}) };
@@ -453,4 +456,127 @@ async function agentRoute(request, env, url) {
   } catch (e) {
     return json({ success: false, msg: String(e && e.message || e) }, 200);
   }
+}
+
+// ---------- Izmjena koda (GitHub) ----------
+// Jarvis never touches the code itself: GitHub Actions (.github/workflows/jarvis-izmjena.yml) makes the change
+// on a separate branch and runs every test; only a pull request that passed lands here, and only the user's
+// approval merges it. Only index.html and tests may change — the proxy, the PC program and the workflow never.
+const CODE_FILE = /^(index\.html|tests\/[\w-]+\.test\.m?js)$/;
+const CODE_ID = /^[a-z0-9]{4,20}$/;
+const CODE_WF = 'jarvis-izmjena.yml';
+const codeBranch = id => 'jarvis-izmjena-' + id;
+async function gh(env, method, path, body) {
+  const r = await fetch('https://api.github.com/repos/' + env.GITHUB_REPO + path, { method, body: body ? JSON.stringify(body) : undefined,
+    headers: { Authorization: 'Bearer ' + env.GITHUB_TOKEN, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'jarvis-posrednik', ...(body ? { 'Content-Type': 'application/json' } : {}) } });
+  if (r.status === 204) return null;
+  let j = null; try { j = await r.json(); } catch {}
+  if (!r.ok) { const e = new Error(`GitHub ${r.status}${j && j.message ? ': ' + j.message : ''}`); e.status = r.status; throw e; }
+  return j;
+}
+async function codeSave(env, rec) {
+  await env.JARVIS_KV.put('code:' + rec.id, JSON.stringify(rec));
+  const ids = await kvGet(env, 'code_ids', []);
+  if (!ids.includes(rec.id)) await env.JARVIS_KV.put('code_ids', JSON.stringify([rec.id, ...ids].slice(0, 30)));
+}
+async function codePr(env, id) {
+  const owner = env.GITHUB_REPO.split('/')[0];
+  const list = await gh(env, 'GET', `/pulls?state=all&head=${encodeURIComponent(owner + ':' + codeBranch(id))}`);
+  return (list || []).find(p => p.head && p.head.ref === codeBranch(id)) || null;
+}
+async function codeFiles(env, n) {
+  return (await gh(env, 'GET', `/pulls/${n}/files?per_page=100`) || []).map(f => ({ f: f.filename, a: f.additions, d: f.deletions, s: f.status }));
+}
+async function codeStatus(env, id) {
+  const rec = await kvGet(env, 'code:' + id, null);
+  if (!rec) throw new Error('nepoznata izmjena ' + id);
+  if (['rolled_back'].includes(rec.state)) return rec;
+  const pr = await codePr(env, id);
+  if (pr) {
+    const files = await codeFiles(env, pr.number);
+    const state = pr.merged_at ? 'merged' : pr.state === 'closed' ? 'rejected' : 'ready';
+    const out = { ...rec, state, number: pr.number, url: pr.html_url, summary: String(pr.body || '').slice(0, 4000), files,
+      merge_sha: pr.merge_commit_sha || '', allowed: files.every(x => CODE_FILE.test(x.f)) };
+    if (out.state !== rec.state || out.number !== rec.number) await codeSave(env, out);
+    return out;
+  }
+  const runs = await gh(env, 'GET', `/actions/workflows/${CODE_WF}/runs?event=workflow_dispatch&per_page=30`);
+  const run = ((runs && runs.workflow_runs) || []).find(r => r.display_title === 'Jarvis izmjena ' + id);
+  if (run) {
+    const done = run.status === 'completed';
+    const state = !done ? 'running' : 'failed';
+    const out = { ...rec, state, run_url: run.html_url, conclusion: run.conclusion || '' };
+    if (state !== rec.state) await codeSave(env, out);
+    return out;
+  }
+  return { ...rec, state: Date.now() - rec.at > 15 * 60000 ? 'failed' : 'queued', conclusion: Date.now() - rec.at > 15 * 60000 ? 'GitHub nije pokrenuo provjeru' : '' };
+}
+async function codeRoute(method, url, body, env) {
+  needKv(env);
+  if (!env.GITHUB_TOKEN || !env.GITHUB_REPO) throw new Error('GITHUB_TOKEN / GITHUB_REPO nisu postavljeni na Cloudflareu');
+  if (!/^[\w.-]+\/[\w.-]+$/.test(env.GITHUB_REPO)) throw new Error('GITHUB_REPO mora biti oblika vlasnik/repozitorij');
+  const p = url.pathname.slice('/jarvis/code/'.length), b = body || {};
+  const id = String(b.id || url.searchParams.get('id') || '');
+  if (p === 'list' && method === 'GET') {
+    const ids = await kvGet(env, 'code_ids', []);
+    return (await Promise.all(ids.map(i => kvGet(env, 'code:' + i, null)))).filter(Boolean)
+      .map(r => ({ id: r.id, text: r.text, at: r.at, state: r.state, number: r.number || 0, url: r.url || '' }));
+  }
+  if (p === 'request' && method === 'POST') {
+    const text = String(b.text || '').trim().slice(0, 2000);
+    if (text.length < 5) throw new Error('zahtjev je prekratak');
+    const nid = (Date.now().toString(36) + Math.random().toString(36).slice(2, 6)).toLowerCase();
+    await gh(env, 'POST', `/actions/workflows/${CODE_WF}/dispatches`, { ref: 'main', inputs: { zahtjev: text, id: nid } });
+    const rec = { id: nid, text, at: Date.now(), state: 'queued' };
+    await codeSave(env, rec);
+    return rec;
+  }
+  if (!CODE_ID.test(id)) throw new Error('neispravna oznaka izmjene');
+  if (p === 'status' && method === 'GET') return codeStatus(env, id);
+  const rec = await kvGet(env, 'code:' + id, null);
+  if (!rec) throw new Error('nepoznata izmjena ' + id);
+  if (p === 'approve' && method === 'POST') {
+    const pr = await codePr(env, id);
+    if (!pr || pr.state !== 'open') throw new Error('izmjena nije spremna za odobrenje');
+    const files = await codeFiles(env, pr.number);
+    const bad = files.filter(x => !CODE_FILE.test(x.f));
+    if (bad.length) throw new Error('izmjena dira nedopuštene datoteke: ' + bad.map(x => x.f).join(', '));
+    const m = await gh(env, 'PUT', `/pulls/${pr.number}/merge`, { merge_method: 'squash', sha: pr.head.sha, commit_title: `Jarvis izmjena ${id}: ${rec.text.slice(0, 60)}` });
+    const out = { ...rec, state: 'merged', number: pr.number, url: pr.html_url, files, merge_sha: m && m.sha || '', merged_at: Date.now() };
+    await codeSave(env, out);
+    try { await gh(env, 'DELETE', `/git/refs/heads/${codeBranch(id)}`); } catch {}
+    return out;
+  }
+  if (p === 'reject' && method === 'POST') {
+    const pr = await codePr(env, id);
+    if (pr && pr.state === 'open') await gh(env, 'PATCH', `/pulls/${pr.number}`, { state: 'closed' });
+    try { await gh(env, 'DELETE', `/git/refs/heads/${codeBranch(id)}`); } catch {}
+    const out = { ...rec, state: 'rejected' };
+    await codeSave(env, out);
+    return out;
+  }
+  if (p === 'rollback' && method === 'POST') {
+    // Puts the changed files back exactly as they were before this change, as a new commit on main.
+    if (rec.state !== 'merged' || !rec.merge_sha) throw new Error('vratiti se može samo odobrena izmjena');
+    const files = (rec.files || []).filter(x => CODE_FILE.test(x.f));
+    if (!files.length) throw new Error('nema zapisanih datoteka za vraćanje');
+    const merged = await gh(env, 'GET', `/git/commits/${rec.merge_sha}`);
+    const before = merged.parents[0].sha;
+    const tree = [];
+    for (const x of files) {
+      let sha = null;
+      try { sha = (await gh(env, 'GET', `/contents/${x.f.split('/').map(encodeURIComponent).join('/')}?ref=${before}`)).sha; }
+      catch (e) { if (e.status !== 404) throw e; } // the change added this file: remove it
+      tree.push({ path: x.f, mode: '100644', type: 'blob', sha });
+    }
+    const head = (await gh(env, 'GET', '/git/ref/heads/main')).object.sha;
+    const headTree = (await gh(env, 'GET', `/git/commits/${head}`)).tree.sha;
+    const t = await gh(env, 'POST', '/git/trees', { base_tree: headTree, tree });
+    const c = await gh(env, 'POST', '/git/commits', { message: `Vraćena izmjena ${id} (${rec.text.slice(0, 60)})`, tree: t.sha, parents: [head] });
+    await gh(env, 'PATCH', '/git/refs/heads/main', { sha: c.sha });
+    const out = { ...rec, state: 'rolled_back', rollback_sha: c.sha, rolled_at: Date.now() };
+    await codeSave(env, out);
+    return out;
+  }
+  throw new Error('nepoznata putanja /jarvis/code/' + p);
 }

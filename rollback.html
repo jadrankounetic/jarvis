@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="hr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000308">
+<title>Jarvis — vraćanje izmjene koda</title>
+<style>
+  :root { --bg: #000308; --fg: #e8eef5; --dim: #8a97a8; --gold: #ffb547; --red: #ff4d6d; --line: #1c2633; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 20px; max-width: 640px; margin-inline: auto; }
+  h1 { font-size: 20px; color: var(--gold); letter-spacing: .04em; margin: 0 0 6px; }
+  p { color: var(--dim); margin: 0 0 16px; }
+  .item { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 10px 0; }
+  .item b { display: block; margin-bottom: 4px; }
+  .meta { color: var(--dim); font-size: 13px; }
+  button { margin-top: 10px; background: transparent; color: var(--gold); border: 1px solid var(--gold); border-radius: 8px; padding: 9px 14px; font: inherit; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: default; }
+  #msg { margin-top: 14px; min-height: 1.4em; }
+  .err { color: var(--red); }
+  .ok { color: var(--gold); }
+</style>
+</head>
+<body>
+<h1>J.A.R.V.I.S. — vraćanje izmjene koda</h1>
+<p>Ova stranica ne ovisi o Jarvisu: radi i kad se Jarvis nakon izmjene ne otvara. Koristi posrednik i Access Secret koje je Jarvis spremio na ovom uređaju.</p>
+<div id="list">Učitavam…</div>
+<div id="msg"></div>
+<script>
+(() => {
+  const PASSWORD = '1234';
+  const STATE = { queued: 'čeka GitHub', running: 'u izradi', failed: 'nije uspjela', ready: 'čeka odobrenje', merged: 'odobrena i objavljena', rejected: 'odbijena', rolled_back: 'već vraćena' };
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const g = k => { try { return (localStorage.getItem(k) || '').trim(); } catch { return ''; } };
+  const base = g('jarvis_tuya_proxy').replace(/\/+$/, ''), secret = g('jarvis_tuya_secret');
+  const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+  const sha = async s => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+  async function hmac(key, msg) {
+    const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    return hex(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(msg))).toUpperCase();
+  }
+  async function api(method, path, body) {
+    const b = body ? JSON.stringify(body) : '', t = String(Date.now());
+    const headers = { 'x-jarvis-t': t, 'x-jarvis-sign': await hmac(secret, [t, method, path, await sha(b)].join('\n')) };
+    if (b) headers['Content-Type'] = 'application/json';
+    const r = await fetch(base + path, { method, headers, body: b || undefined });
+    const j = await r.json();
+    if (!j || !j.success) throw new Error((j && j.msg) || 'posrednik je odbio zahtjev');
+    return j.result;
+  }
+  function say(text, cls) { $('msg').className = cls || ''; $('msg').textContent = text; }
+  async function load() {
+    if (!base || !secret) { $('list').innerHTML = '<p class="err">Na ovom uređaju nema spremljenog posrednika ili Access Secreta (Jarvis → Settings → Pametna kuća). Otvori ovu stranicu na uređaju na kojem Jarvis radi, ili na GitHubu u pull requestu izmjene klikni Revert.</p>'; return; }
+    try {
+      const list = await api('GET', '/jarvis/code/list');
+      if (!list.length) { $('list').innerHTML = '<p>Još nije bilo izmjena koda.</p>'; return; }
+      $('list').innerHTML = list.map(j => `<div class="item"><b>${esc(j.text)}</b><div class="meta">${esc(new Date(j.at).toLocaleString('hr-HR'))} · ${esc(STATE[j.state] || j.state)}</div>`
+        + (j.state === 'merged' ? `<button type="button" data-id="${esc(j.id)}">↶ Vrati stanje od prije ove izmjene</button>` : '') + '</div>').join('');
+      document.querySelectorAll('button[data-id]').forEach(b => b.addEventListener('click', () => rollback(b)));
+    } catch (e) { $('list').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  }
+  async function rollback(btn) {
+    const pw = prompt('Lozinka za vraćanje:');
+    if (pw === null) return;
+    if (pw !== PASSWORD) { say('Pogrešna lozinka.', 'err'); return; }
+    btn.disabled = true; say('Vraćam…');
+    try { await api('POST', '/jarvis/code/rollback', { id: btn.dataset.id }); say('✓ Vraćeno. Za minutu-dvije otvori Jarvisa ponovno.', 'ok'); load(); }
+    catch (e) { btn.disabled = false; say('✕ ' + e.message, 'err'); }
+  }
+  load();
+})();
+</script>
+</body>
+</html>

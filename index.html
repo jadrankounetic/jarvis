@@ -1411,6 +1411,23 @@
       Glasom: "Jarvis, nova ideja: …" sprema ideju s datumom. "Pročitaj moje ideje" ih izgovori. "Kopiraj sve" ih stavlja u međuspremnik, spremne za lijepljenje u razgovor u kojem se Jarvis razvija.
     </div>
 
+    <h3>Vlastite naredbe</h3>
+    <div id="customCmdsList" class="reminders-list"></div>
+    <div class="info-note">
+      Nauči Jarvisa svoje naredbe — niz stvari koje već zna: <b>"kad kažem laku noć, ugasi lampice, klimu stavi na 21 i zaključaj računalo"</b>. Jarvis pokaže korake i spremi tek kad kažeš "da".
+      Kasnije samo reci "laku noć". "Pokaži moje naredbe" ih nabroji, "obriši naredbu laku noć" briše (lozinka). Ovo ne mijenja kod — naredba može samo ono što bi i ti mogao reći.
+    </div>
+
+    <h3>Izmjena koda</h3>
+    <div id="codeJobsList" class="reminders-list"></div>
+    <div class="field-hint" id="codeStatus" style="margin-top:6px;"></div>
+    <div class="info-note">
+      Glasom ili tekstom: <b>"promijeni svoj kod: …"</b> ili <b>"nadogradi se: …"</b>. GitHub napravi izmjenu na sporednoj grani i pokrene sve testove; ako prođu, dobiješ karticu s opisom i popisom promjena i odobravaš je lozinkom. Bez odobrenja ništa ne ide na stranicu.
+      "Stanje izmjene koda", "odobri izmjenu", "odbij izmjenu", "vrati prethodnu verziju". Izmjenu može zatražiti samo tvoja rečenica — nikad tekst koji Jarvis pročita, ni vlastita naredba.
+      Ako se Jarvis nakon izmjene uopće ne otvara: otvori <a href="rollback.html" target="_blank" rel="noopener">rollback.html</a> (ista adresa, samo na kraju rollback.html) ili na GitHubu u zatvorenom pull requestu klikni <b>Revert</b>.
+      Troši API kredite (Anthropic Console), ne pretplatu.
+    </div>
+
     <h3>Oblak (privatna baza)</h3>
     <div class="field">
       <label for="cloudApiKeyInput">Firebase Web API ključ</label>
@@ -1547,7 +1564,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '13.9';
+  const JARVIS_VERSION = '14.0';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -2553,7 +2570,7 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
   // localStorage stays the working copy (works offline); the cloud is the durable copy that
   // survives clearing the browser and is shared between devices. Conflicts: newest edit wins
   // per key; on the very first link, lists from the device and the cloud are merged.
-  const CLOUD_DATA_KEYS = ['jarvis_contacts', 'jarvis_shopping', 'jarvis_warranties', 'jarvis_dates', 'jarvis_reminders',
+  const CLOUD_DATA_KEYS = ['jarvis_custom_cmds', 'jarvis_contacts', 'jarvis_shopping', 'jarvis_warranties', 'jarvis_dates', 'jarvis_reminders',
     'jarvis_ideas', 'jarvis_memories', 'jarvis_protocols', 'jarvis_expenses'];
   const CLOUD_SETTING_KEYS = ['jarvis_anthropic_model', 'jarvis_gemini_model', 'jarvis_openai_model', 'jarvis_openrouter_model',
     'jarvis_openrouter_custom', 'jarvis_anthropic_effort',
@@ -5084,6 +5101,246 @@ Rules:
     const p = pendingConfirm; pendingConfirm = null;
     (yes ? p.onYes : p.onNo)(lang, text.trim());
     return true;
+  }
+
+  // ---------- Razina 1: vlastite naredbe ("kad kažem laku noć, ugasi lampice, klimu stavi na 21 i zaključaj računalo") ----------
+  // A command is just a list of ordinary sentences Jarvis already understands, run one after another.
+  // No code changes: a saved command can only do what the user could say himself.
+  const CUSTOM_CMDS = 'jarvis_custom_cmds'; // [{ id, trigger, steps: [text], created }]
+  const STEP_VERB = /\b(upali|ugasi|ukljuci|iskljuci|pokreni|otvori|zatvori|reci|kazi|pusti|stavi|postavi|prebaci|zakljucaj|uspavaj|dodaj|posalji|nazovi|pokazi|prikazi|pojacaj|stisaj|utisaj|zapamti|podsjeti|procitaj|prevedi|igrajmo|analiziraj|restartaj|otkazi|koliko|kolika|kakvo|kakva|je li|sto je|gdje)\b/;
+  let customDepth = 0;   // a saved command is running
+  let customStep = false; // routeUtterance is deciding a step of a saved command (not the user's own words)
+  function loadCustomCmds() { try { return JSON.parse(localStorage.getItem(CUSTOM_CMDS) || '[]'); } catch { return []; } }
+  function saveCustomCmds(list) { try { localStorage.setItem(CUSTOM_CMDS, JSON.stringify(list)); } catch {} renderCustomCmdsInSettings(); }
+  const cmdKey = s => normText(s).replace(/[.!?,;:"„“”']+/g, ' ').replace(/^jarvis\w*\s+/, '').replace(/\s+/g, ' ').trim();
+  // "ugasi lampice, klimu stavi na 21 i zaključaj računalo" → 3 steps; "upali lampice i ventilator" stays one.
+  function splitSteps(text) {
+    const out = [];
+    for (const part of String(text).split(/\s*(?:[,;]|\s(?:pa|zatim|onda|nakon toga|i onda)\s)\s*/i)) {
+      const pieces = part.split(/\s+i\s+/);
+      let cur = pieces[0];
+      for (let k = 1; k < pieces.length; k++) {
+        if (STEP_VERB.test(normText(pieces[k]))) { out.push(cur); cur = pieces[k]; } else cur += ' i ' + pieces[k];
+      }
+      out.push(cur);
+    }
+    return out.map(s => s.replace(/^(?:i|pa|onda)\s+/i, '').replace(/[.!]+$/, '').trim()).filter(s => s.length > 1);
+  }
+  function matchTeachIntent(t) {
+    const s = String(t || '').trim();
+    let m = /^(?:kad|kada)\s+(?:god\s+)?(?:ti\s+)?(?:ka[žz]em|napi[šs]em|ka[žz]em ili napi[šs]em)\s+["„“']?(.+?)["“”']?\s*[,:–-]\s*(?:(?:ti\s+)?(?:napravi|u[čc]ini|izvr[šs]i|onda|neka)\s*[:,]?\s+)?(.+)$/i.exec(s)
+      || /^(?:nau[čc]i|zapamti|napravi|dodaj|spremi)\s+(?:mi\s+)?(?:novu\s+)?(?:vlastitu\s+)?naredbu\s+["„“']?(.+?)["“”']?\s*[:,–-]\s*(.+)$/i.exec(s);
+    if (!m) return null;
+    const trigger = m[1].trim(), steps = splitSteps(m[2]);
+    return trigger.length >= 2 && steps.length ? { trigger, steps } : null;
+  }
+  function matchCustomCmd(t) {
+    const k = cmdKey(t);
+    return k ? loadCustomCmds().find(c => cmdKey(c.trigger) === k) || null : null;
+  }
+  function customCmdCard(title, cmd, buttons) {
+    const body = utilRow('Kad kažeš', `"${cmd.trigger}"`) + cmd.steps.map((st, i) => utilRow(`${i + 1}.`, st)).join('');
+    return utilCard(null, title, body, buttons || [], '⚙');
+  }
+  // Ask first; nothing is saved without "da".
+  async function proposeCustomCmd(userText, cmd, lang) {
+    const bad = cmd.steps.find(st => matchCodeChangeIntent(st) || matchTeachIntent(st) || /\b(obrisi|izbrisi)\b/.test(normText(st)));
+    if (bad) { await localReply(userText, `Korak "${bad}" ne može biti dio vlastite naredbe — izmjene koda, nove naredbe i brisanja uvijek tražiš sam.`, lang); return; }
+    const existing = loadCustomCmds().find(c => cmdKey(c.trigger) === cmdKey(cmd.trigger));
+    customCmdCard(existing ? 'ZAMJENA NAREDBE' : 'NOVA NAREDBA', cmd);
+    setPendingConfirm((lg, tx) => {
+      const list = loadCustomCmds().filter(c => cmdKey(c.trigger) !== cmdKey(cmd.trigger));
+      list.push({ id: 'cc_' + Date.now().toString(36), trigger: cmd.trigger, steps: cmd.steps, created: Date.now() });
+      saveCustomCmds(list);
+      localReply(tx, `Zapamtio sam. Kad kažeš "${cmd.trigger}", napravit ću ${cmd.steps.length} ${plural(cmd.steps.length, 'korak', 'koraka', 'koraka')}.`, lg);
+    }, (lg, tx) => localReply(tx, 'U redu, ništa nisam spremio.', lg));
+    await localReply(userText, `${existing ? 'Zamijeniti postojeću naredbu' : 'Spremiti naredbu'} "${cmd.trigger}" s ${cmd.steps.length} ${plural(cmd.steps.length, 'korakom', 'koraka', 'koraka')}? Provjeri korake na kartici i reci "da" ili "ne".`, lang);
+  }
+  async function runCustomCmd(userText, cmd, lang) {
+    if (customDepth) { addMessage('error', `Vlastita naredba ne može pokrenuti drugu vlastitu naredbu ("${cmd.trigger}") — preskačem.`); return; }
+    customDepth++;
+    addMessage('user', userText);
+    addMessage('assistant', `▶ ${cmd.trigger} — ${cmd.steps.length} ${plural(cmd.steps.length, 'korak', 'koraka', 'koraka')}.`);
+    try {
+      for (const step of cmd.steps) {
+        await waitUntilQuiet(120000);
+        await new Promise(r => setTimeout(r, 300));
+        const say = /^(?:reci|ka[žz]i)\s*:?\s+(.+)$/i.exec(step);
+        if (say) { addMessage('assistant', say[1]); await speak(say[1], lang); continue; }
+        customStep = true;
+        try { routeUtterance(step, lang); } finally { customStep = false; }
+        await new Promise(r => setTimeout(r, 400));
+        await waitUntilQuiet(120000);
+      }
+    } finally { customDepth--; }
+  }
+  function matchCustomAdminIntent(t) {
+    const x = normText(t).replace(/[.!?]+$/, '').trim();
+    if (/^(pokazi|prikazi|procitaj|koje su)( mi)? (moje |vlastite |sve )?naredbe$/.test(x)) return { a: 'list' };
+    const m = /^(?:obrisi|izbrisi|makni|zaboravi)\s+(?:vlastitu\s+)?naredbu\s+["„“']?(.+?)["“”']?$/.exec(x);
+    return m ? { a: 'delete', name: m[1] } : null;
+  }
+  async function voiceCustomAdmin(userText, it, lang) {
+    const list = loadCustomCmds();
+    if (it.a === 'list') {
+      addMessage('user', userText);
+      if (!list.length) { await localReply(userText, 'Još nemaš vlastitih naredbi. Reci npr.: kad kažem laku noć, ugasi lampice i zaključaj računalo.', lang, true); return; }
+      list.forEach((c, i) => customCmdCard(`NAREDBA ${i + 1}`, c));
+      await localReply(userText, `Imaš ${list.length} ${plural(list.length, 'vlastitu naredbu', 'vlastite naredbe', 'vlastitih naredbi')}: ${list.map(c => c.trigger).join(', ')}.`, lang, true);
+      return;
+    }
+    const c = list.find(x => cmdKey(x.trigger) === cmdKey(it.name));
+    addMessage('user', userText);
+    if (!c) { await localReply(userText, `Nemam naredbu "${it.name}".`, lang, true); return; }
+    setState('idle'); updateMic();
+    if (!(await requirePassword(`Obrisati vlastitu naredbu "${c.trigger}"?`))) { await localReply(userText, 'U redu, ništa nisam obrisao.', lang, true); return; }
+    saveCustomCmds(loadCustomCmds().filter(x => x.id !== c.id));
+    await localReply(userText, `Naredba "${c.trigger}" je obrisana.`, lang, true);
+  }
+  function renderCustomCmdsInSettings() {
+    const el = $('customCmdsList'); if (!el) return;
+    const list = loadCustomCmds();
+    el.innerHTML = list.length ? list.map(c => `<div class="reminder-item"><div><div><b>"${escapeHtml(c.trigger)}"</b></div><div class="reminder-time">${c.steps.map((s, i) => `${i + 1}. ${escapeHtml(s)}`).join(' · ')}</div></div>
+        <button data-id="${escapeHtml(c.id)}" class="reminder-delete" type="button" aria-label="Obriši naredbu">×</button></div>`).join('')
+      : '<div class="reminders-empty">Još nema vlastitih naredbi.</div>';
+    el.querySelectorAll('.reminder-delete').forEach(b => b.addEventListener('click', async () => {
+      const c = loadCustomCmds().find(x => x.id === b.dataset.id); if (!c) return;
+      if (await requirePassword(`Obrisati vlastitu naredbu "${c.trigger}"?`)) saveCustomCmds(loadCustomCmds().filter(x => x.id !== c.id));
+    }));
+  }
+
+  // ---------- Razina 2: izmjena vlastitog koda (preko GitHuba, s testovima i tvojim odobrenjem) ----------
+  // Only a sentence the user himself said or typed can start a change — never text Jarvis read, a shared
+  // message, a saved custom command or the AI model (there is deliberately no tool for it).
+  // GitHub makes the change on a side branch and runs every test; nothing goes live until the user approves
+  // it with the password, and every approved change can be put back ("vrati prethodnu verziju").
+  const CODE_JOBS = 'jarvis_code_jobs'; // [{ id, text, at, state, number, url }]
+  const CODE_LIVE = ['queued', 'running'];
+  const CODE_STATE = { queued: 'čeka GitHub', running: 'GitHub radi izmjenu i testove', failed: 'nije uspjela — ništa nije promijenjeno',
+    ready: 'spremna — čeka tvoje odobrenje', merged: 'odobrena i objavljena', rejected: 'odbijena', rolled_back: 'vraćena (poništena)' };
+  let codeCards = {}; // id → card
+  let codePollTimer = null;
+  function matchCodeChangeIntent(t) {
+    const s = String(t || '').trim();
+    const m = /^(?:promijeni|izmijeni|promjeni|izmjeni|nadogradi|dopuni|popravi|doradi)\s+(?:svoj|vlastiti|tvoj)\s+kod(?:\s+tako)?\s*(?:da|[:,–-])\s*(.{5,})$/i.exec(s)
+      || /^(?:nadogradi|doradi|promijeni|promjeni)\s+(?:se|sebe|sam sebe)\s*[:,–-]\s*(.{5,})$/i.exec(s)
+      || /^izmjena\s+(?:svog\s+|tvog\s+)?koda\s*[:,–-]\s*(.{5,})$/i.exec(s);
+    return m ? { text: m[1].trim().replace(/^da\s+/i, '') } : null;
+  }
+  function matchCodeAdminIntent(t) {
+    const x = normText(t).replace(/[.!?]+$/, '').trim();
+    if (/^(?:kakvo je |koje je )?(?:stanje|status) (?:izmjen[ae] koda|izmjen[ae]|nadogradnje koda)$|^kako napreduje izmjena(?: koda)?$|^(?:pokazi|prikazi)(?: mi)? izmjene koda$/.test(x)) return { a: 'status' };
+    if (/^odobri (?:izmjenu|izmjenu koda|nadogradnju)$/.test(x)) return { a: 'approve' };
+    if (/^odbij (?:izmjenu|izmjenu koda|nadogradnju)$/.test(x)) return { a: 'reject' };
+    if (/^(?:vrati|vrati se na) (?:prethodnu|staru|proslu) verziju$|^ponisti (?:zadnju |posljednju )?izmjenu(?: koda)?$/.test(x)) return { a: 'rollback' };
+    return null;
+  }
+  function codeReady() { const i = serverInfo(); return !!(i && i.version >= 6 && i.code && proxyBase()); }
+  function codeJobs() { try { return JSON.parse(localStorage.getItem(CODE_JOBS) || '[]'); } catch { return []; } }
+  function codeSaveJob(j) {
+    const keep = ['id', 'text', 'at', 'state', 'number', 'url', 'run_url'];
+    const slim = Object.fromEntries(keep.filter(k => j[k] !== undefined).map(k => [k, j[k]]));
+    const list = [slim, ...codeJobs().filter(x => x.id !== j.id)].sort((a, b) => b.at - a.at).slice(0, 20);
+    try { localStorage.setItem(CODE_JOBS, JSON.stringify(list)); } catch {}
+    renderCodeJobsInSettings();
+  }
+  function codeAgo(ms) { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'upravo' : m < 60 ? `prije ${m} min` : new Date(ms).toLocaleString('hr-HR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }); }
+  function renderCodeCard(j) {
+    const files = (j.files || []).map(f => utilRow(f.f, `+${f.a} / −${f.d}`)).join('');
+    const sum = j.summary ? `<div class="util-row"><span class="util-v" style="white-space:pre-wrap;text-align:left;">${escapeHtml(j.summary)}</span></div>` : '';
+    const body = utilRow('Zahtjev', j.text) + utilRow('Stanje', CODE_STATE[j.state] || j.state) + utilRow('Pokrenuto', codeAgo(j.at))
+      + (j.conclusion && j.state === 'failed' ? utilRow('Razlog', j.conclusion === 'failure' ? 'izmjena ili testovi nisu prošli' : j.conclusion) : '') + files + sum;
+    const btns = [];
+    if (j.state === 'ready') {
+      btns.push({ label: '✓ Odobri (lozinka)', onClick: () => codeAct('approve', j.id) });
+      btns.push({ label: 'Odbij', cls: 'btn-secondary', onClick: () => codeAct('reject', j.id) });
+    }
+    if (j.state === 'merged') btns.push({ label: '↶ Vrati prethodnu verziju', cls: 'btn-secondary', onClick: () => codeAct('rollback', j.id) });
+    if (CODE_LIVE.includes(j.state)) btns.push({ label: 'Osvježi', cls: 'btn-secondary', onClick: () => codePoll(j.id, true) });
+    const link = j.url || j.run_url;
+    if (link) btns.push({ label: 'GitHub ↗', cls: 'btn-secondary', onClick: () => window.open(link, '_blank', 'noopener') });
+    codeCards[j.id] = utilCard(codeCards[j.id], 'IZMJENA KODA', body, btns, '🛠');
+    return codeCards[j.id];
+  }
+  async function codePoll(id, manual) {
+    let j;
+    try { j = await jarvisApi('GET', '/jarvis/code/status?id=' + encodeURIComponent(id)); }
+    catch (e) { if (manual) addMessage('error', 'Izmjena koda: ' + e.message); return null; }
+    const before = (codeJobs().find(x => x.id === id) || {}).state;
+    codeSaveJob(j);
+    renderCodeCard(j);
+    if (before && before !== j.state && !manual) {
+      if (j.state === 'ready') { const s = 'Izmjena koda je spremna i svi testovi su prošli. Pogledaj karticu — odobravaš je lozinkom.'; addMessage('assistant', s); speak(s, currentLang()); }
+      if (j.state === 'failed') { const s = 'Izmjena koda nije uspjela, pa ništa nije promijenjeno. Detalji su na kartici.'; addMessage('assistant', s); speak(s, currentLang()); }
+    }
+    return j;
+  }
+  // Polls every 20 s while a change is being made (GitHub takes a few minutes), for at most 45 minutes.
+  function codeWatch(id) {
+    clearInterval(codePollTimer);
+    const t0 = Date.now();
+    codePollTimer = setInterval(async () => {
+      if (Date.now() - t0 > 45 * 60000) { clearInterval(codePollTimer); return; }
+      const j = await codePoll(id, false);
+      if (j && !CODE_LIVE.includes(j.state)) clearInterval(codePollTimer);
+    }, 20000);
+  }
+  async function voiceCodeRequest(userText, req, lang) {
+    if (!codeReady()) {
+      await localReply(userText, 'Izmjena koda još nije postavljena: treba posrednik verzije 6 s tajnama GITHUB_TOKEN i GITHUB_REPO. Upute su u Settings → Izmjena koda.', lang);
+      return;
+    }
+    utilCard(null, 'NOVA IZMJENA KODA', utilRow('Zahtjev', req.text)
+      + utilRow('Kako', 'GitHub napravi izmjenu i pokrene sve testove. Ništa se ne objavljuje dok ti ne odobriš lozinkom.'), [], '🛠');
+    setPendingConfirm(async (lg, tx) => {
+      try {
+        const j = await jarvisApi('POST', '/jarvis/code/request', { text: req.text });
+        codeSaveJob(j); renderCodeCard(j); codeWatch(j.id);
+        localReply(tx, 'Pokrenuo sam izmjenu. GitHub treba nekoliko minuta; javit ću kad bude spremna za odobrenje.', lg);
+      } catch (e) { localReply(tx, 'Izmjenu nisam uspio pokrenuti: ' + e.message, lg); }
+    }, (lg, tx) => localReply(tx, 'U redu, kod ostaje kakav je.', lg));
+    await localReply(userText, 'Da pokrenem izmjenu koda? Troši API kredite i traje nekoliko minuta. Reci "da" ili "ne".', lang);
+  }
+  async function codeAct(action, id) {
+    const j = codeJobs().find(x => x.id === id) || { id, text: '' };
+    const q = { approve: `Odobriti izmjenu "${j.text}"? Nova verzija odmah ide na stranicu.`, reject: `Odbiti izmjenu "${j.text}"?`,
+      rollback: `Vratiti stanje od prije izmjene "${j.text}"?` }[action];
+    if (action !== 'reject' && !(await requirePassword(q))) return;
+    try {
+      const r = await jarvisApi('POST', '/jarvis/code/' + action, { id });
+      codeSaveJob(r); renderCodeCard(r);
+      const s = { approve: 'Izmjena je odobrena. Nova verzija bit će na stranici za minutu-dvije — onda osvježi Jarvisa.', reject: 'Izmjena je odbijena, kod ostaje kakav je.',
+        rollback: 'Vraćeno je stanje od prije te izmjene. Za minutu-dvije osvježi Jarvisa.' }[action];
+      addMessage('assistant', s); speak(s, currentLang());
+    } catch (e) { addMessage('error', 'Izmjena koda: ' + e.message); }
+  }
+  async function voiceCodeAdmin(userText, it, lang) {
+    const jobs = codeJobs();
+    addMessage('user', userText);
+    if (!jobs.length) { await localReply(userText, 'Još nije bilo izmjena koda.', lang, true); return; }
+    if (it.a === 'status') {
+      const j = await codePoll(jobs[0].id, true) || jobs[0];
+      if (CODE_LIVE.includes(j.state)) codeWatch(j.id);
+      await localReply(userText, `Zadnja izmjena koda: ${CODE_STATE[j.state] || j.state}.`, lang, true);
+      return;
+    }
+    const pick = it.a === 'rollback' ? jobs.find(x => x.state === 'merged') : jobs.find(x => x.state === 'ready');
+    if (!pick) { await localReply(userText, it.a === 'rollback' ? 'Nema odobrene izmjene koju bih vratio.' : 'Nijedna izmjena ne čeka odobrenje.', lang, true); return; }
+    setState('idle'); updateMic();
+    renderCodeCard(pick);
+    await codeAct(it.a, pick.id);
+  }
+  function renderCodeJobsInSettings() {
+    const el = $('codeJobsList'); if (!el) return;
+    const st = $('codeStatus');
+    if (st) st.textContent = codeReady() ? '✓ Posrednik je spreman za izmjene koda.' : 'Posrednik još nije spreman (treba v6 i tajne GITHUB_TOKEN, GITHUB_REPO). Nakon postavljanja: Pametna kuća → Test veze.';
+    const list = codeJobs();
+    el.innerHTML = list.length ? list.map(j => `<div class="reminder-item" data-id="${escapeHtml(j.id)}" style="cursor:pointer;"><div><div>${escapeHtml(j.text)}</div><div class="reminder-time">${escapeHtml(codeAgo(j.at))} · ${escapeHtml(CODE_STATE[j.state] || j.state)}</div></div></div>`).join('')
+      : '<div class="reminders-empty">Još nije bilo izmjena koda.</div>';
+    el.querySelectorAll('.reminder-item').forEach(row => row.addEventListener('click', () => {
+      const j = codeJobs().find(x => x.id === row.dataset.id); if (!j) return;
+      closeSettings(); renderCodeCard(j); codePoll(j.id, true);
+    }));
   }
 
   // ---------- Shopping list ----------
@@ -8403,6 +8660,18 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       if (/^(odustani|ne|ništa|nista|cancel)[.!]?$/i.test(t)) { localReply(t, 'U redu, ništa nisam zapisao.', lang); return; }
       voiceSaveIdea(t, t, lang); return;
     }
+    // Changing Jarvis's own code: only from the user's own words, never from a saved command.
+    const codeReq = matchCodeChangeIntent(t);
+    if (codeReq) { if (customStep) addMessage('error', 'Izmjenu koda tražiš samo ti, ne vlastita naredba.'); else voiceCodeRequest(t, codeReq, lang); return; }
+    const codeAdmin = matchCodeAdminIntent(t);
+    if (codeAdmin) { if (!customStep) voiceCodeAdmin(t, codeAdmin, lang); return; }
+    // Custom commands: teaching, listing/deleting, and running one by its exact phrase.
+    const teach = matchTeachIntent(t);
+    if (teach) { if (!customStep) proposeCustomCmd(t, teach, lang); return; }
+    const ccAdmin = matchCustomAdminIntent(t);
+    if (ccAdmin) { if (!customStep) voiceCustomAdmin(t, ccAdmin, lang); return; }
+    const custom = pendingConfirm ? null : matchCustomCmd(t);
+    if (custom) { runCustomCmd(t, custom, lang); return; }
     // Fun modes and the quiz come before everything else: "budi sarkastični butler" is a mode, not the tone.
     const modeIntent = matchModeIntent(t);
     if (modeIntent) { voiceSetMode(t, modeIntent, lang); return; }
@@ -9917,6 +10186,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     renderExpensesInSettings();
     renderUsageStats();
     renderIdeasInSettings();
+    renderCustomCmdsInSettings(); renderCodeJobsInSettings();
     renderShoppingInSettings(); renderWarrantiesInSettings(); renderDatesInSettings();
     $('installAppBtn').style.display = deferredInstallPrompt ? '' : 'none';
     $('versionLabel').textContent = `Verzija ${JARVIS_VERSION}`;
@@ -10071,7 +10341,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       'jarvis_last_briefing_date', 'jarvis_protocols',
       'jarvis_continuous_conv', 'jarvis_memories', 'jarvis_memory_retention',
       'jarvis_contacts', 'jarvis_expenses', 'jarvis_usage_stats',
-      'jarvis_anthropic_effort', 'jarvis_ideas', 'jarvis_theme', 'jarvis_mode', 'jarvis_quiz_best', 'jarvis_quiz_seen', 'jarvis_quiz_voice', 'jarvis_text_speak', 'jarvis_text_open', 'jarvis_rescue_caller', 'jarvis_rescue_lines', ...TUYA_STORE_KEYS,
+      'jarvis_anthropic_effort', 'jarvis_ideas', 'jarvis_theme', 'jarvis_mode', 'jarvis_quiz_best', 'jarvis_quiz_seen', 'jarvis_quiz_voice', 'jarvis_text_speak', 'jarvis_text_open', 'jarvis_rescue_caller', 'jarvis_rescue_lines', 'jarvis_custom_cmds', 'jarvis_code_jobs', ...TUYA_STORE_KEYS,
       'jarvis_openai_key', 'jarvis_openai_model', 'jarvis_provider_enabled', 'jarvis_wa_country',
       'jarvis_shopping', 'jarvis_warranties', 'jarvis_dates', 'jarvis_last_notice_date',
       'jarvis_rezije_url', 'jarvis_rezije_node', 'jarvis_rezije_auth', 'jarvis_rezije_app_url', 'jarvis_rezije_title',
@@ -10348,6 +10618,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
             try { const acs = await honRefresh(true); extra += ' · klima ' + (acs.length ? '✓ ' + acs.map(acName).join(', ') : '✕ nema klime u hOn računu'); }
             catch (e) { extra += ' · klima ✕ ' + e.message; }
           } else extra += ' · klima: nema hOn tajni';
+          extra += info.code ? ' · izmjena koda ✓' : (info.version >= 6 ? ' · izmjena koda: nema GitHub tajni' : '');
         } catch (e) { extra = ' · ' + e.message; }
         st.textContent += extra;
       }
