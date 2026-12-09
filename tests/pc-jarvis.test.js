@@ -179,7 +179,7 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   await sleep(3800);
   console.log('--- 1. Dodavanje računala ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 13.5', 'Verzija 13.5');
+  pass($('versionLabel').textContent === 'Verzija 13.6', 'Verzija 13.6');
   pass($('pcList').textContent.includes('Još nema povezanih računala'), 'Postavke: još nema računala');
   $('pcNameInput').value = 'Staro'; click($('addPcBtn'));
   await waitFor(() => $('pcStatus').textContent.includes('ABCD-EF23'), 'pair');

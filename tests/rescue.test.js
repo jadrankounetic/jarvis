@@ -39,6 +39,21 @@ const card = () => [...d.querySelectorAll('.card-util')].filter(c => c.textConte
   pass($('rcEnd') && /\d\d:\d\d/.test($('rcSub').textContent), 'Tijekom poziva: trajanje i tipka Završi');
   click($('rcEnd')); await sleep(50);
   pass(!$('rescueCall'), 'Završi zatvara poziv');
+  // second run right after the first: the first run's 45 s "nobody answered" timer must not end it
+  await type('spas od punice odmah'); await waitFor(() => $('rescueCall'), 'call3', 8000);
+  const ev2 = events.length; click($('rcAccept'));
+  await waitFor(() => events.length === ev2 + 1, 'speaks2', 5000);
+  pass(events.length === ev2 + 1 && events[ev2] !== events[0], 'Drugo pokretanje bez osvježavanja: poziv stiže, pozivatelj govori (drugi razlog)');
+  click($('rcEnd')); await sleep(50);
+  await type('spas od punice odmah'); await waitFor(() => $('rescueCall'), 'call4', 8000);
+  await sleep(1500);
+  pass(!!$('rescueCall') && !!$('rcAccept'), 'Treće pokretanje: i dalje zvoni');
+  click($('rcDecline')); await sleep(50);
+  await type('spas od punice dvije minute'); pass(lastA().includes('zove za 2 min'), '"spas od punice dvije minute" (bez "za") → 2 minute');
+  await type('spas od punice 3 min'); pass(lastA().includes('zove za 3 min'), '"3 min"');
+  await type('spas od punice pola sata'); pass(lastA().includes('zove za 30 min'), '"pola sata"');
+  await type('otkaži spas');
+  await type('spas od punice kad dođe'); pass(lastA().includes('NIJE aktiviran') && !card(), 'Nerazumljivo vrijeme: jasno kaže da nije aktiviran (ne pogađa 1 minutu)');
   await type('spasi me'); pass(lastA().includes('zove za 1 min'), '"spasi me" → zadano 1 minuta');
   await type('otkaži spas od punice');
   await type('spas od punice odmah'); await waitFor(() => $('rescueCall'), 'call2', 8000);
@@ -47,6 +62,6 @@ const card = () => [...d.querySelectorAll('.card-util')].filter(c => c.textConte
   const n = aiCalls; await type('kako spasiti biljku koja vene'); await sleep(300);
   pass(aiCalls === n + 1, 'Obično pitanje sa "spasiti" nije protokol');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 13.5', 'Verzija 13.5');
+  pass($('versionLabel').textContent === 'Verzija 13.6', 'Verzija 13.6');
   process.exit(0);
 })().catch(e => { console.error('TEST ERROR', e); process.exit(1); });
