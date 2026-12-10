@@ -23,13 +23,17 @@ function binRes(body, name, type) { return { ok: true, status: 200, headers: { g
 function fakeAgent(c) {
   const a = c.args || {};
   if (c.type === 'status') return { ok: true, data: { name: 'STARO-PC', os: 'Windows 7', cpu: 12, memUsed: 3.2 * 1073741824, memTotal: 8 * 1073741824, diskFree: 120 * 1073741824, diskTotal: 500 * 1073741824, uptime: 3 * 3600 + 20 * 60, agent: 1 } };
+  if (c.type === 'media' && (a.action === 'set' || a.action === 'get')) {
+    if (c.pc === 'Staro') return { ok: false, error: 'nepoznata radnja ' + a.action };
+    return { ok: true, data: { action: a.action, level: a.action === 'set' ? a.level : 64, muted: a.action === 'get' } };
+  }
   if (c.type === 'power' || c.type === 'media') return { ok: true, data: { action: a.action } };
   if (c.type === 'music') return { ok: true, data: { tracks: 42 } };
   if (c.type === 'video') {
     if (c.pc === 'Staro') return { ok: false, error: 'nepoznata naredba video' }; // old Jarvis PC 2
     if (a.url) return { ok: true, data: { kind: 'url', playing: a.url } };
     if (a.youtube) return { ok: true, data: { kind: 'youtube', playing: 'Sarma — recept', id: 'abcdefghijk' } };
-    return { ok: true, data: { kind: 'file', playing: 'Avatar 2009.mkv', player: 'vlc', others: ['Avatar 2.mp4'], total: 2 } };
+    return { ok: true, data: { kind: 'file', playing: 'Avatar 2009.mkv', player: a.player || 'default', others: ['Avatar 2.mp4'], total: 2 } };
   }
   if (c.type === 'open') return a.target === 'nesto cudno' ? { ok: false, error: 'ne znam otvoriti "nesto cudno"' } : { ok: true, data: { opened: a.target, kind: 'program' } };
   if (c.type === 'find') return { ok: true, data: { items: a.name === 'racun struja' ? [{ name: 'Račun struja.pdf', path: 'C:\\D\\Račun struja.pdf', size: 10 }] : a.name === 'slika' ? [{ name: 'slika1.jpg', path: 'C:\\P\\slika1.jpg', size: 5 }, { name: 'slika2.jpg', path: 'C:\\P\\slika2.jpg', size: 6 }] : [] } };
@@ -185,7 +189,7 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   await sleep(3800);
   console.log('--- 1. Dodavanje računala ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 14.1', 'Verzija 14.1');
+  pass($('versionLabel').textContent === 'Verzija 14.2', 'Verzija 14.2');
   pass($('pcList').textContent.includes('Još nema povezanih računala'), 'Postavke: još nema računala');
   $('pcNameInput').value = 'Staro'; click($('addPcBtn'));
   await waitFor(() => $('pcStatus').textContent.includes('ABCD-EF23'), 'pair');
@@ -320,8 +324,30 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   // ---- video (v14.1) ----
   { const l = JSON.parse(w.localStorage.getItem('jarvis_pcs')); l.push({ name: 'NUC' }); w.localStorage.setItem('jarvis_pcs', JSON.stringify(l)); pcs.add('NUC'); }
   await say('pusti film avatar na NUC-u');
-  pass(lastCmd2().pc === 'NUC' && lastCmd2().type === 'video' && lastCmd2().args.what === 'avatar' && lastSpeak().startsWith('Puštam Avatar 2009 na računalu NUC.') && lastSpeak().includes('Avatar 2.mp4'),
-    '"pusti film avatar na NUC-u": računalo po imenu, video s računala, spominje i druge pogotke');
+  pass(lastCmd2().pc === 'NUC' && lastCmd2().type === 'video' && lastCmd2().args.what === 'avatar' && lastCmd2().args.player === 'default' && lastSpeak().startsWith('Puštam Avatar 2009 na računalu NUC.') && lastSpeak().includes('Avatar 2.mp4'),
+    '"pusti film avatar na NUC-u": računalo po imenu, zadani player, spominje i druge pogotke');
+  await say('pusti film avatar u VLC-u na NUC-u');
+  pass(lastCmd2().args.what === 'avatar' && lastCmd2().args.player === 'vlc' && lastSpeak().startsWith('Puštam Avatar 2009 na računalu NUC u VLC-u.'), '"… u VLC-u": player za taj put');
+  { const l = JSON.parse(w.localStorage.getItem('jarvis_pcs')); l.find(p => p.name === 'NUC').player = 'mpc-hc'; w.localStorage.setItem('jarvis_pcs', JSON.stringify(l)); }
+  await say('pusti video avatar na NUC-u');
+  pass(lastCmd2().args.player === 'mpc-hc', 'Player odabran u postavkama računala');
+  await say('pusti video avatar na NUC-u u zadanom playeru');
+  pass(lastCmd2().args.player === 'default' && lastCmd2().args.what === 'avatar', '"u zadanom playeru" nadjača postavku');
+  // exact volume
+  await say('stavi glasnoću na 95% na NUC-u');
+  pass(lastCmd2().pc === 'NUC' && lastCmd2().type === 'media' && lastCmd2().args.action === 'set' && lastCmd2().args.level === 95 && lastSpeak() === 'Glasnoća na računalu NUC je sad 95 %.', 'Glasnoća 95 %');
+  await say('zvuk na radnom računalu 40 posto');
+  pass(lastCmd2().pc === 'Radno' && lastCmd2().args.level === 40, '"zvuk na radnom računalu 40 posto"');
+  await say('pojačaj zvuk na NUC-u do kraja');
+  pass(lastCmd2().args.level === 100, '"do kraja" = 100 %');
+  await say('kolika je glasnoća na NUC-u');
+  pass(lastCmd2().args.action === 'get' && lastSpeak() === 'Glasnoća na računalu NUC je 64 % (zvuk je utišan).', 'Čitanje glasnoće');
+  await say('pojačaj zvuk na NUC-u');
+  pass(lastCmd2().args.action === 'up', 'Obično "pojačaj" i dalje pojačava korakom');
+  await say('stavi glasnoću na 30 na starom računalu');
+  pass(lastSpeak().includes('treba novi Jarvis PC (verzija 4)'), 'Stari Jarvis PC: kaže da treba verzija 4');
+  await say('stavi glasnoću na 20 na Win7');
+  pass(!(lastCmd2().args.level === 7), 'Ime računala s brojem ("Win7") ne postaje glasnoća');
   await say('pusti na NUC-u na youtubeu recept za sarmu');
   pass(lastCmd2().args.youtube === true && lastCmd2().args.what === 'recept za sarmu' && lastSpeak() === 'Puštam na YouTubeu: Sarma — recept.', 'YouTube: traži "recept za sarmu" i pusti prvi rezultat');
   await say('pokreni youtube video mačke na nucu');
@@ -336,6 +362,12 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   modelPlan = (fr) => fr.length === 0 ? { name: 'pc_control', args: { action: 'play_video', pc: 'NUC', target: 'lego filmovi', youtube: true } } : null;
   await say('a možeš li mi na onom malom kompjuteru naći lego filmove');
   pass(lastCmd2().type === 'video' && lastCmd2().args.youtube && lastCmd2().args.what === 'lego filmovi', 'AI alat: play_video');
+  modelPlan = (fr) => fr.length === 0 ? { name: 'pc_control', args: { action: 'set_volume', pc: 'NUC', level: 55 } } : null;
+  await say('namjesti onaj mali kompjuter da bude ugodno za gledanje');
+  pass(lastCmd2().args.action === 'set' && lastCmd2().args.level === 55, 'AI alat: set_volume');
   modelPlan = null;
+  click($('settingsBtn')); await sleep(80);
+  const psel = [...d.querySelectorAll('.pc-player')];
+  pass(psel.length === 3 && psel[2].value === 'mpc-hc' && [...psel[0].options].map(o => o.value).join() === 'default,vlc,windows media player,mpc-hc,potplayer', 'Settings → Računala: izbor playera po računalu');
   process.exit(0);
 })().catch(e => { console.error('TEST ERROR', e); process.exit(1); });

@@ -78,7 +78,7 @@ async function cmd(type, args) {
 }
 // 2. status
 let s = await cmd('status');
-pass(s.done && s.ok && s.data.cpu >= 0 && s.data.memTotal > 0 && s.data.agent === 3, 'Stanje: procesor, memorija, verzija programa');
+pass(s.done && s.ok && s.data.cpu >= 0 && s.data.memTotal > 0 && s.data.agent === 4, 'Stanje: procesor, memorija, verzija programa');
 // 3. power / media / open
 s = await cmd('power', { action: 'shutdown' });
 pass(s.ok && JSON.stringify(spawned.pop()).includes('"shutdown.exe","/s","/t","30"'), 'Ugasi: shutdown /s /t 30 (30 s upozorenja)');
@@ -108,7 +108,11 @@ agent._set({ webGet: async (url) => { ytPages.push(url); return url.includes('ne
   : '..."videoRenderer":{"videoId":"dQw4w9WgXcQ","thumbnail":{},"title":{"runs":[{"text":"Sarma \\u2014 recept"}]}...' ; } });
 s = await cmd('video', { what: 'avatar' });
 let sp = spawned.pop();
-pass(s.ok && s.data.kind === 'file' && s.data.playing === 'Avatar.2009.1080p.mkv' && sp[0] === 'explorer.exe' && sp[1].endsWith('Avatar.2009.1080p.mkv'), 'Video s računala: "avatar" nađe Avatar.2009.1080p.mkv (ne .txt) i pusti ga');
+pass(s.ok && s.data.kind === 'file' && s.data.playing === 'Avatar.2009.1080p.mkv' && s.data.player === 'default' && sp[0] === 'explorer.exe' && sp[1].endsWith('Avatar.2009.1080p.mkv'), 'Video s računala: "avatar" nađe Avatar.2009.1080p.mkv (ne .txt) i pusti ga zadanim programom');
+s = await cmd('video', { what: 'avatar', player: 'vlc' });
+pass(!s.ok && /nije instaliran player "vlc"/.test(s.error) && !spawned.length, 'Odabrani player koji nije instaliran: jasna greška');
+s = await cmd('video', { what: 'avatar', player: 'mojplayer' });
+pass(!s.ok && /mojplayer/.test(s.error), 'Nepoznati player: greška');
 s = await cmd('video', { what: 'ljeto more' });
 pass(s.ok && s.data.playing === 'Ljeto na moru.mp4' && spawned.pop()[1].endsWith('Ljeto na moru.mp4'), 'Video iz Preuzimanja po riječima');
 s = await cmd('video', { what: 'titanik' });
@@ -123,6 +127,24 @@ pass(s.ok && JSON.stringify(spawned.pop()) === '["explorer.exe","https://youtu.b
 s = await cmd('video', { url: 'file:///C:/Windows/system32/cmd.exe' });
 pass(!s.ok && !spawned.length, 'Samo http(s) poveznice');
 await new Promise(r => setTimeout(r, 50)); scripts.length = 0;
+// 3c. exact volume
+let psScripts = [], vol = 37;
+agent._set({ execOut: async (file, args) => {
+  if (file === 'cscript.exe') { scripts.push(readFileSync(args[args.length - 1], 'utf8')); return ''; }
+  if (file === 'powershell.exe') { const sc = Buffer.from(args[args.length - 1], 'base64').toString('utf16le'); psScripts.push(sc); const m = /\[JarvisAudio\]::Set\((\d+)\)/.exec(sc); if (m) vol = +m[1]; return 'VOL=' + vol + ';MUTE=False\r\n'; }
+  return ''; } });
+s = await cmd('media', { action: 'set', level: 95 });
+pass(s.ok && s.data.level === 95 && s.data.muted === false && /SetMasterVolumeLevelScalar/.test(psScripts[0]) && /\[JarvisAudio\]::Set\(95\)/.test(psScripts[0]), 'Glasnoća 95 %: Core Audio, vraća stvarnu razinu');
+s = await cmd('media', { action: 'set', level: 140 });
+pass(s.ok && s.data.level === 100, 'Glasnoća iznad 100 se ograniči na 100');
+s = await cmd('media', { action: 'get' });
+pass(s.ok && s.data.level === 100 && !/::Set\(/.test(psScripts[psScripts.length - 1]), 'Čitanje glasnoće ne mijenja ništa');
+s = await cmd('media', { action: 'set', level: 'puno' });
+pass(!s.ok && /broj od 0 do 100/.test(s.error), 'Glasnoća mora biti broj');
+agent._set({ execOut: async () => '' });
+s = await cmd('media', { action: 'get' });
+pass(!s.ok && /nema zvučnog uređaja/.test(s.error), 'Bez zvučnog uređaja: jasna greška');
+agent._set({ execOut: async (file, args) => { if (file === 'cscript.exe') scripts.push(readFileSync(args[args.length - 1], 'utf8')); return ''; } });
 // 4. files: PC → phone
 s = await cmd('list');
 pass(s.ok && s.data.roots && s.data.items.map(i => i.name).join(',') === 'radna površina,dokumenti,preuzimanja,slike,glazba,videozapisi', 'Mape: samo osobne mape korisnika');

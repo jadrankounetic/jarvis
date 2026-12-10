@@ -13,7 +13,7 @@ const crypto = require('crypto');
 const cp = require('child_process');
 const net = require('net');
 
-const VERSION = 3; // 3: videozapisi (datoteke, YouTube, poveznice s mobitela) preko cijelog ekrana; 2: 2: prave mape iz registra (OneDrive na Windowsu 11), oštra slika ekrana uz povećanje prikaza, disk bez wmic
+const VERSION = 4; // 4: točna glasnoća u postocima, izbor playera za video; 3: 3: videozapisi (datoteke, YouTube, poveznice s mobitela) preko cijelog ekrana; 2: 2: prave mape iz registra (OneDrive na Windowsu 11), oštra slika ekrana uz povećanje prikaza, disk bez wmic
 let IS_WIN = process.platform === 'win32';
 const DIR = process.pkg ? path.dirname(process.execPath) : __dirname;
 const CFG_FILE = path.join(DIR, 'jarvis-pc.json');
@@ -135,6 +135,8 @@ function programs() {
     'vlc': [path.join(pf, 'VideoLAN\\VLC\\vlc.exe'), path.join(pf86, 'VideoLAN\\VLC\\vlc.exe')],
     'spotify': [path.join(process.env.APPDATA || '', 'Spotify\\Spotify.exe')],
     'windows media player': [path.join(pf, 'Windows Media Player\\wmplayer.exe'), path.join(pf86, 'Windows Media Player\\wmplayer.exe')],
+    'mpc-hc': [path.join(pf, 'MPC-HC\\mpc-hc64.exe'), path.join(pf86, 'MPC-HC\\mpc-hc.exe'), path.join(pf86, 'K-Lite Codec Pack\\MPC-HC64\\mpc-hc64.exe'), path.join(pf, 'K-Lite Codec Pack\\MPC-HC64\\mpc-hc64.exe')],
+    'potplayer': [path.join(pf, 'DAUM\\PotPlayer\\PotPlayerMini64.exe'), path.join(pf86, 'DAUM\\PotPlayer\\PotPlayerMini.exe')],
   };
   ['Office16', 'Office15', 'Office14', 'Office12', 'root\\Office16'].forEach(function (o) {
     [pf, pf86].forEach(function (base) {
@@ -201,6 +203,7 @@ async function status() {
     name: os.hostname(), os: IS_WIN ? windowsName() : os.type(), user: (os.userInfo() || {}).username,
     cpu: total ? Math.round(100 * (1 - idle / total)) : 0,
     memUsed: os.totalmem() - os.freemem(), memTotal: os.totalmem(), uptime: Math.round(os.uptime()), agent: VERSION,
+    players: ['vlc', 'windows media player', 'mpc-hc', 'potplayer'].filter(function (k) { return !!programs()[k]; }),
   };
   if (IS_WIN) {
     try {
@@ -228,6 +231,35 @@ async function power(action) {
     resolve();
   });
   throw new Error('nepoznata radnja ' + action);
+}
+// Exact volume through the Windows Core Audio API (works from Windows 7 on; PowerShell compiles a tiny C# helper).
+const AUDIO_CS = [
+  'using System; using System.Runtime.InteropServices;',
+  '[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]',
+  'interface IAudioEndpointVolume { int f(); int g(); int h(); int i(); int SetMasterVolumeLevelScalar(float level, Guid ctx); int j();',
+  '  int GetMasterVolumeLevelScalar(out float level); int k(); int l(); int m(); int n();',
+  '  int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, Guid ctx); int GetMute(out bool mute); }',
+  '[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]',
+  'interface IMMDevice { int Activate(ref Guid id, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }',
+  '[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]',
+  'interface IMMDeviceEnumerator { int f(); int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice dev); }',
+  '[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator { }',
+  'public class JarvisAudio {',
+  '  static IAudioEndpointVolume V() { IMMDevice d; Marshal.ThrowExceptionForHR(((IMMDeviceEnumerator)new MMDeviceEnumerator()).GetDefaultAudioEndpoint(0, 1, out d));',
+  '    Guid g = typeof(IAudioEndpointVolume).GUID; object o; Marshal.ThrowExceptionForHR(d.Activate(ref g, 23, IntPtr.Zero, out o)); return (IAudioEndpointVolume)o; }',
+  '  public static int Get() { float v; Marshal.ThrowExceptionForHR(V().GetMasterVolumeLevelScalar(out v)); return (int)Math.Round(v * 100); }',
+  '  public static bool Muted() { bool m; Marshal.ThrowExceptionForHR(V().GetMute(out m)); return m; }',
+  '  public static void Set(int pct) { IAudioEndpointVolume a = V(); Marshal.ThrowExceptionForHR(a.SetMasterVolumeLevelScalar(pct / 100f, Guid.Empty)); Marshal.ThrowExceptionForHR(a.SetMute(false, Guid.Empty)); }',
+  '}'].join('\n');
+async function volume(level) {
+  const set = level !== undefined && level !== null;
+  const pct = set ? Math.max(0, Math.min(100, Math.round(Number(level)))) : 0;
+  if (set && !isFinite(Number(level))) throw new Error('glasnoća mora biti broj od 0 do 100');
+  const out = await ps("Add-Type -TypeDefinition @'\r\n" + AUDIO_CS + "\r\n'@\r\n" + (set ? '[JarvisAudio]::Set(' + pct + ')\r\n' : '') +
+    "Write-Output ('VOL=' + [JarvisAudio]::Get() + ';MUTE=' + [JarvisAudio]::Muted())", 30000);
+  const m = /VOL=(\d+);MUTE=(\w+)/.exec(String(out || ''));
+  if (!m) throw new Error('glasnoću nije moguće ' + (set ? 'postaviti' : 'pročitati') + ' (nema zvučnog uređaja?)');
+  return { level: Number(m[1]), muted: /true/i.test(m[2]) };
 }
 async function media(action, steps) {
   const map = { up: 175, down: 174, mute: 173, play: 179, next: 176, prev: 177 };
@@ -311,10 +343,19 @@ async function playVideo(a) {
   if (!hits.length) throw new Error(words.length ? 'ne nalazim video "' + what + '"' : 'na računalu nema videozapisa');
   hits.sort(function (x, y) { return y.mtime - x.mtime; });
   const f = hits[0];
-  const vlc = programs().vlc;
-  if (vlc) await exec(vlc, ['--fullscreen', '--play-and-exit', f.path]);
-  else await exec('explorer.exe', [f.path]);
-  return { kind: 'file', playing: f.name, path: f.path, player: vlc ? 'vlc' : 'default', others: hits.slice(1, 6).map(function (h) { return h.name; }), total: hits.length };
+  // Player: what the user chose (Jarvis sends it), else jarvis-pc.json "videoPlayer", else the program Windows
+  // has assigned to that file type. Players that can be told to, start in full screen.
+  const cfg = loadCfg();
+  const want = norm(String(a.player || cfg.videoPlayer || 'default')).replace(/^(wmp|media player)$/, 'windows media player');
+  let player = 'default';
+  if (want === 'default' || want === 'zadani') await exec('explorer.exe', [f.path]);
+  else {
+    const exe = programs()[want];
+    if (!exe) throw new Error('na računalu nije instaliran player "' + (a.player || cfg.videoPlayer) + '"');
+    const args = { vlc: ['--fullscreen', '--play-and-exit', f.path], 'mpc-hc': [f.path, '/fullscreen', '/play'], 'windows media player': ['/fullscreen', f.path] }[want] || [f.path];
+    await exec(exe, args); player = want;
+  }
+  return { kind: 'file', playing: f.name, path: f.path, player: player, others: hits.slice(1, 6).map(function (h) { return h.name; }), total: hits.length };
 }
 const AUDIO = /\.(mp3|wma|wav|flac|m4a|aac|ogg)$/i;
 async function playMusic(what) {
@@ -419,7 +460,10 @@ async function run(cfg, c) {
   switch (c.type) {
     case 'status': return status();
     case 'power': await power(a.action); return { action: a.action };
-    case 'media': await media(a.action, a.steps); return { action: a.action };
+    case 'media':
+      if (a.action === 'set') return Object.assign({ action: 'set' }, await volume(a.level));
+      if (a.action === 'get') return Object.assign({ action: 'get' }, await volume());
+      await media(a.action, a.steps); return { action: a.action };
     case 'open': return open(a.target);
     case 'music': return playMusic(a.what);
     case 'video': return playVideo(a);

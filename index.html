@@ -1428,6 +1428,10 @@
       Troši API kredite (Anthropic Console), ne pretplatu.
     </div>
 
+    <h3>Veličina koda</h3>
+    <div id="codeSizeList" class="reminders-list"></div>
+    <div class="info-note">Broj linija aplikacije po verzijama (u zagradi: koliko je dodano). Glasom: <b>"koliko linija koda imaš"</b> — tada Jarvis izmjeri i posrednik, Jarvis PC i ostale dijelove sustava.</div>
+
     <h3>Oblak (privatna baza)</h3>
     <div class="field">
       <label for="cloudApiKeyInput">Firebase Web API ključ</label>
@@ -1564,7 +1568,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '14.1';
+  const JARVIS_VERSION = '14.2';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -1993,10 +1997,11 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
       input_schema: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['status', 'shutdown', 'restart', 'cancel_shutdown', 'sleep', 'lock', 'volume_up', 'volume_down', 'mute', 'play_pause', 'next_track', 'previous_track', 'play_music', 'play_video', 'open', 'screenshot', 'find_file', 'list_folder'] },
+          action: { type: 'string', enum: ['status', 'shutdown', 'restart', 'cancel_shutdown', 'sleep', 'lock', 'volume_up', 'volume_down', 'set_volume', 'get_volume', 'mute', 'play_pause', 'next_track', 'previous_track', 'play_music', 'play_video', 'open', 'screenshot', 'find_file', 'list_folder'] },
           pc: { type: 'string', description: 'Computer name, if the user has several.' },
           target: { type: 'string', description: 'For open: program name (chrome, word, notepad…), folder (dokumenti, slike…) or https address. For play_video: words from the video file name, a YouTube search (with youtube: true) or an https link. For find_file: part of the file name. For list_folder: folder name.' },
           youtube: { type: 'boolean', description: 'play_video: search YouTube instead of the computer\'s files.' },
+          level: { type: 'number', description: 'set_volume: exact volume 0–100 (%).' },
           confirmed: { type: 'boolean', description: 'Only true after the user said yes to shutdown/restart.' }
         },
         required: ['action']
@@ -5344,6 +5349,71 @@ Rules:
     }));
   }
 
+  // ---------- Veličina koda: koliko linija ima Jarvis i kako raste kroz verzije ----------
+  // Every part of the system that lives in the repository is fetched from the same site and counted.
+  // Sizes of earlier versions come from the backups; each new version (also ones made by "promijeni svoj kod")
+  // is measured once and remembered on this device.
+  const CODE_STATS = 'jarvis_code_stats'; // { "<version>": lines of index.html }
+  const CODE_SIZE_SEED = '8.4:5238,8.5:5350,8.6:5544,8.7:6206,8.8:6381,8.9:6378,9.0:7084,9.1:7217,9.2:7490,10.0:7896,10.1:8074,10.2:8325,10.3:8325,10.4:8353,10.5:8358,10.6:8378,10.7:8653,10.8:8774,10.9:8864,11.0:9245,11.1:9531,11.2:9556,12.0:9816,12.1:9820,13.0:10161,13.1:10167,13.2:10192,13.3:10194,13.4:10282,13.5:10393,13.6:10404,13.7:10456,13.8:10456,13.9:10466,14.0:10737,14.1:10787';
+  const CODE_PARTS = [['index.html', 'Aplikacija (index.html)'], ['proxy/jarvis-posrednik.js', 'Posrednik (Cloudflare)'], ['pc/jarvis-pc.js', 'Jarvis PC (računala)'],
+    ['sw.js', 'Rad bez mreže (sw.js)'], ['rollback.html', 'Vraćanje izmjena (rollback.html)']];
+  const lineCount = txt => { const n = txt.split('\n').length; return txt.endsWith('\n') ? n - 1 : n; };
+  const vNum = v => String(v).split('.').map(Number).reduce((a, x, i) => a + x / Math.pow(1000, i), 0);
+  function codeHistory() {
+    const h = {};
+    CODE_SIZE_SEED.split(',').forEach(p => { const [v, n] = p.split(':'); h[v] = +n; });
+    try { Object.assign(h, JSON.parse(localStorage.getItem(CODE_STATS) || '{}')); } catch {}
+    return Object.entries(h).map(([v, lines]) => ({ v, lines })).sort((a, b) => vNum(a.v) - vNum(b.v));
+  }
+  function rememberCodeSize(v, lines) {
+    let h = {}; try { h = JSON.parse(localStorage.getItem(CODE_STATS) || '{}'); } catch {}
+    if (h[v] === lines) return;
+    h[v] = lines; try { localStorage.setItem(CODE_STATS, JSON.stringify(h)); } catch {}
+  }
+  async function measureCode() {
+    const parts = await Promise.all(CODE_PARTS.map(async ([file, label]) => {
+      try {
+        const r = await fetch(new URL(file, location.href).href, { cache: 'no-cache' });
+        if (!r.ok) return null;
+        const txt = await r.text();
+        if (file === 'index.html' && !/const JARVIS_VERSION = /.test(txt)) return null;
+        return { file, label, lines: lineCount(txt), kb: Math.round(new Blob([txt]).size / 1024) };
+      } catch { return null; }
+    }));
+    const got = parts.filter(Boolean);
+    const app = got.find(p => p.file === 'index.html');
+    if (app) rememberCodeSize(JARVIS_VERSION, app.lines);
+    return { parts: got, total: got.reduce((a, p) => a + p.lines, 0), app };
+  }
+  const fmtN = n => n.toLocaleString('hr-HR');
+  function codeSizeRows(limit) {
+    const h = codeHistory(), rows = h.slice(-limit);
+    return rows.map(r => { const i = h.indexOf(r), d = i > 0 ? r.lines - h[i - 1].lines : 0;
+      return utilRow('v' + r.v, `${fmtN(r.lines)}${i > 0 ? ` (${d >= 0 ? '+' : '−'}${fmtN(Math.abs(d))})` : ''}`); }).join('');
+  }
+  function matchCodeSizeIntent(t) {
+    const x = normText(t).replace(/[.!?]+$/, '');
+    return /\b(koliko|kolko)\b.*\blinij\w*\b.*\bkod\w*\b|\b(koliko|kolko)\b.*\b(linij\w*)\b.*\b(imas|ima jarvis|sadrzis)\b|\b(velicin\w*|statistik\w*) (tvog |svog |jarvisovog )?kod\w*\b|\bkoliko (je )?(velik|dug) (je )?(tvoj|tvoj kod|kod)\b|\brast\w* kod\w*\b/.test(x);
+  }
+  async function voiceCodeSize(userText, lang) {
+    addMessage('user', userText);
+    const m = await measureCode();
+    if (!m.parts.length) { await localReply(userText, 'Ne mogu sad pročitati svoj kod — provjeri internetsku vezu.', lang, true); return; }
+    const h = codeHistory(), first = h[0];
+    const body = m.parts.map(p => utilRow(p.label, `${fmtN(p.lines)} linija · ${p.kb} KB`)).join('') + utilRow('Ukupno', `${fmtN(m.total)} linija`)
+      + `<div class="util-row"><span class="util-k" style="color:var(--gold);">Aplikacija kroz verzije</span></div>` + codeSizeRows(8);
+    utilCard(null, 'VELIČINA KODA', body, [], '📏');
+    const app = m.app ? `Sama aplikacija ima ${fmtN(m.app.lines)} linija` : 'Aplikaciju nisam uspio izmjeriti';
+    const grow = m.app && first && first.v !== JARVIS_VERSION ? `; od verzije ${first.v} narasla je s ${fmtN(first.lines)} linija, za ${Math.round((m.app.lines / first.lines - 1) * 100)} posto` : '';
+    await localReply(userText, `Cijeli sustav ima ${fmtN(m.total)} linija koda. ${app}${grow}.`, lang, true);
+  }
+  function renderCodeSizeInSettings() {
+    const el = $('codeSizeList'); if (!el) return;
+    el.innerHTML = codeSizeRows(10) || '<div class="reminders-empty">Još nema mjerenja.</div>';
+  }
+  // A new version is measured once, quietly, a little after start.
+  setTimeout(() => { if (!codeHistory().some(r => r.v === JARVIS_VERSION) && navigator.onLine !== false) measureCode().then(renderCodeSizeInSettings).catch(() => {}); }, 30000);
+
   // ---------- Shopping list ----------
   let shoppingCard = null;
   function splitItems(s) {
@@ -8288,13 +8358,42 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     let rest = x.replace(/^(?:molim te\s+)?(?:pusti|pokreni|stavi|reproduciraj|prikazi|otvori|daj)\s+(?:mi\s+)?/, ' ')
       .replace(/\b(?:na|s|sa|preko)\s+(?:\w+\s+){0,1}(?:racunal\w*|kompjuter\w*|pc-?u|pc)\b/g, ' ');
     if (nameRe) rest = rest.replace(new RegExp(`\\b(?:na|s|sa|preko)\\s+${nameRe.source}`, 'g'), ' ');
+    let player = '';
+    const pm = /\b(?:u|s|sa|preko|kroz|pomocu)\s+(vlc[\w-]*|(?:windows )?media player[\w-]*|mpc[\w-]*|pot ?player[\w-]*|zadan\w* (?:player[\w-]*|program\w*|aplikacij\w*))(?=\s|$)/.exec(rest);
+    if (pm) {
+      player = /^vlc/.test(pm[1]) ? 'vlc' : /media player/.test(pm[1]) ? 'windows media player' : /^mpc/.test(pm[1]) ? 'mpc-hc' : /^pot/.test(pm[1]) ? 'potplayer' : 'default';
+      rest = rest.replace(pm[0], ' ');
+    }
     const yt = /\b(youtube\w*|jutjub\w*)\b/.test(rest);
     rest = rest.replace(/\b(?:na|s|sa|preko|iz)\s+(?:youtube\w*|jutjub\w*)\b|\b(?:youtube\w*|jutjub\w*)\b/g, ' ')
       .replace(/\b(?:video\w*|film\w*|snimk\w*|serij\w*|epizod\w*)\b/g, ' ')
       .replace(/\b(?:preko cijelog ekrana|cijeli ekran)\b/g, ' ').replace(/\s+/g, ' ').trim()
       .replace(/^(?:o|od|za|s|sa|naziva|nazvan\w*|koji se zove|pod imenom)\s+/, '').trim();
     if (/^(ovo|ovaj|ovu|to|taj|tu|poveznic\w*|link)$/.test(rest) || (!rest && !yt)) return { pc, a: 'video', shared: true };
-    return yt ? { pc, a: 'video', yt: rest } : { pc, a: 'video', what: rest };
+    return yt ? { pc, a: 'video', yt: rest } : { pc, a: 'video', what: rest, ...(player ? { player } : {}) };
+  }
+  // "stavi glasnoću na 95 % na NUC-u", "zvuk na računalu 40 posto", "kolika je glasnoća na računalu"
+  function matchPcVolume(x) {
+    if (!/\b(glasnoc\w*|zvuk\w*|volumen\w*|pojacaj|stisaj|smanji|povecaj)\b/.test(x)) return null;
+    const y = x.replace(PC_WORD, ' ');
+    if (/\b(maksimum\w*|maksimaln\w*|do kraja|do daske|najglasnij\w*)\b/.test(y)) return { a: 'volume', level: 100 };
+    if (/\bna pola\b/.test(y)) return { a: 'volume', level: 50 };
+    const m = /(?:^|\s)(\d{1,3})\s*(?:%|posto\w*|postot\w*)?(?=\s|$)/.exec(y);
+    if (m && +m[1] <= 100 && !/\b(minut\w*|sat\w*|sekund\w*)\b/.test(y)) return { a: 'volume', level: +m[1] };
+    if (/\b(kolik\w*|koja|koliko)\b/.test(y) && /\b(glasnoc\w*|zvuk\w*|volumen\w*)\b/.test(y)) return { a: 'volume', level: null };
+    return null;
+  }
+  const PLAYERS = { vlc: 'VLC', 'windows media player': 'Windows Media Player', 'mpc-hc': 'MPC-HC', potplayer: 'PotPlayer' };
+  function pcVolumeText(pc, d, set) {
+    return `Glasnoća na računalu ${pc.name} ${set ? 'je sad' : 'je'} ${d.level} %${!set && d.muted ? ' (zvuk je utišan)' : ''}.`;
+  }
+  async function pcVolume(pc, level) {
+    const set = level !== null && level !== undefined;
+    try { return pcVolumeText(pc, await pcCmd(pc, 'media', set ? { action: 'set', level: Math.max(0, Math.min(100, Math.round(level))) } : { action: 'get' }, 40000), set); }
+    catch (e) {
+      if (/nepoznata radnja/.test(e.message)) return `Za točnu glasnoću na računalu ${pc.name} treba novi Jarvis PC (verzija 4) — zamijeni jarvis-pc.exe na tom računalu.`;
+      throw e;
+    }
   }
   function matchPcIntent(t) {
     if (!loadPcs().length) return null;
@@ -8305,6 +8404,8 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     let m;
     const vid = matchPcVideo(x, pc);
     if (vid) return vid;
+    const vol = matchPcVolume(nameRe ? x.replace(nameRe, ' ') : x);
+    if (vol) return { pc, ...vol };
     if (/\b(otkazi|prekini|zaustavi|ponisti)\b.*\b(gasenj\w*|restart\w*|iskljucivanj\w*)\b/.test(x)) return { pc, a: 'power', act: 'cancel' };
     if (/\b(ugasi|iskljuci|zaustavi)\b.*\b(glazb\w*|muzik\w*|pjesm\w*)\b/.test(x)) return { pc, a: 'media', act: 'play' };
     const timed = TIME_HINT.test(x.replace(/\bza\b(?!\s+\d|\s+(pola|sat|jedan|dva|tri|pet|deset))/g, ' '));
@@ -8379,7 +8480,8 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
         case 'music': { const d = await pcCmd(pc, 'music', {}); return `Puštam glazbu na računalu ${pc.name}${d.tracks ? ` (${d.tracks} ${plural(d.tracks, 'pjesma', 'pjesme', 'pjesama')}, nasumično)` : ''}.`; }
         case 'open': { const d = await pcCmd(pc, 'open', { target: it.target }); return `Otvoreno na računalu ${pc.name}: ${d.kind === 'folder' ? d.opened.split(/[\\/]/).pop() : d.opened}.`; }
         case 'screenshot': await pcScreenshot(pc); return `Evo ekrana računala ${pc.name}.`;
-        case 'video': return pcVideo(pc, it.url ? { url: it.url } : it.yt != null ? { youtube: true, what: it.yt } : { what: it.what });
+        case 'video': return pcVideo(pc, it.url ? { url: it.url } : it.yt != null ? { youtube: true, what: it.yt } : { what: it.what, player: it.player });
+        case 'volume': return pcVolume(pc, it.level);
         case 'find': {
           const d = await pcCmd(pc, 'find', { name: it.what }, 35000);
           const items = d.items || [];
@@ -8395,6 +8497,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   }
   // Video on the computer: a file from its folders, a YouTube search, or a link from the phone. Full screen.
   async function pcVideo(pc, args) {
+    if (!args.url && !args.youtube) args = { ...args, player: args.player || pc.player || 'default' };
     let d;
     try { d = await pcCmd(pc, 'video', args, 35000); }
     catch (e) {
@@ -8404,7 +8507,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     }
     if (d.kind === 'file') {
       const more = d.others && d.others.length ? ` Našao sam još: ${d.others.slice(0, 3).join(', ')}${d.total > 4 ? ' i druge' : ''} — reci puni naziv ako si mislio na neki drugi.` : '';
-      return `Puštam ${d.playing.replace(/\.[^.]+$/, '')} na računalu ${pc.name}.${d.player === 'vlc' ? '' : ' (Za sigurno puštanje preko cijelog ekrana instaliraj VLC.)'}${more}`;
+      return `Puštam ${d.playing.replace(/\.[^.]+$/, '')} na računalu ${pc.name}${PLAYERS[d.player] ? ` u ${PLAYERS[d.player]}-u` : ''}.${more}`;
     }
     if (d.kind === 'youtube') return `Puštam na YouTubeu: ${d.playing}.`;
     if (d.kind === 'youtube_results') return `Otvorio sam YouTube rezultate za "${d.playing}" na računalu ${pc.name} — prvi video nisam mogao sam odabrati.`;
@@ -8422,6 +8525,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (a === 'play_music') return 'Done: ' + JSON.stringify(await pcCmd(pc, 'music', {}));
     if (a === 'open') return 'Done: ' + JSON.stringify(await pcCmd(pc, 'open', { target: input.target || '' }));
     if (a === 'screenshot') { await pcScreenshot(pc); return 'Shown the screenshot to the user as a card.'; }
+    if (a === 'set_volume' || a === 'get_volume') return 'Done: ' + await pcVolume(pc, a === 'set_volume' ? input.level : null);
     if (a === 'play_video') { const t = String(input.target || '').trim(); return 'Done: ' + await pcVideo(pc, /^https?:\/\//i.test(t) ? { url: t } : input.youtube ? { youtube: true, what: t } : { what: t }); }
     if (a === 'find_file') {
       const d = await pcCmd(pc, 'find', { name: input.target || '' }, 35000);
@@ -8441,8 +8545,11 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
         <label>Daljinski ekran</label>
         <select class="pc-rd" data-i="${i}"><option value="none">— nije odabrano —</option><option value="rustdesk">RustDesk (radi i na Windowsu 7)</option><option value="crd">Chrome Remote Desktop (Windows 10/11, bilo gdje)</option><option value="rdp">Windows App / Udaljena radna površina (Windows Pro, samo kod kuće)</option></select>
         <input type="text" class="pc-rdid" data-i="${i}" placeholder="ID ili ime računala za daljinski pristup (neobavezno)" value="${escapeHtml(p.rdId || '')}">
+        <label>Player za video</label>
+        <select class="pc-player" data-i="${i}"><option value="default">Zadani program za tu vrstu datoteke</option>${Object.entries(PLAYERS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
       </div>`).join('') : '<div class="field-hint">Još nema povezanih računala.</div>';
     box.querySelectorAll('.pc-rd').forEach(s => { s.value = list[+s.dataset.i].rd || 'none'; s.addEventListener('change', () => { const l = loadPcs(); l[+s.dataset.i].rd = s.value; savePcs(l); }); });
+    box.querySelectorAll('.pc-player').forEach(s => { s.value = list[+s.dataset.i].player || 'default'; s.addEventListener('change', () => { const l = loadPcs(); l[+s.dataset.i].player = s.value; savePcs(l); }); });
     box.querySelectorAll('.pc-rdid').forEach(inp => inp.addEventListener('change', () => { const l = loadPcs(); l[+inp.dataset.i].rdId = inp.value.trim(); savePcs(l); }));
     box.querySelectorAll('.pc-del').forEach(b => b.addEventListener('click', async () => {
       const l = loadPcs(), p = l[+b.dataset.i];
@@ -8713,6 +8820,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     // Changing Jarvis's own code: only from the user's own words, never from a saved command.
     const codeReq = matchCodeChangeIntent(t);
     if (codeReq) { if (customStep) addMessage('error', 'Izmjenu koda tražiš samo ti, ne vlastita naredba.'); else voiceCodeRequest(t, codeReq, lang); return; }
+    if (matchCodeSizeIntent(t)) { voiceCodeSize(t, lang); return; }
     const codeAdmin = matchCodeAdminIntent(t);
     if (codeAdmin) { if (!customStep) voiceCodeAdmin(t, codeAdmin, lang); return; }
     // Custom commands: teaching, listing/deleting, and running one by its exact phrase.
@@ -10236,7 +10344,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     renderExpensesInSettings();
     renderUsageStats();
     renderIdeasInSettings();
-    renderCustomCmdsInSettings(); renderCodeJobsInSettings();
+    renderCustomCmdsInSettings(); renderCodeJobsInSettings(); renderCodeSizeInSettings();
     renderShoppingInSettings(); renderWarrantiesInSettings(); renderDatesInSettings();
     $('installAppBtn').style.display = deferredInstallPrompt ? '' : 'none';
     $('versionLabel').textContent = `Verzija ${JARVIS_VERSION}`;
@@ -10391,7 +10499,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       'jarvis_last_briefing_date', 'jarvis_protocols',
       'jarvis_continuous_conv', 'jarvis_memories', 'jarvis_memory_retention',
       'jarvis_contacts', 'jarvis_expenses', 'jarvis_usage_stats',
-      'jarvis_anthropic_effort', 'jarvis_ideas', 'jarvis_theme', 'jarvis_mode', 'jarvis_quiz_best', 'jarvis_quiz_seen', 'jarvis_quiz_voice', 'jarvis_text_speak', 'jarvis_text_open', 'jarvis_rescue_caller', 'jarvis_rescue_lines', 'jarvis_custom_cmds', 'jarvis_code_jobs', ...TUYA_STORE_KEYS,
+      'jarvis_anthropic_effort', 'jarvis_ideas', 'jarvis_theme', 'jarvis_mode', 'jarvis_quiz_best', 'jarvis_quiz_seen', 'jarvis_quiz_voice', 'jarvis_text_speak', 'jarvis_text_open', 'jarvis_rescue_caller', 'jarvis_rescue_lines', 'jarvis_custom_cmds', 'jarvis_code_jobs', 'jarvis_code_stats', ...TUYA_STORE_KEYS,
       'jarvis_openai_key', 'jarvis_openai_model', 'jarvis_provider_enabled', 'jarvis_wa_country',
       'jarvis_shopping', 'jarvis_warranties', 'jarvis_dates', 'jarvis_last_notice_date',
       'jarvis_rezije_url', 'jarvis_rezije_node', 'jarvis_rezije_auth', 'jarvis_rezije_app_url', 'jarvis_rezije_title',
