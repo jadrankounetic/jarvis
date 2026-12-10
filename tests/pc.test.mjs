@@ -78,7 +78,7 @@ async function cmd(type, args) {
 }
 // 2. status
 let s = await cmd('status');
-pass(s.done && s.ok && s.data.cpu >= 0 && s.data.memTotal > 0 && s.data.agent === 4, 'Stanje: procesor, memorija, verzija programa');
+pass(s.done && s.ok && s.data.cpu >= 0 && s.data.memTotal > 0 && s.data.agent === 5, 'Stanje: procesor, memorija, verzija programa');
 // 3. power / media / open
 s = await cmd('power', { action: 'shutdown' });
 pass(s.ok && JSON.stringify(spawned.pop()).includes('"shutdown.exe","/s","/t","30"'), 'Ugasi: shutdown /s /t 30 (30 s upozorenja)');
@@ -145,6 +145,56 @@ agent._set({ execOut: async () => '' });
 s = await cmd('media', { action: 'get' });
 pass(!s.ok && /nema zvučnog uređaja/.test(s.error), 'Bez zvučnog uređaja: jasna greška');
 agent._set({ execOut: async (file, args) => { if (file === 'cscript.exe') scripts.push(readFileSync(args[args.length - 1], 'utf8')); return ''; } });
+// 3d. film remote (MPC-HC web interface) and clipboard
+{
+  const mpcLog = []; let pos = 600000, st = 2;
+  const vars = () => `<p id="file">Avatar &amp; ja.mkv</p><p id="state">${st}</p><p id="position">${pos}</p><p id="duration">9000000</p><p id="volumelevel">80</p><p id="muted">0</p><p id="subtitletrack">Hrvatski</p><p id="audiotrack">English</p>`;
+  agent._set({ mpcGet: async (p) => { mpcLog.push(p); if (p.startsWith('/command.html?wm_command=-1&position=')) { const [h, m, x] = decodeURIComponent(p.split('position=')[1]).split(':').map(Number); pos = ((h * 60 + m) * 60 + x) * 1000; }
+    if (p === '/command.html?wm_command=888') st = 1; return p === '/variables.html' ? vars() : 'OK'; } });
+  s = await cmd('film', { action: 'status' });
+  pass(s.ok && s.data.file === 'Avatar & ja.mkv' && s.data.state === 'playing' && s.data.position === 600 && s.data.duration === 9000 && s.data.volume === 80 && s.data.subtitles === 'Hrvatski', 'Film: stanje iz MPC-HC-a (naziv, pozicija, trajanje, glasnoća, titlovi)');
+  s = await cmd('film', { action: 'seek', seconds: 300 });
+  pass(s.ok && mpcLog.includes('/command.html?wm_command=-1&position=0%3A15%3A00') && s.data.position === 900, 'Premotaj +5 min → točno 0:15:00');
+  s = await cmd('film', { action: 'seek', seconds: -2000 });
+  pass(s.ok && s.data.position === 0, 'Vraćanje prije početka → početak');
+  s = await cmd('film', { action: 'goto', position: 99999 });
+  pass(s.ok && s.data.position === 8999, 'Skok iza kraja → zadnja sekunda');
+  s = await cmd('film', { action: 'pause' });
+  pass(s.ok && mpcLog.includes('/command.html?wm_command=888') && s.data.state === 'paused', 'Pauza (naredba 888)');
+  for (const [act, id] of [['subs', 956], ['subnext', 954], ['audionext', 952], ['fullscreen', 830], ['volup', 907], ['mute', 909]]) await cmd('film', { action: act });
+  pass(['956', '954', '952', '830', '907', '909'].every(id => mpcLog.includes('/command.html?wm_command=' + id)), 'Titlovi, drugi titlovi, zvučni zapis, cijeli ekran, glasnoća, utišaj');
+  s = await cmd('film', { action: 'close' });
+  pass(s.ok && s.data.state === 'closed' && mpcLog.includes('/command.html?wm_command=816'), 'Zatvori MPC-HC');
+  s = await cmd('film', { action: 'rm -rf' });
+  pass(!s.ok && /nepoznata radnja/.test(s.error), 'Nepoznata radnja se odbija');
+  agent._set({ mpcGet: async () => { throw new Error('ECONNREFUSED'); } });
+  s = await cmd('film', { action: 'pause' });
+  pass(!s.ok && /MPC-HC nije pokrenut/.test(s.error), 'MPC-HC nije pokrenut: jasna greška');
+  // MPC-HC is started with its web interface (this computer only)
+  const regs = [];
+  agent._set({ execOut: async (file, args) => { if (file === 'reg.exe') regs.push(args.join(' ')); return file === 'tasklist.exe' ? 'INFO: No tasks are running' : ''; } });
+  const mpcDir = join(home, 'MPC-HC'); mkdirSync(mpcDir); const mpcExe = join(mpcDir, 'mpc-hc64.exe'); writeFileSync(mpcExe, 'x'); writeFileSync(join(mpcDir, 'mpc-hc64.ini'), '[Settings]\r\nWebServerLocalhostOnly=0\r\n');
+  { const CFG = join(adir, 'jarvis-pc.json'); writeFileSync(CFG, JSON.stringify({ ...JSON.parse(readFileSync(CFG, 'utf8')), programs: { 'mpc-hc': mpcExe } })); }
+  s = await cmd('video', { what: 'avatar', player: 'mpc-hc' });
+  sp = spawned.pop();
+  const ini = readFileSync(join(mpcDir, 'mpc-hc64.ini'), 'utf8');
+  pass(s.ok && s.data.player === 'mpc-hc' && sp[0] === mpcExe && sp.join(' ').includes('/fullscreen /play /webport 13579'), 'MPC-HC kreće preko cijelog ekrana s web pristupom (/webport 13579)');
+  pass(regs.some(r => /EnableWebServer \/t REG_DWORD \/d 1/.test(r)) && regs.some(r => /WebServerLocalhostOnly \/t REG_DWORD \/d 1/.test(r)) && /WebServerLocalhostOnly=1/.test(ini) && /EnableWebServer=1/.test(ini), 'Web pristup samo s ovog računala (registar i .ini)');
+  // clipboard
+  const psRuns = []; let clip = '';
+  agent._set({ execOut: async (file, args) => {
+    if (file !== 'powershell.exe') return '';
+    const sc = Buffer.from(args[args.length - 1], 'base64').toString('utf16le'); psRuns.push(args.join(' ') + '\n' + sc);
+    const m = /FromBase64String\('([^']*)'\)/.exec(sc); if (m) { clip = Buffer.from(m[1], 'base64').toString('utf8'); return 'OK'; }
+    return 'B64=' + Buffer.from(clip, 'utf8').toString('base64'); } });
+  s = await cmd('clipboard', { action: 'set', text: 'Kupiti mlijeko, ćevape i "šampanjac" $(rm)' });
+  pass(s.ok && clip === 'Kupiti mlijeko, ćevape i "šampanjac" $(rm)' && psRuns[0].includes('-STA') && !psRuns[0].includes('šampanjac'), 'Međuspremnik: tekst stigne točno (kvačice, navodnici), kroz base64 — ne kao naredba');
+  s = await cmd('clipboard', { action: 'get' });
+  pass(s.ok && s.data.text === 'Kupiti mlijeko, ćevape i "šampanjac" $(rm)', 'Čitanje međuspremnika s kvačicama');
+  s = await cmd('clipboard', { action: 'set', text: '' });
+  pass(!s.ok, 'Prazan tekst se odbija');
+  agent._set({ execOut: async (file, args) => { if (file === 'cscript.exe') scripts.push(readFileSync(args[args.length - 1], 'utf8')); return ''; } });
+}
 // 4. files: PC → phone
 s = await cmd('list');
 pass(s.ok && s.data.roots && s.data.items.map(i => i.name).join(',') === 'radna površina,dokumenti,preuzimanja,slike,glazba,videozapisi', 'Mape: samo osobne mape korisnika');

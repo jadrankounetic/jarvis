@@ -1385,6 +1385,13 @@
       <button class="btn btn-small-danger" type="button" id="shoppingClearAllBtn">Očisti popis</button>
     </div>
     <div class="info-note">Glasom: "dodaj mlijeko i jaja na popis", "kupio sam jaja", "makni mlijeko s popisa", "što imam na popisu", "pošalji popis Martini". Tap na stavku označava je kao kupljenu.</div>
+    <div class="field-hint" id="shopShareStatus" style="margin-top:8px;"></div>
+    <div class="btn-row" style="margin-top:6px;">
+      <button class="btn btn-secondary" type="button" id="shopShareOnBtn">Uključi zajednički popis</button>
+      <button class="btn btn-secondary" type="button" id="shopShareNewBtn" style="display:none;">Nova poveznica</button>
+      <button class="btn btn-small-danger" type="button" id="shopShareOffBtn" style="display:none;">Isključi</button>
+    </div>
+    <div class="info-note">Zajednički popis: netko drugi (npr. supruga) dobije poveznicu na malu stranicu na kojoj vidi i mijenja <b>samo</b> popis za kupovinu. Glasom: "pošalji Ani poveznicu za popis", "isključi zajednički popis". Treba posrednik v7.</div>
 
     <h3>Garancije</h3>
     <div id="warrantiesList" class="reminders-list"></div>
@@ -1568,7 +1575,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '14.3';
+  const JARVIS_VERSION = '14.4';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -1615,6 +1622,7 @@ Tools available:
 - save_idea — save an idea for a future upgrade (after the user agrees, or when they ask you to note an idea).
 - save_contact — the user wants to save someone's phone number as a contact. It is not saved until the user confirms.
 - make_phone_call — the user asks you to call someone (nazovi, pozovi). It only opens the dialer with the number filled in; the user presses call. Never claim the call has started.
+- smart_home_energy — how much power/electricity a Smart Life device uses, what it costs, which device uses the most.
 - open_utilities_app — the user wants to see or open režije (table, entry form, charts, prices) on screen.
 - plan_route — directions, a route, "how do I get to", "how far is it to", navigation. The start is the user's current GPS location unless the user explicitly names a start ("od X do Y"); then pass that start as origin. Stops the user wants on the way (nearest petrol station, shop, pharmacy, a named place) go in stops. Use place names in nominative case.
 - add_route_stop — add a stop to the route already on screen ("dodaj usput najbližu benzinsku").
@@ -1624,7 +1632,7 @@ Tools available:
 - export_conversation — export / share / save this conversation as a file.
 - open_gallery — the user wants to load, pick, analyse or SEND a photo from the phone's gallery (purpose "share" + contact to send it to someone). The phone only opens the gallery after a tap, so this shows a card with an "Odaberi sliku" button; tell the user to tap it.
 Never say a meter reading or price has been saved unless a tool result explicitly says it was saved.
-You cannot change your own code, layout, fonts or features. The ONLY things about yourself you can change are the options of change_setting. If the user asks for any other change to you or your interface, say plainly that you cannot do that yourself and ask whether to save it as an idea for a future upgrade (in Croatian: "Želiš li da to zapišem kao novu ideju?"); if they agree, call save_idea. Never claim a change that a tool did not confirm.
+You cannot change your own code, layout, fonts or features. The ONLY things about yourself you can change are the options of change_setting. If the user asks for any other change to you or your interface, say plainly that you cannot do that yourself, and tell them two options: they can say "promijeni svoj kod: …" themselves (GitHub prepares the change, all tests run, and they approve it with the password), or you can save it as an idea (in Croatian: "Želiš li da to zapišem kao novu ideju?"); if they want the idea, call save_idea. Never start a code change yourself. Never claim a change that a tool did not confirm.
 
 For display tools (show_map/show_youtube/show_link/show_ideas/start_navigation/open_gallery): ALWAYS speak a short sentence first, then call the tool — don't describe what's shown, the user will see it. Don't read out URLs aloud.
 For all other tools: call directly, then briefly summarize the result in speech.`;
@@ -1950,6 +1958,11 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
       name: 'smart_home_devices',
       description: "List the user's Smart Life / Tuya smart-home devices with online state and on/off switches (refreshed from the cloud).",
       input_schema: { type: 'object', properties: {} }
+    },
+    {
+      name: 'smart_home_energy',
+      description: "Electricity use of the user's Smart Life plugs that measure power: watts now, kWh today and this month, and the cost at the electricity price from režije. Shows a card. Omit device for all devices.",
+      input_schema: { type: 'object', properties: { device: { type: 'string', description: 'Device name as the user said it; omit for all.' } } }
     },
     {
       name: 'smart_home_switch',
@@ -3768,17 +3781,19 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
   function saveExpenses(list) {
     try { localStorage.setItem('jarvis_expenses', JSON.stringify(list)); } catch {}
   }
-  function addExpense(amount, currency, category, note) {
-    if (!(amount > 0)) return;
+  function addExpense(amount, currency, category, note, when) {
+    if (!(amount > 0)) return null;
     const list = loadExpenses();
-    list.push({
+    const e = {
       id: `exp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       amount, currency: currency || '', category: category || 'Ostalo', note: note || '',
-      timestamp: Date.now(),
-    });
+      timestamp: when || Date.now(),
+    };
+    list.push(e);
     saveExpenses(list);
     state.expenses = list;
     renderExpensesInSettings();
+    return e;
   }
   function removeExpense(id) {
     const list = loadExpenses().filter(e => e.id !== id);
@@ -5065,7 +5080,11 @@ Rules:
   const SHOP = 'jarvis_shopping', WAR = 'jarvis_warranties', DATES = 'jarvis_dates';
   const pad2 = n => String(n).padStart(2, '0');
   function loadList(key) { try { return JSON.parse(localStorage.getItem(key) || '[]'); } catch { return []; } }
-  function saveList(key, list) { try { localStorage.setItem(key, JSON.stringify(list)); } catch {} }
+  function saveList(key, list) {
+    if (key === SHOP) list = shopStamp(list);
+    try { localStorage.setItem(key, JSON.stringify(list)); } catch {}
+    if (key === SHOP) shopSyncSoon();
+  }
   function newId(p) { return `${p}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`; }
   function normText(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/\s+/g, ' ').trim(); }
   function capitalizeWords(s) { return String(s || '').trim().split(/\s+/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' '); }
@@ -5354,9 +5373,9 @@ Rules:
   // Sizes of earlier versions come from the backups; each new version (also ones made by "promijeni svoj kod")
   // is measured once and remembered on this device.
   const CODE_STATS = 'jarvis_code_stats'; // { "<version>": lines of index.html }
-  const CODE_SIZE_SEED = '8.4:5238,8.5:5350,8.6:5544,8.7:6206,8.8:6381,8.9:6378,9.0:7084,9.1:7217,9.2:7490,10.0:7896,10.1:8074,10.2:8325,10.3:8325,10.4:8353,10.5:8358,10.6:8378,10.7:8653,10.8:8774,10.9:8864,11.0:9245,11.1:9531,11.2:9556,12.0:9816,12.1:9820,13.0:10161,13.1:10167,13.2:10192,13.3:10194,13.4:10282,13.5:10393,13.6:10404,13.7:10456,13.8:10456,13.9:10466,14.0:10737,14.1:10787,14.2:10895';
+  const CODE_SIZE_SEED = '8.4:5238,8.5:5350,8.6:5544,8.7:6206,8.8:6381,8.9:6378,9.0:7084,9.1:7217,9.2:7490,10.0:7896,10.1:8074,10.2:8325,10.3:8325,10.4:8353,10.5:8358,10.6:8378,10.7:8653,10.8:8774,10.9:8864,11.0:9245,11.1:9531,11.2:9556,12.0:9816,12.1:9820,13.0:10161,13.1:10167,13.2:10192,13.3:10194,13.4:10282,13.5:10393,13.6:10404,13.7:10456,13.8:10456,13.9:10466,14.0:10737,14.1:10787,14.2:10895,14.3:10903';
   const CODE_PARTS = [['index.html', 'Aplikacija (index.html)'], ['proxy/jarvis-posrednik.js', 'Posrednik (Cloudflare)'], ['pc/jarvis-pc.js', 'Jarvis PC (računala)'],
-    ['sw.js', 'Rad bez mreže (sw.js)'], ['rollback.html', 'Vraćanje izmjena (rollback.html)']];
+    ['sw.js', 'Rad bez mreže (sw.js)'], ['rollback.html', 'Vraćanje izmjena (rollback.html)'], ['shop.html', 'Zajednički popis (shop.html)']];
   const lineCount = txt => { const n = txt.split('\n').length; return txt.endsWith('\n') ? n - 1 : n; };
   const vNum = v => String(v).split('.').map(Number).reduce((a, x, i) => a + x / Math.pow(1000, i), 0);
   function codeHistory() {
@@ -5413,6 +5432,410 @@ Rules:
   }
   // A new version is measured once, quietly, a little after start.
   setTimeout(() => { if (!codeHistory().some(r => r.v === JARVIS_VERSION) && navigator.onLine !== false) measureCode().then(renderCodeSizeInSettings).catch(() => {}); }, 30000);
+
+  // ---------- Daljinski za film (MPC-HC na računalu) ----------
+  // After a film starts in MPC-HC, "pauziraj film", "premotaj 5 minuta", "titlovi" … go to that computer
+  // without naming it again. Jarvis PC talks to MPC-HC's web interface on that computer only.
+  const LAST_FILM = 'jarvis_last_film'; // { pc, at }
+  let filmCard = null;
+  function lastFilmPc() {
+    let f = null; try { f = JSON.parse(localStorage.getItem(LAST_FILM) || 'null'); } catch {}
+    if (!f || Date.now() - f.at > 12 * 3600000) return null;
+    return loadPcs().find(p => p.name === f.pc) || null;
+  }
+  function rememberFilm(pc) { try { localStorage.setItem(LAST_FILM, JSON.stringify({ pc: pc.name, at: Date.now() })); } catch {} }
+  const FILM_NUM = { jedan: 1, jednu: 1, jedna: 1, dva: 2, dvije: 2, tri: 3, cetiri: 4, pet: 5, sest: 6, sedam: 7, osam: 8, devet: 9, deset: 10,
+    petnaest: 15, dvadeset: 20, trideset: 30, cetrdeset: 40, pedeset: 50, sezdeset: 60 };
+  function filmAmount(x) { // seconds, from "5 minuta", "pola minute", "30 sekundi", "minutu", "sat"
+    let m;
+    if (/\bpola minute\b/.test(x)) return 30;
+    if (/\bpola sata\b/.test(x)) return 1800;
+    if ((m = /\b(\d+|jedan|jednu|jedna|dva|dvije|tri|cetiri|pet|sest|sedam|osam|devet|deset|petnaest|dvadeset|trideset|cetrdeset|pedeset|sezdeset)\s*(sekund\w*|sek|s|minut\w*|min|sat\w*|h)\b/.exec(x))) {
+      const n = /^\d+$/.test(m[1]) ? +m[1] : FILM_NUM[m[1]];
+      return n * (/^s/.test(m[2]) && !/^sat/.test(m[2]) ? 1 : /^(sat|h)/.test(m[2]) ? 3600 : 60);
+    }
+    if (/\bminutu\b/.test(x)) return 60;
+    if (/\bsat\b/.test(x)) return 3600;
+    return null;
+  }
+  function matchFilmIntent(t) {
+    if (!loadPcs().length) return null;
+    const x = normText(t).replace(/[.!?]+$/, '').trim();
+    const FILM = /\b(film\w*|video\w*|serij\w*|epizod\w*|titl\w*|premota\w*|premot\w*|daljinsk\w* za film)\b/;
+    if (!FILM.test(x) || NOT_A_COMMAND.test(x)) return null;
+    if (/^(?:molim te\s+)?(?:pusti|pokreni|stavi|reproduciraj|prikazi|daj)\b/.test(x) && !/\b(nastavi|dalje)\b/.test(x)) return null; // "pusti film X" starts a film
+    const nameRe = pcNameRe();
+    const named = PC_WORD.test(x) || (nameRe && nameRe.test(x));
+    const pc = named ? pcPick(x.replace(PC_WORD, ' ')) : lastFilmPc();
+    if (!pc) return null;
+    let m;
+    if (/\b(daljinsk\w*|kontrol\w*)\b/.test(x)) return { pc, act: 'status', card: true };
+    if (/\b(zatvori|ugasi|prekini|zaustavi do kraja|iskljuci)\b/.test(x) && !/\btitl/.test(x)) return { pc, act: 'close' };
+    if (/\btitl\w*\b/.test(x)) return { pc, act: /\b(sljedec\w*|drug\w*|promijeni|promjeni|iduc\w*)\b/.test(x) ? 'subnext' : 'subs' };
+    if (/\b(jezik|zvucn\w* zapis|audio|sinkronizacij\w*)\b/.test(x)) return { pc, act: 'audionext' };
+    if (/\b(cijel\w* ekran|preko cijelog|fullscreen|puni ekran)\b/.test(x)) return { pc, act: 'fullscreen' };
+    if ((m = /\b(?:idi|skoci|premotaj|vrati)(?:\s+(?!na\b)\S+){0,3}\s+na\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\b/.exec(x))) return { pc, act: 'goto', position: m[3] ? (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) : (+m[1]) * 60 + (+m[2]) };
+    if ((m = /\b(?:idi|skoci|premotaj|vrati)(?:\s+(?!na\b)\S+){0,3}\s+na\s+(\d+)\.?\s*minut\w*/.exec(x))) return { pc, act: 'goto', position: (+m[1]) * 60 };
+    if (/\b(ispocetka|na pocetak|od pocetka)\b/.test(x)) return { pc, act: 'goto', position: 0 };
+    const back = /\b(vrati|nazad|unazad|natrag|unatrag)\b/.test(x), fwd = /\b(premotaj|preskoci|naprijed|unaprijed)\b/.test(x);
+    if (back || fwd) return { pc, act: 'seek', seconds: (back ? -1 : 1) * (filmAmount(x) || (back ? 10 : 30)) };
+    if (/\b(pauziraj|pauza|zaustavi|stopiraj|stani|stop)\b/.test(x)) return { pc, act: 'pause' };
+    if (/\b(nastavi|pokreni dalje|pusti dalje|play)\b/.test(x)) return { pc, act: 'play' };
+    if (/\b(koliko|gdje|dokle|kad)\b/.test(x)) return { pc, act: 'status' };
+    return null;
+  }
+  const fmtT = s => { s = Math.max(0, Math.round(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+  function filmSpoken(st) {
+    if (!st || st.state === 'closed') return 'Film je zatvoren.';
+    if (!st.duration) return 'U MPC-HC-u trenutno nije otvoren film.';
+    const left = st.duration - st.position, lm = Math.round(left / 60);
+    return `${st.state === 'paused' ? 'Film je pauziran' : 'Film ide'} na ${fmtT(st.position)} od ${fmtT(st.duration)} — do kraja još ${lm >= 60 ? Math.floor(lm / 60) + ' h ' + (lm % 60) + ' min' : lm + ' min'}.`;
+  }
+  function renderFilmCard(pc, st) {
+    const name = st && st.file ? st.file.replace(/\.[^.]+$/, '') : '—';
+    const pct = st && st.duration ? Math.round(100 * st.position / st.duration) : 0;
+    const body = (st && st.state === 'closed') ? utilRow('Stanje', 'zatvoren')
+      : utilRow('Film', name) + utilRow('Računalo', pc.name)
+        + utilRow(st && st.state === 'paused' ? '⏸ Pauza' : st && st.state === 'playing' ? '▶ Ide' : 'Stanje', st && st.duration ? `${fmtT(st.position)} / ${fmtT(st.duration)}` : '—')
+        + `<div class="film-bar" style="height:4px;background:var(--line,#1c2633);margin:6px 0;"><div style="height:4px;width:${pct}%;background:var(--gold,#ffb547);"></div></div>`
+        + (st && st.duration ? utilRow('Glasnoća', `${st.volume} %${st.muted ? ' (utišano)' : ''}`) : '');
+    const b = (label, act, extra, cls) => ({ label, cls: cls || 'btn-secondary', onClick: () => filmDo(pc, { act, ...(extra || {}) }, true) });
+    const buttons = st && st.state === 'closed' ? [] : [
+      b(st && st.state === 'playing' ? '⏸ Pauza' : '▶ Nastavi', 'playpause', null, ''),
+      b('⏪ 10 s', 'seek', { seconds: -10 }), b('⏩ 30 s', 'seek', { seconds: 30 }), b('⏩ 5 min', 'seek', { seconds: 300 }),
+      b('🔉', 'voldown'), b('🔊', 'volup'), b('🔇', 'mute'), b('💬 Titlovi', 'subs'), b('💬 Drugi titlovi', 'subnext'), b('⛶ Cijeli ekran', 'fullscreen'), b('⏹ Zatvori', 'close')];
+    filmCard = utilCard(filmCard && filmCard.isConnected ? filmCard : null, 'DALJINSKI ZA FILM', body, buttons, '🎬');
+    return filmCard;
+  }
+  // One remote action; from a card button nothing is said, only the card changes.
+  async function filmDo(pc, it, quiet) {
+    const args = it.act === 'seek' ? { action: 'seek', seconds: it.seconds } : it.act === 'goto' ? { action: 'goto', position: it.position } : { action: it.act };
+    let st;
+    try { st = await pcCmd(pc, 'film', args, 20000); }
+    catch (e) {
+      const msg = /nepoznata naredba/.test(e.message) ? `Za daljinski za film na računalu ${pc.name} treba novi Jarvis PC (verzija 5).` : e.message;
+      if (quiet) { addMessage('error', msg); return null; }
+      throw new Error(msg);
+    }
+    renderFilmCard(pc, st);
+    return st;
+  }
+  async function voiceFilm(userText, it, lang) {
+    await smartBusy(userText, async () => {
+      const st = await filmDo(it.pc, it, false);
+      if (it.act === 'status') return filmSpoken(st);
+      if (it.act === 'close') return 'Film je zatvoren.';
+      const said = { pause: 'Pauzirano.', play: 'Nastavljam.', playpause: 'U redu.', subs: 'Titlovi uključeni ili isključeni.', subnext: 'Prebacio sam na druge titlove.',
+        audionext: 'Prebacio sam na drugi zvučni zapis.', fullscreen: 'Cijeli ekran.', goto: `Idem na ${fmtT(it.position)}.` }[it.act];
+      if (said) return said;
+      const a = Math.abs(it.seconds);
+      return `${it.seconds < 0 ? 'Vraćam' : 'Premotavam'} ${a >= 60 && a % 60 === 0 ? a / 60 + ' min' : a + ' s'} — sad je ${fmtT(st && st.position)}.`;
+    }, lang);
+  }
+
+  // ---------- Međuspremnik računala (tekst mobitel ↔ računalo) ----------
+  function matchClipIntent(t) {
+    if (!loadPcs().length) return null;
+    const raw = String(t || '').trim(), x = normText(raw);
+    const nameRe = pcNameRe();
+    if (!(PC_WORD.test(x) || (nameRe && nameRe.test(x)))) return null;
+    if (/\b(medjuspremnik\w*|meduspremnik\w*|clipboard\w*)\b/.test(x) && /\b(sto|koji|procitaj|daj|posalji mi|prebaci mi|pokazi)\b/.test(x) && !raw.includes(':'))
+      return { pc: pcPick(x.replace(PC_WORD, ' ')), act: 'get' };
+    const colon = raw.indexOf(':');
+    if (colon > 0) {
+      const head = x.slice(0, normText(raw.slice(0, colon)).length);
+      if (/^(?:molim te\s+)?(?:posalji|prebaci|kopiraj|stavi|zalijepi|napisi)\b/.test(head) && (PC_WORD.test(head) || (nameRe && nameRe.test(head))) && !NOT_A_COMMAND.test(head)
+        && !/\b(poruk\w*|sms\w*|whatsapp\w*|mail\w*)\b/.test(head)) {
+        const text = raw.slice(colon + 1).trim();
+        return text ? { pc: pcPick(head.replace(PC_WORD, ' ')), act: 'set', text } : null;
+      }
+    }
+    if (/^(?:posalji|prebaci|kopiraj|stavi)\s+(?:ovaj\s+)?tekst\s+(?:na|u)\b/.test(x)) return { pc: pcPick(x.replace(PC_WORD, ' ')), act: 'set', shared: true };
+    return null;
+  }
+  function clipCard(pc, text) {
+    const card = utilCard(null, 'MEĐUSPREMNIK RAČUNALA', utilRow('Računalo', pc.name) + `<div class="util-row"><span class="util-v" style="white-space:pre-wrap;text-align:left;">${escapeHtml(text.length > 3000 ? text.slice(0, 3000) + ' …' : text)}</span></div>`,
+      [{ label: '📋 Kopiraj na mobitel', onClick: async () => { try { await navigator.clipboard.writeText(text); addMessage('assistant', 'Kopirano na mobitel.'); } catch { addMessage('error', 'Kopiranje nije dopušteno — dugo pritisni tekst i kopiraj ga.'); } } }], '📋');
+    return card;
+  }
+  async function pcClipSet(pc, text) {
+    try { await pcCmd(pc, 'clipboard', { action: 'set', text }); }
+    catch (e) { if (/nepoznata naredba/.test(e.message)) return `Za međuspremnik na računalu ${pc.name} treba novi Jarvis PC (verzija 5).`; throw e; }
+    return `Tekst je u međuspremniku računala ${pc.name} — tamo ga zalijepi s Ctrl+V.`;
+  }
+  async function voiceClip(userText, it, lang) {
+    await smartBusy(userText, async () => {
+      if (it.act === 'set') {
+        let text = it.text;
+        if (it.shared) text = sharedItem && sharedItem.kind === 'text' && Date.now() - (sharedItem.at || 0) < 30 * 60000 ? [sharedItem.title, sharedItem.text, sharedItem.url].filter(Boolean).join('\n') : '';
+        if (!text) return 'Koji tekst? Reci npr.: pošalji na računalo: kupiti mlijeko. Ili podijeli tekst Jarvisu pa reci "pošalji ovaj tekst na računalo".';
+        return pcClipSet(it.pc, text);
+      }
+      let d;
+      try { d = await pcCmd(it.pc, 'clipboard', { action: 'get' }); }
+      catch (e) { if (/nepoznata naredba/.test(e.message)) return `Za međuspremnik na računalu ${it.pc.name} treba novi Jarvis PC (verzija 5).`; throw e; }
+      if (!d.text) return `Međuspremnik računala ${it.pc.name} je prazan (ili u njemu nije tekst).`;
+      clipCard(it.pc, d.text);
+      return d.length > 300 ? `Na međuspremniku računala ${it.pc.name} je tekst od ${d.length} znakova — evo ga na kartici.` : `Na međuspremniku računala ${it.pc.name} piše: ${d.text}`;
+    }, lang);
+  }
+
+  // ---------- Račun s fotografije: trošak + jamstvo + kupljeno s popisa ----------
+  const RECEIPT_SYSTEM_PROMPT = `You read a photo of a purchase receipt (račun) or invoice. Respond with ONLY a JSON object, no markdown:
+{"is_receipt": true|false, "store": "<shop name or empty>", "date": "<YYYY-MM-DD or empty>", "total": <number or null>, "currency": "<3-letter code, EUR if the receipt is Croatian and unclear>",
+ "category": "<one of: Hrana, Kućanstvo, Tehnika, Odjeća, Gorivo, Restoran, Zdravlje, Ljepota, Djeca, Ljubimci, Alati, Ostalo>",
+ "items": [{"name": "<readable product name in Croatian, expand receipt abbreviations>", "price": <number or null>}],
+ "bought_from_list": ["<exact text of each SHOPPING LIST entry that this receipt clearly contains>"],
+ "warranty_item": {"product": "<durable product: appliance, electronics, tool, furniture; short name>", "price": <number or null>, "warranty_months": <printed warranty in months or null>} or null}
+Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At most 30 items. warranty_item only for a durable product worth roughly 30 EUR or more — never food, drinks, cosmetics or consumables. bought_from_list only uses entries from the list given, copied exactly. Never invent data.`;
+  let lastReceipt = null; // { expenseId, bought: [texts] } — for "poništi"
+  function isReceiptIntent(t) {
+    const x = normText(t).replace(/[.!?]+$/, '');
+    return /^(?:molim te\s+)?(?:slikaj|uslikaj|skeniraj|fotografiraj|spremi|unesi|upisi|dodaj|knjizi)\s+(?:mi\s+)?(?:ovaj\s+|novi\s+)?(?:racun|racune|priznanicu|blagajnick\w* (?:racun|blok)|fiskaln\w* racun)(?:\s+(?:iz|za)\s+\S+(?:\s+\S+)?)?$/.test(x);
+  }
+  function parseReceiptJson(raw) {
+    const m = String(raw || '').replace(/```json|```/gi, '').match(/\{[\s\S]*\}/);
+    let o = null; try { o = m ? JSON.parse(m[0]) : null; } catch { o = null; }
+    if (!o) return null;
+    const total = Number(String(o.total == null ? '' : o.total).replace(',', '.'));
+    return { isReceipt: o.is_receipt !== false && total > 0, store: String(o.store || '').trim(), date: /^\d{4}-\d{2}-\d{2}$/.test(o.date || '') ? o.date : '',
+      total: total > 0 ? Math.round(total * 100) / 100 : 0, currency: String(o.currency || 'EUR').toUpperCase().slice(0, 3), category: String(o.category || 'Ostalo').trim() || 'Ostalo',
+      items: (Array.isArray(o.items) ? o.items : []).slice(0, 30).map(i => ({ name: String(i && i.name || '').trim(), price: Number(i && i.price) || null })).filter(i => i.name),
+      bought: (Array.isArray(o.bought_from_list) ? o.bought_from_list : []).map(String),
+      warranty: o.warranty_item && o.warranty_item.product ? o.warranty_item : null };
+  }
+  const money = (n, c) => `${Number(n).toLocaleString('hr-HR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${c === 'EUR' ? '€' : c}`;
+  async function processReceipt(base64, mime, spokenText, lang) {
+    const open = loadList(SHOP).filter(i => !i.done).map(i => i.text);
+    const raw = await callVisionWithFallback(base64, `SHOPPING LIST (open entries): ${open.length ? JSON.stringify(open) : '[]'}\nRead this receipt.`, RECEIPT_SYSTEM_PROMPT, 1500, mime);
+    const r = parseReceiptJson(raw);
+    state.processing = false; setState('idle'); updateMic();
+    if (!r || !r.isReceipt) { await localReply(spokenText || 'Račun', 'Na slici ne vidim račun s jasnim ukupnim iznosom. Slikaj ga ravno i cijelog, uz dobro svjetlo.', lang, true); return; }
+    // Only list entries that really are on the list, and the date only if it is plausible (not in the future, not older than a year).
+    const listed = r.bought.filter(b => open.some(o => o === b || sameItem(o, b)));
+    const d = r.date ? new Date(r.date + 'T12:00:00') : null;
+    const when = d && d.getTime() <= Date.now() + 86400000 && Date.now() - d.getTime() < 366 * 86400000 ? d.getTime() : null;
+    const exp = addExpense(r.total, r.currency, r.category, [r.store, r.items.slice(0, 3).map(i => i.name).join(', ')].filter(Boolean).join(' — '), when);
+    const bought = listed.length ? markBought(listed) : [];
+    lastReceipt = { expenseId: exp && exp.id, bought };
+    const body = (r.store ? utilRow('Trgovina', r.store) : '') + utilRow('Datum', when ? fmtDateHr(new Date(when)) : 'danas (datum nije pročitan)')
+      + utilRow('Ukupno', money(r.total, r.currency), 'util-total') + utilRow('Kategorija', r.category)
+      + r.items.slice(0, 12).map(i => utilRow('· ' + i.name, i.price ? money(i.price, r.currency) : '')).join('')
+      + (r.items.length > 12 ? utilRow('', `… i još ${r.items.length - 12}`) : '')
+      + utilRow('Troškovi', '✓ upisano') + (bought.length ? utilRow('Popis za kupovinu', '✓ ' + bought.join(', ')) : '');
+    const card = utilCard(null, 'RAČUN', body, [{ label: '↶ Poništi', cls: 'btn-secondary', onClick: () => undoReceipt(card) }], '🧾');
+    let msg = `Račun${r.store ? ' iz ' + r.store : ''}: ${money(r.total, r.currency).replace('€', 'eura')}, upisao sam u troškove (${r.category}).`;
+    if (bought.length) msg += ` S popisa sam prekrižio: ${bought.join(', ')}.`;
+    const w = r.warranty;
+    if (w) {
+      const draft = normalizeWarranty({ product: w.product, store: r.store, purchaseDate: when ? r.date : '', months: w.warranty_months, price: w.price, currency: r.currency });
+      msg += ` Za ${draft.product} predlažem garanciju do ${fmtDateHr(warrantyExpiry(draft))} — reci potvrdi za spremanje.`;
+      await proposeWarranty(draft, lang, spokenText, true);
+    }
+    addMessage('assistant', msg);
+    state.history.push({ role: 'user', content: spokenText || 'Spremi račun.' }, { role: 'assistant', content: msg }); persistHistory();
+    await speak(msg, lang);
+  }
+  function undoReceipt(card) {
+    if (!lastReceipt) return;
+    if (lastReceipt.expenseId) removeExpense(lastReceipt.expenseId);
+    if (lastReceipt.bought.length) { const list = loadList(SHOP); list.forEach(i => { if (lastReceipt.bought.includes(i.text)) i.done = false; }); saveList(SHOP, list); refreshShoppingViews(); }
+    lastReceipt = null;
+    utilCard(card, 'RAČUN', utilRow('Stanje', 'poništeno — trošak obrisan, popis vraćen'), [], '🧾');
+  }
+
+  // ---------- Zajednički popis za kupovinu (preko posrednika, v7) ----------
+  // Every change gets a time stamp (u); removed items are remembered for a while so that a merge with the
+  // shared copy does not bring them back. The other person uses shop.html with a secret link — only the list.
+  const SHOP_TOMB = 'jarvis_shop_tomb', SHOP_SHARED = 'jarvis_shop_shared';
+  let shopSyncTimer = null, shopSyncing = false, shopShareCard = null;
+  function shopStamp(list) {
+    const prev = new Map(loadList(SHOP).map(i => [i.id, i])), now = Date.now();
+    const out = list.map(i => { const o = prev.get(i.id); return (!o || o.text !== i.text || !!o.done !== !!i.done || !i.u) ? { ...i, u: now } : i; });
+    const ids = new Set(out.map(i => i.id));
+    const gone = [...prev.values()].filter(i => !ids.has(i.id)).map(i => ({ id: i.id, u: now }));
+    if (gone.length) {
+      const cut = now - 30 * 86400000;
+      const tomb = loadList(SHOP_TOMB).filter(t => t.u > cut && !gone.some(g => g.id === t.id));
+      try { localStorage.setItem(SHOP_TOMB, JSON.stringify([...tomb, ...gone].slice(-600))); } catch {}
+    }
+    return out;
+  }
+  function shopShared() { return localStorage.getItem(SHOP_SHARED) === '1'; }
+  function shopProxyReady() { const i = serverInfo(); return !!(i && i.version >= 7 && proxyBase()); }
+  function shopSyncSoon(ms) { if (!shopShared()) return; clearTimeout(shopSyncTimer); shopSyncTimer = setTimeout(() => shopSync().catch(() => {}), ms == null ? 1500 : ms); }
+  async function shopSync() {
+    if (!shopShared() || !shopProxyReady() || shopSyncing) return null;
+    shopSyncing = true;
+    try {
+      const local = loadList(SHOP), tomb = loadList(SHOP_TOMB);
+      const items = [...local.map(i => ({ id: i.id, text: i.text, done: !!i.done, u: i.u || i.addedAt || 1 })), ...tomb.map(t => ({ id: t.id, text: '', done: false, u: t.u, del: true }))];
+      const r = await jarvisApi('POST', '/jarvis/shop/sync', { items });
+      const byId = new Map(local.map(i => [i.id, i]));
+      const next = r.items.filter(i => !i.del).map(i => ({ ...(byId.get(i.id) || { addedAt: i.u }), id: i.id, text: i.text, done: i.done, u: i.u }));
+      const added = next.filter(i => !byId.has(i.id) && !i.done).map(i => i.text);
+      const changed = JSON.stringify(next.map(i => [i.id, i.text, i.done])) !== JSON.stringify(local.map(i => [i.id, i.text, !!i.done]));
+      if (changed) {
+        try { localStorage.setItem(SHOP, JSON.stringify(next)); localStorage.setItem(SHOP_TOMB, JSON.stringify(r.items.filter(i => i.del).map(i => ({ id: i.id, u: i.u })))); } catch {}
+        refreshShoppingViews();
+        if (added.length) addMessage('assistant', `🛒 Na zajednički popis dodano: ${added.join(', ')}.`);
+      }
+      return r;
+    } finally { shopSyncing = false; }
+  }
+  function shopLink(token) { return new URL('shop.html', location.href).href.split('#')[0] + '#' + new URLSearchParams({ p: proxyBase(), t: token }).toString(); }
+  async function shopShareOn(fresh) {
+    if (!shopProxyReady()) { try { await refreshServerInfo(); } catch {} }
+    if (!shopProxyReady()) throw new Error('Za zajednički popis treba posrednik v7 na Cloudflareu (zalijepi noviji kod posrednika).');
+    let token = null;
+    if (!fresh) { try { token = (await jarvisApi('GET', '/jarvis/shop/token')).token; } catch {} }
+    if (!token) token = (await jarvisApi('POST', '/jarvis/shop/token')).token;
+    localStorage.setItem(SHOP_SHARED, '1');
+    await shopSync();
+    return shopLink(token);
+  }
+  async function shopShareOff() {
+    try { await jarvisApi('DELETE', '/jarvis/shop/token'); } catch {}
+    localStorage.removeItem(SHOP_SHARED);
+  }
+  function shopShareCardRender(link, who) {
+    const c = who ? findContactByName(who) : null;
+    const text = `Naš zajednički popis za kupovinu — dodaj što treba kupiti: ${link}`;
+    const buttons = [];
+    if (c) buttons.push({ label: `WhatsApp: ${c.name}`, onClick: () => { const a = document.createElement('a'); a.href = buildMessageUrl(c.phone, text, 'whatsapp'); a.target = '_blank'; a.rel = 'noopener'; a.click(); } });
+    buttons.push({ label: '📤 Podijeli poveznicu', onClick: async () => { try { if (navigator.share) await navigator.share({ title: 'Popis za kupovinu', text, url: link }); else { await navigator.clipboard.writeText(link); addMessage('assistant', 'Poveznica je kopirana.'); } } catch {} } });
+    buttons.push({ label: '📋 Kopiraj', cls: 'btn-secondary', onClick: async () => { try { await navigator.clipboard.writeText(link); addMessage('assistant', 'Poveznica je kopirana.'); } catch { addMessage('error', 'Kopiranje nije dopušteno — dugo pritisni poveznicu.'); } } });
+    shopShareCard = utilCard(null, 'ZAJEDNIČKI POPIS', `<div class="util-row"><span class="util-l">Poveznica</span><span class="util-v"><a href="${escapeHtml(link)}" target="_blank" rel="noopener" style="word-break:break-all;">${escapeHtml(link)}</a></span></div>`
+      + `<div class="util-row"><span class="util-v" style="text-align:left;">Tko ima poveznicu, vidi i mijenja samo popis za kupovinu — ništa drugo iz Jarvisa. Novu poveznicu (stara prestaje) ili isključivanje imaš u Settings → Popis za kupovinu.</span></div>`, buttons, '🛒');
+  }
+  function matchShopShareIntent(t) {
+    const x = normText(t).replace(/[.!?]+$/, '');
+    if (!/\b(popis\w*|list\w* za kupovinu|shopping)\b/.test(x)) return null;
+    if (/\b(iskljuci|ugasi|prekini|zaustavi)\b.*\b(zajednick\w*|dijeljen\w*)\b/.test(x)) return { off: true };
+    if (/\b(poveznic\w*|link\w*|zajednick\w*|podijeli|dijeli|dijeljen\w*)\b/.test(x) && !/\b(sazmi|procitaj)\b/.test(x)) {
+      if (/\bposalji\b/.test(x) && !/\b(poveznic\w*|link\w*|zajednick\w*)\b/.test(x)) return null; // "pošalji popis Martini" = the items as a message
+      // Who to send it to: a saved contact in any case ending ("Ani", "s Anom", "Marku").
+      const words = x.split(/\s+/).filter(w => !/^(posalji|podijeli|poveznicu|link|popis|popisa|za|kupovinu|zajednicki|s|sa|mi|na|i)$/.test(w));
+      const c = (state.contacts || []).find(c => { const f = normText(c.name).split(' ')[0]; const stem = f.slice(0, Math.max(2, f.length - 1));
+        return f.length >= 3 && words.some(w => w.startsWith(stem) && w.length >= f.length - 1 && w.length <= f.length + 2); });
+      return { who: c ? c.name : '' };
+    }
+    return null;
+  }
+  async function voiceShopShare(userText, it, lang) {
+    await smartBusy(userText, async () => {
+      if (it.off) { await shopShareOff(); return 'Zajednički popis je isključen — stara poveznica više ne radi.'; }
+      const link = await shopShareOn(false);
+      const c = it.who ? findContactByName(it.who) : null;
+      shopShareCardRender(link, c && c.name);
+      return c ? `Evo poveznice za zajednički popis — dodirni WhatsApp: ${c.name} na kartici.` : 'Evo poveznice za zajednički popis. Pošalji je kome želiš; ta osoba vidi i mijenja samo popis za kupovinu.';
+    }, lang);
+  }
+  function renderShopShareInSettings() {
+    const st = $('shopShareStatus'); if (!st) return;
+    st.textContent = shopShared() ? '✓ Zajednički popis je uključen.' : 'Zajednički popis je isključen.';
+    $('shopShareOffBtn').style.display = shopShared() ? '' : 'none';
+    $('shopShareNewBtn').style.display = shopShared() ? '' : 'none';
+    $('shopShareOnBtn').textContent = shopShared() ? 'Pokaži poveznicu' : 'Uključi zajednički popis';
+  }
+  setInterval(() => { if (shopShared() && document.visibilityState === 'visible') shopSync().catch(() => {}); }, 30000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') shopSyncSoon(300); });
+
+  // ---------- Potrošnja uređaja (Tuya utičnice s mjerenjem) × cijena struje iz režija ----------
+  // Live power (cur_power) comes from the device status; today's and this month's kWh from Tuya's statistics
+  // (add_ele). Devices without these codes simply do not measure — Jarvis says so.
+  const ENERGY_SPEC = 'jarvis_tuya_energy_spec'; // { devId: { power: scale, measures: bool, at } }
+  const ymd = d => `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`;
+  function energySpecCache() { try { return JSON.parse(localStorage.getItem(ENERGY_SPEC) || '{}'); } catch { return {}; } }
+  async function energySpec(dev) {
+    const c = energySpecCache();
+    if (c[dev.id] && Date.now() - c[dev.id].at < 30 * 86400000) return c[dev.id];
+    let power = 1, measures = false;
+    try {
+      const sp = await tuyaApi('GET', `/v1.0/iot-03/devices/${dev.id}/specification`);
+      const all = [...((sp && sp.status) || []), ...((sp && sp.functions) || [])];
+      const pw = all.find(x => x.code === 'cur_power');
+      if (pw) { measures = true; try { power = JSON.parse(pw.values || '{}').scale ?? 1; } catch {} }
+      if (all.some(x => x.code === 'add_ele')) measures = true;
+    } catch { /* unknown — status below decides */ }
+    c[dev.id] = { power, measures, at: Date.now() };
+    try { localStorage.setItem(ENERGY_SPEC, JSON.stringify(c)); } catch {}
+    return c[dev.id];
+  }
+  async function kwhPrice() {
+    let p = UTIL_DEFAULT_PARAMS, own = false;
+    if (utilConfigured()) { try { p = (await utilLoad(true)).params || p; own = true; } catch {} }
+    return { price: ((p.c_opsk || 0) + (p.c_dist || 0) + (p.c_prij || 0) + (p.c_oie || 0) + (p.c_sol || 0) - (p.c_solp || 0)) * (1 + (p.pdv_s || 0)), own };
+  }
+  async function deviceEnergy(dev) {
+    const spec = await energySpec(dev);
+    const st = await tuyaApi('GET', `/v1.0/iot-03/devices/${dev.id}/status`);
+    const pw = (st || []).find(x => x.code === 'cur_power');
+    if (!pw && !spec.measures) return { dev, measures: false };
+    const out = { dev, measures: true, watts: pw ? Number(pw.value) / Math.pow(10, spec.power || 0) : null, today: null, month: null };
+    const now = new Date();
+    try {
+      const r = await tuyaApi('GET', `/v1.0/devices/${dev.id}/statistics/days?code=add_ele&start_day=${ymd(new Date(now.getFullYear(), now.getMonth(), 1))}&end_day=${ymd(now)}`);
+      const days = (r && r.days) || {};
+      const vals = Object.entries(days).map(([k, v]) => [k, Number(v) || 0]);
+      out.month = vals.reduce((a, [, v]) => a + v, 0);
+      out.today = (vals.find(([k]) => k === ymd(now)) || [, 0])[1];
+    } catch { /* statistics not available for this device / project */ }
+    return out;
+  }
+  function matchEnergyIntent(t) {
+    if (!tuyaConfigured()) return null;
+    const x = normText(t).replace(/[.!?]+$/, '');
+    if (!/\b(potrosnj\w*|potros\w*|trosi|trose|kosta\w*|kostao|struj\w*|kwh|kilovat\w*|wat\w*|vat\w*|snag\w*)\b/.test(x)) return null;
+    if (/\b(najvise|najmanje|svi|sve|uredaj\w*|uticnic\w*)\b/.test(x) && !/\b(rezij\w*|racun\w* za struj\w*|brojil\w*)\b/.test(x)) return { all: true };
+    const q = x.replace(/\b(koliko|kolika|je|me|ovaj|ovog|mjesec\w*|danas|trenutno|sad|sada|struje|potrosnja|potrosio|potrosila|trosi|kosta|kostao|snaga|uredaj)\b/g, ' ');
+    if (!tuyaDevices().length) return /\b(trosi|trose|potrosnj\w*|kwh|wat\w*)\b/.test(x) && !/\b(rezij\w*|racun\w*|brojil\w*|ja|sam|smo)\b/.test(x) ? { query: q } : null; // devices not loaded yet
+    const f = tuyaFind(q);
+    return f && f.device ? { dev: f.device } : null;
+  }
+  async function energyReport(devs) {
+    const { price, own } = await kwhPrice();
+    const res = [];
+    for (const d of devs) { try { res.push(await deviceEnergy(d)); } catch (e) { res.push({ dev: d, error: e.message }); } }
+    const m = res.filter(r => r.measures);
+    const eurs = n => `${n.toLocaleString('hr-HR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+    const body = res.map(r => {
+      if (r.error) return utilRow(r.dev.name, 'nije dostupno');
+      if (!r.measures) return utilRow(r.dev.name, 'ne mjeri potrošnju');
+      const parts = [];
+      if (r.watts != null) parts.push(`sad ${Math.round(r.watts)} W`);
+      if (r.today != null) parts.push(`danas ${numHr(r.today, 2)} kWh`);
+      if (r.month != null) parts.push(`mjesec ${numHr(r.month, 1)} kWh ≈ ${eurs(r.month * price)}`);
+      return utilRow(r.dev.name, parts.join(' · ') || 'mjeri, ali nema podataka');
+    }).join('') + utilRow('Cijena struje', `${numHr(price, 4)} €/kWh s PDV-om${own ? ' (iz režija)' : ' (zadana HEP Plavi)'}`);
+    utilCard(null, 'POTROŠNJA UREĐAJA', body, [], '⚡');
+    return { res, m, price, own, eurs };
+  }
+  async function voiceEnergy(userText, it, lang) {
+    await smartBusy(userText, async () => {
+      let devs = tuyaDevices();
+      if (!devs.length) devs = await tuyaRefresh();
+      if (it.query != null) { const f = tuyaFind(it.query, devs); if (!(f && f.device)) return `Ne nalazim takav uređaj u Smart Lifeu. Imaš: ${devs.map(d => d.name).join(', ')}.`; it = { dev: f.device }; }
+      const { res, m, price, eurs } = await energyReport(it.all ? devs : [it.dev]);
+      if (!m.length) {
+        const names = res.map(r => r.dev.name).join(', ');
+        return it.all ? `Nijedan tvoj uređaj (${names}) ne mjeri potrošnju. Za to treba Smart Life utičnica s mjerenjem potrošnje (piše "energy monitoring" ili prikazuje W i kWh).`
+          : `${it.dev.name} ne mjeri potrošnju — za to treba utičnica s mjerenjem potrošnje (energy monitoring).`;
+      }
+      if (!it.all) {
+        const r = m[0];
+        const bits = [];
+        if (r.watts != null) bits.push(`trenutno troši ${Math.round(r.watts)} W`);
+        if (r.month != null) bits.push(`ovaj mjesec ${numHr(r.month, 1)} kWh, otprilike ${eurs(r.month * price).replace('€', 'eura')}`);
+        else if (r.watts != null) bits.push(`kad radi ovako, sat košta oko ${numHr(r.watts / 1000 * price * 100, 1)} centi`);
+        return `${r.dev.name} ${bits.join(', ')}.`;
+      }
+      const ranked = m.filter(r => r.month != null).sort((a, b) => b.month - a.month);
+      if (ranked.length) return `Ovaj mjesec najviše troši ${ranked[0].dev.name}: ${numHr(ranked[0].month, 1)} kWh, oko ${eurs(ranked[0].month * price).replace('€', 'eura')}. Ostalo je na kartici.`;
+      const live = m.filter(r => r.watts != null).sort((a, b) => b.watts - a.watts);
+      return live.length ? `Trenutno najviše troši ${live[0].dev.name}: ${Math.round(live[0].watts)} W. Mjesečnu potrošnju Tuya za te uređaje ne daje.` : 'Uređaji mjere, ali trenutno nema podataka.';
+    }, lang);
+  }
 
   // ---------- Shopping list ----------
   let shoppingCard = null;
@@ -5835,17 +6258,19 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     const g = s.source === 'gallery';
     const imageButtons = [img('Opiši', g ? 'Opiši sliku iz galerije.' : 'Opiši podijeljenu sliku.', 'scene'),
       img('Pročitaj dokument', g ? 'Pročitaj dokument sa slike.' : 'Pročitaj podijeljeni dokument.', 'document'),
-      img('Spremi garanciju', g ? 'Spremi garanciju sa slike.' : 'Spremi garanciju s podijeljene slike.', 'warranty')];
+      img('Spremi garanciju', g ? 'Spremi garanciju sa slike.' : 'Spremi garanciju s podijeljene slike.', 'warranty'),
+      img('🧾 Račun u troškove', g ? 'Spremi račun sa slike.' : 'Spremi podijeljeni račun.', 'receipt')];
     if (utilConfigured()) imageButtons.push(img('Očitaj brojilo', 'Očitaj brojilo sa slike.', 'meter'));
     if (s.kind === 'image' && s.source === 'gallery') imageButtons.push({ label: '📤 Podijeli', onClick: () => shareGalleryImage(s) });
     const buttons = s.kind === 'image' ? imageButtons
-      : s.kind === 'pdf' ? [{ label: 'Sažmi', onClick: () => sharedSummarizePdf(L()) }, img('Pročitaj dokument', 'Pročitaj podijeljeni PDF.', 'document'), img('Spremi garanciju', 'Spremi garanciju iz PDF-a.', 'warranty')]
+      : s.kind === 'pdf' ? [{ label: 'Sažmi', onClick: () => sharedSummarizePdf(L()) }, img('Pročitaj dokument', 'Pročitaj podijeljeni PDF.', 'document'), img('Spremi garanciju', 'Spremi garanciju iz PDF-a.', 'warranty'), img('🧾 Račun u troškove', 'Spremi podijeljeni račun.', 'receipt')]
       : [{ label: 'Sažmi', onClick: () => sharedAsk('Sažmi ukratko, u 3 do 5 rečenica.', '📥 Sažmi', L()) },
          { label: 'Prevedi', onClick: () => sharedAsk('Prevedi na hrvatski. Ako je već na hrvatskom, prevedi na engleski.', '📥 Prevedi', L()) },
          { label: 'Na popis', onClick: () => sharedToShopping(L()) },
          { label: 'U kalendar', onClick: () => sharedAsk('Iz ovog sadržaja napravi događaj u mom kalendaru (alat create_calendar_event). Ako nema jasnog datuma i vremena, pitaj me.', '📥 U kalendar', L()) },
          { label: 'Kao ideju', onClick: () => sharedToIdea(L()) }];
-    if (s.url && s.kind === 'text' && loadPcs().length) buttons.push({ label: '▶ Na računalu', onClick: () => smartBusy('📥 Pusti na računalu', () => pcVideo(pcPick(''), { url: s.url }), L()) });
+    if (s.url && s.kind === 'text' && loadPcs().length) buttons.push({ label: /youtu\.?be/i.test(s.url) ? '▶ Na računalu' : '🌐 Otvori na računalu', onClick: () => smartBusy('📥 Otvori na računalu', () => pcVideo(pcPick(''), { url: s.url }), L()) });
+    if (!s.url && s.kind === 'text' && s.text && loadPcs().length) buttons.push({ label: '📋 Na računalo', onClick: () => smartBusy('📥 Tekst na računalo', () => pcClipSet(pcPick(''), [s.title, s.text].filter(Boolean).join('\n')), L()) });
     if ((s.kind === 'image' || s.kind === 'pdf') && loadPcs().length) buttons.push({ label: '💻 Na računalo', onClick: () => { const f = sharedAsFile(s); if (f) renderPcSendCard(pcPick(''), { files: [f] }); } });
     utilCard(null, s.source === 'gallery' ? 'IZ GALERIJE' : 'PODIJELJENO', body, buttons, s.source === 'gallery' ? '🖼' : '📥');
     if (s.source === 'gallery') return; // the gallery flow speaks its own question
@@ -5907,6 +6332,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       }
       if (/\bocitaj|brojil|vodomjer|strujomjer/.test(x)) { runImageAction('meter', t, lang); return true; }
       if (/garanc|jamstv/.test(x)) { runImageAction('warranty', t, lang); return true; }
+      if (/\b(spremi|unesi|upisi|knjizi|dodaj)\b.*\bracun\w*|\bracun\w*\b.*\btrosk\w*/.test(x)) { runImageAction('receipt', t, lang); return true; }
       if (/procitaj|dokument|racun|podatk|posjetnic/.test(x)) { runImageAction('document', t, lang); return true; }
       if (/opis|sto je|sta je|na slici|vidis|prepoznaj/.test(x)) { runImageAction('scene', t, lang); return true; }
       // "koliko kalorija ima ovo jelo?" — a question about the picture: anything that names the
@@ -5917,6 +6343,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     }
     if (s.kind === 'pdf') {
       if (/garanc|jamstv/.test(x)) { handleCameraRequest(t, lang, { mode: 'warranty', base64: s.base64, mime: s.mime }); return true; }
+      if (/\b(spremi|unesi|upisi|knjizi|dodaj)\b.*\bracun\w*|\bracun\w*\b.*\btrosk\w*/.test(x)) { handleCameraRequest(t, lang, { mode: 'receipt', base64: s.base64, mime: s.mime }); return true; }
       if (s.kind === 'pdf' && /sazm|sazet/.test(x)) { sharedSummarizePdf(lang); return true; }
       if (/procitaj|dokument|racun|podatk/.test(x)) { handleCameraRequest(t, lang, { mode: 'document', base64: s.base64, mime: s.mime }); return true; }
       return false;
@@ -8435,7 +8862,12 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       const folder = /dokument/.test(x) ? 'dokumenti' : /slik|fotograf/.test(x) ? 'slike' : /preuzimanj|download/.test(x) ? 'preuzimanja' : /radn\w* povrsin|desktop/.test(x) ? 'radna površina' : /glazb/.test(x) ? 'glazba' : '';
       return { pc, a: 'browse', folder };
     }
-    if ((m = /^(?:otvori|pokreni|upali)\s+(?:mi\s+)?(.+?)\s+na\s+(?:\w+\s+){0,2}(?:racunal\w*|kompjuter\w*|pc\w*)/.exec(x))) return { pc, a: 'open', target: m[1] };
+    if ((m = /^(?:otvori|pokreni|upali)\s+(?:mi\s+)?(.+?)\s+na\s+(?:\w+\s+){0,2}(?:racunal\w*|kompjuter\w*|pc\w*)/.exec(x)) || (nameRe && (m = new RegExp(`^(?:otvori|pokreni|upali)\\s+(?:mi\\s+)?(.+?)\\s+na\\s+${nameRe.source}`).exec(x)))) {
+      let target = m[1].replace(/^(?:stranicu|web stranicu|adresu|poveznicu|link)\s+/, '');
+      if (/^(ovo|ovu stranicu|ovu poveznicu|ovaj link|poveznicu|stranicu|link)$/.test(m[1])) return { pc, a: 'open', shared: true };
+      if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/.test(target.replace(/\s+tocka\s+/g, '.')) && !/\.(exe|txt|pdf|docx?|xlsx?)$/.test(target)) target = 'https://' + target.replace(/\s+tocka\s+/g, '.');
+      return { pc, a: 'open', target };
+    }
     return null;
   }
   async function voicePc(userText, it, lang) {
@@ -8461,6 +8893,11 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       const url = sharedItem && sharedItem.url && Date.now() - (sharedItem.at || 0) < 30 * 60000 ? sharedItem.url : '';
       if (!url) { await localReply(userText, 'Nemam poveznicu za pustiti. Podijeli video s mobitela Jarvisu (Dijeli → Jarvis), pa reci "pusti ovo na računalu" ili dodirni ▶ Na računalu.', lang); return; }
       it = { ...it, url };
+    }
+    if (it.a === 'open' && it.shared) {
+      const url = sharedItem && sharedItem.url && Date.now() - (sharedItem.at || 0) < 30 * 60000 ? sharedItem.url : '';
+      if (!url) { await localReply(userText, 'Nemam poveznicu. Podijeli stranicu s mobitela Jarvisu (Dijeli → Jarvis), pa reci "otvori ovo na računalu".', lang); return; }
+      it = { ...it, target: url };
     }
     if (it.a === 'browse') { addMessage('user', userText); pcBrowse(pc, it.folder); await localReply(userText, `Otvaram datoteke s računala ${pc.name}.`, lang, true); return; }
     if (it.a === 'remote') { await localReply(userText, pcRemote(pc), lang); return; }
@@ -8514,6 +8951,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       }
     }
     if (d.kind === 'file') {
+      if (d.player === 'mpc-hc') { rememberFilm(pc); setTimeout(() => filmDo(pc, { act: 'status' }, true).catch(() => {}), 4000); }
       const more = d.others && d.others.length ? ` Našao sam još: ${d.others.slice(0, 3).join(', ')}${d.total > 4 ? ' i druge' : ''} — reci puni naziv ako si mislio na neki drugi.` : '';
       return `Puštam ${d.playing.replace(/\.[^.]+$/, '')} na računalu ${pc.name}${PLAYERS[d.player] ? ` u ${PLAYERS[d.player]}-u` : ''}.${note}${more}`;
     }
@@ -8869,6 +9307,14 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (smart) { voiceSmart(t, smart, lang); return; }
     const clima = matchClimaIntent(t);
     if (clima) { voiceClima(t, clima, lang); return; }
+    const energy = matchEnergyIntent(t);
+    if (energy) { voiceEnergy(t, energy, lang); return; }
+    const shopShare = matchShopShareIntent(t);
+    if (shopShare) { voiceShopShare(t, shopShare, lang); return; }
+    const film = matchFilmIntent(t);
+    if (film) { voiceFilm(t, film, lang); return; }
+    const clip = matchClipIntent(t);
+    if (clip) { voiceClip(t, clip, lang); return; }
     const pcIt = matchPcIntent(t);
     if (pcIt) { voicePc(t, pcIt, lang); return; }
     if (isImportContactsIntent(t)) { voiceImportContacts(t, lang); return; }
@@ -8901,6 +9347,11 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (protocol) { runProtocol(protocol, lang); return; }
     const call = matchCallIntent(t);
     if (call) { placeCall(t, call.phone, call.label, lang, null, { immediate: true }); return; }
+    if (isReceiptIntent(t)) {
+      if (sharedFresh() && (sharedItem.kind === 'image' || sharedItem.kind === 'pdf')) handleCameraRequest(t, lang, { mode: 'receipt', base64: sharedItem.base64, mime: sharedItem.mime });
+      else handleCameraRequest(t, lang, { mode: 'receipt' });
+      return;
+    }
     if (isDocumentIntent(t)) { handleCameraRequest(t, lang, { mode: 'document' }); return; }
     if (isCameraIntent(t)) { handleCameraRequest(t, lang); return; }
     if (sharedFresh() && handleSharedVoice(t, lang, firstAfterPick ? 'first' : 'named')) return;
@@ -9517,6 +9968,15 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
         case 'climate_status':
           try { return await toolClima(toolUse.name, toolUse.input || {}); }
           catch (e) { return 'Error: ' + e.message; }
+        case 'smart_home_energy':
+          try {
+            if (!tuyaConfigured()) return 'Smart Life is not set up.';
+            let devs = tuyaDevices(); if (!devs.length) devs = await tuyaRefresh();
+            const dn = String((toolUse.input || {}).device || '').trim(), f = dn ? tuyaFind(dn) : null;
+            if (dn && !(f && f.device)) return `No device called "${dn}".`;
+            const { res, price } = await energyReport(f ? [f.device] : devs);
+            return `Price ${price.toFixed(4)} €/kWh. ` + res.map(r => r.error ? `${r.dev.name}: unavailable` : !r.measures ? `${r.dev.name}: does not measure power (needs an energy-monitoring plug)` : `${r.dev.name}: now ${r.watts == null ? '?' : Math.round(r.watts) + ' W'}, today ${r.today == null ? '?' : r.today.toFixed(2) + ' kWh'}, this month ${r.month == null ? '?' : r.month.toFixed(2) + ' kWh ≈ ' + (r.month * price).toFixed(2) + ' €'}`).join('; ');
+          } catch (e) { return 'Error: ' + e.message; }
         case 'smart_home_devices':
         case 'smart_home_switch':
         case 'smart_home_timers':
@@ -10046,13 +10506,13 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
 
   async function handleCameraRequest(spokenText, lang, opts = {}) {
     if (state.recognizing || state.processing || state.speaking || state.cameraActive) return;
-    const mode = ['document', 'warranty'].includes(opts.mode) ? opts.mode : 'scene';
+    const mode = ['document', 'warranty', 'receipt'].includes(opts.mode) ? opts.mode : 'scene';
     const mime = opts.mime || 'image/jpeg';
 
     const visionAvailable = ['anthropic', 'gemini', 'openai'].some(providerActive);
     const label = (spokenText && spokenText.trim())
       ? spokenText.trim()
-      : (mode === 'warranty' ? '🧾 Garancija' : mode === 'document'
+      : (mode === 'warranty' ? '🧾 Garancija' : mode === 'receipt' ? '🧾 Račun' : mode === 'document'
           ? (isHr(lang) ? '📄 Skeniram dokument' : '📄 Scanning document')
           : (isHr(lang) ? '📷 Aktiviram kameru' : '📷 Activating camera'));
     addMessage('user', label);
@@ -10083,7 +10543,9 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
 
     state.processing = true; setState('thinking'); updateMic();
     try {
-      if (mode === 'warranty') {
+      if (mode === 'receipt') {
+        await processReceipt(base64, mime, spokenText, lang);
+      } else if (mode === 'warranty') {
         const raw = await callVisionWithFallback(base64, 'Pročitaj podatke potrebne za garanciju.', WARRANTY_SYSTEM_PROMPT, 600, mime);
         state.processing = false; setState('idle'); updateMic();
         await proposeWarranty(parseWarrantyResponse(raw), lang, spokenText || 'Spremi garanciju.');
@@ -10352,7 +10814,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     renderExpensesInSettings();
     renderUsageStats();
     renderIdeasInSettings();
-    renderCustomCmdsInSettings(); renderCodeJobsInSettings(); renderCodeSizeInSettings();
+    renderCustomCmdsInSettings(); renderCodeJobsInSettings(); renderCodeSizeInSettings(); renderShopShareInSettings();
     renderShoppingInSettings(); renderWarrantiesInSettings(); renderDatesInSettings();
     $('installAppBtn').style.display = deferredInstallPrompt ? '' : 'none';
     $('versionLabel').textContent = `Verzija ${JARVIS_VERSION}`;
@@ -10507,7 +10969,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       'jarvis_last_briefing_date', 'jarvis_protocols',
       'jarvis_continuous_conv', 'jarvis_memories', 'jarvis_memory_retention',
       'jarvis_contacts', 'jarvis_expenses', 'jarvis_usage_stats',
-      'jarvis_anthropic_effort', 'jarvis_ideas', 'jarvis_theme', 'jarvis_mode', 'jarvis_quiz_best', 'jarvis_quiz_seen', 'jarvis_quiz_voice', 'jarvis_text_speak', 'jarvis_text_open', 'jarvis_rescue_caller', 'jarvis_rescue_lines', 'jarvis_custom_cmds', 'jarvis_code_jobs', 'jarvis_code_stats', ...TUYA_STORE_KEYS,
+      'jarvis_anthropic_effort', 'jarvis_ideas', 'jarvis_theme', 'jarvis_mode', 'jarvis_quiz_best', 'jarvis_quiz_seen', 'jarvis_quiz_voice', 'jarvis_text_speak', 'jarvis_text_open', 'jarvis_rescue_caller', 'jarvis_rescue_lines', 'jarvis_custom_cmds', 'jarvis_code_jobs', 'jarvis_code_stats', 'jarvis_shop_shared', ...TUYA_STORE_KEYS,
       'jarvis_openai_key', 'jarvis_openai_model', 'jarvis_provider_enabled', 'jarvis_wa_country',
       'jarvis_shopping', 'jarvis_warranties', 'jarvis_dates', 'jarvis_last_notice_date',
       'jarvis_rezije_url', 'jarvis_rezije_node', 'jarvis_rezije_auth', 'jarvis_rezije_app_url', 'jarvis_rezije_title',
@@ -10679,6 +11141,14 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     $('contactNameInput').value = '';
     $('contactPhoneInput').value = '';
   });
+  const shopBtn = (fresh) => async () => {
+    try { const link = await shopShareOn(fresh); closeSettings(); shopShareCardRender(link); }
+    catch (e) { $('shopShareStatus').textContent = '✕ ' + e.message; }
+    renderShopShareInSettings();
+  };
+  $('shopShareOnBtn').addEventListener('click', shopBtn(false));
+  $('shopShareNewBtn').addEventListener('click', shopBtn(true));
+  $('shopShareOffBtn').addEventListener('click', async () => { await shopShareOff(); renderShopShareInSettings(); });
   $('shoppingClearDoneBtn').addEventListener('click', async () => {
     if (!loadList('jarvis_shopping').some(i => i.done)) return;
     if (await requirePassword('Ukloniti sve kupljene stavke s popisa?')) { saveList('jarvis_shopping', loadList('jarvis_shopping').filter(i => !i.done)); refreshShoppingViews(); }

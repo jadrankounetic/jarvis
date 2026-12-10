@@ -13,7 +13,7 @@ const crypto = require('crypto');
 const cp = require('child_process');
 const net = require('net');
 
-const VERSION = 4; // 4: točna glasnoća u postocima, izbor playera za video; 3: 3: videozapisi (datoteke, YouTube, poveznice s mobitela) preko cijelog ekrana; 2: 2: prave mape iz registra (OneDrive na Windowsu 11), oštra slika ekrana uz povećanje prikaza, disk bez wmic
+const VERSION = 5; // 5: daljinski za film (MPC-HC), međuspremnik; 4: 4: točna glasnoća u postocima, izbor playera za video; 3: 3: videozapisi (datoteke, YouTube, poveznice s mobitela) preko cijelog ekrana; 2: 2: prave mape iz registra (OneDrive na Windowsu 11), oštra slika ekrana uz povećanje prikaza, disk bez wmic
 let IS_WIN = process.platform === 'win32';
 const DIR = process.pkg ? path.dirname(process.execPath) : __dirname;
 const CFG_FILE = path.join(DIR, 'jarvis-pc.json');
@@ -169,6 +169,9 @@ let execOut = function (file, args, timeoutMs) {
   });
 };
 // PowerShell script as -EncodedCommand (UTF-16LE base64): no quoting problems, works from PowerShell 2 (Windows 7) on.
+function psSta(script, timeoutMs) { // clipboard needs a single-threaded PowerShell (also on Windows 7's PowerShell 2)
+  return execOut('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], timeoutMs || 30000);
+}
 function ps(script, timeoutMs) {
   return execOut('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], timeoutMs || 30000);
 }
@@ -352,10 +355,92 @@ async function playVideo(a) {
   else {
     const exe = programs()[want];
     if (!exe) throw new Error('na računalu nije instaliran player "' + (a.player || cfg.videoPlayer) + '"');
-    const args = { vlc: ['--fullscreen', '--play-and-exit', f.path], 'mpc-hc': [f.path, '/fullscreen', '/play'], 'windows media player': ['/fullscreen', f.path] }[want] || [f.path];
+    if (want === 'mpc-hc') await mpcPrepare(exe);
+    const args = { vlc: ['--fullscreen', '--play-and-exit', f.path], 'mpc-hc': [f.path, '/fullscreen', '/play', '/webport', String(MPC_PORT)], 'windows media player': ['/fullscreen', f.path] }[want] || [f.path];
     await exec(exe, args); player = want;
   }
   return { kind: 'file', playing: f.name, path: f.path, player: player, others: hits.slice(1, 6).map(function (h) { return h.name; }), total: hits.length };
+}
+// ---------- film remote: MPC-HC's own web interface, only on this computer (127.0.0.1) ----------
+const MPC_PORT = 13579;
+const MPC = { playpause: 889, play: 887, pause: 888, stop: 890, fullscreen: 830, volup: 907, voldown: 908, mute: 909,
+  subs: 956, subnext: 954, audionext: 952, nextfile: 920, prevfile: 919, close: 816 };
+let mpcGet = function (p) {
+  return new Promise(function (resolve, reject) {
+    const req = http.request({ host: '127.0.0.1', port: MPC_PORT, path: p, method: 'GET' }, function (res) {
+      const chunks = []; res.on('data', function (c) { chunks.push(c); }); res.on('end', function () { resolve(Buffer.concat(chunks).toString('utf8')); });
+    });
+    req.setTimeout(6000, function () { req.destroy(new Error('timeout')); });
+    req.on('error', reject); req.end();
+  });
+};
+// Before MPC-HC starts: web interface on, but only for this computer. MPC-HC rewrites its settings when it
+// closes, so this is only done while it is not running (the /webport switch covers the rest).
+async function mpcPrepare(exe) {
+  if (!IS_WIN) return;
+  try {
+    const t = await execOut('tasklist.exe', ['/FI', 'IMAGENAME eq ' + path.basename(exe), '/NH'], 8000);
+    if (new RegExp(path.basename(exe).replace('.', '\\.'), 'i').test(String(t || ''))) return;
+    const ini = exe.replace(/\.exe$/i, '.ini');
+    if (fs.existsSync(ini)) {
+      let txt = fs.readFileSync(ini, 'utf8');
+      ['EnableWebServer=1', 'WebServerLocalhostOnly=1', 'WebServerPort=' + MPC_PORT].forEach(function (kv) {
+        const k = kv.split('=')[0], re = new RegExp('^' + k + '=.*$', 'm');
+        txt = re.test(txt) ? txt.replace(re, kv) : txt.replace(/^\[Settings\]\s*$/m, '[Settings]\r\n' + kv);
+      });
+      fs.writeFileSync(ini, txt);
+    }
+    const key = 'HKCU\\Software\\MPC-HC\\MPC-HC\\Settings';
+    await execOut('reg.exe', ['add', key, '/v', 'EnableWebServer', '/t', 'REG_DWORD', '/d', '1', '/f'], 8000);
+    await execOut('reg.exe', ['add', key, '/v', 'WebServerLocalhostOnly', '/t', 'REG_DWORD', '/d', '1', '/f'], 8000);
+    await execOut('reg.exe', ['add', key, '/v', 'WebServerPort', '/t', 'REG_DWORD', '/d', String(MPC_PORT), '/f'], 8000);
+  } catch (e) { log('  MPC-HC postavke: ' + e.message); }
+}
+async function mpcState() {
+  let html;
+  try { html = await mpcGet('/variables.html'); }
+  catch (e) { throw new Error('MPC-HC nije pokrenut (ili mu je isključen web pristup) — pusti film preko Jarvisa'); }
+  const v = function (id) { const m = new RegExp('<p id="' + id + '">([\\s\\S]*?)</p>').exec(html); return m ? m[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim() : ''; };
+  const st = Number(v('state'));
+  return { file: v('file'), state: st === 2 ? 'playing' : st === 1 ? 'paused' : st === 0 ? 'stopped' : 'none',
+    position: Math.round(Number(v('position')) / 1000) || 0, duration: Math.round(Number(v('duration')) / 1000) || 0,
+    volume: Number(v('volumelevel')) || 0, muted: v('muted') === '1', subtitles: v('subtitletrack'), audio: v('audiotrack') };
+}
+const hms = function (t) { t = Math.max(0, Math.round(t)); return Math.floor(t / 3600) + ':' + ('0' + Math.floor(t / 60) % 60).slice(-2) + ':' + ('0' + t % 60).slice(-2); };
+async function filmControl(a) {
+  const act = String(a.action || 'status');
+  if (act === 'status') return mpcState();
+  const before = await mpcState();
+  if (act === 'seek' || act === 'goto') {
+    if (!before.duration) throw new Error('u MPC-HC-u nije otvoren film');
+    const to = act === 'goto' ? Number(a.position) : before.position + Number(a.seconds);
+    if (!isFinite(to)) throw new Error('za koliko premotati?');
+    await mpcGet('/command.html?wm_command=-1&position=' + encodeURIComponent(hms(Math.min(Math.max(0, to), before.duration - 1))));
+  } else if (act === 'volume') {
+    await mpcGet('/command.html?wm_command=-2&volume=' + Math.max(0, Math.min(100, Math.round(Number(a.level) || 0))));
+  } else if (MPC[act]) {
+    await mpcGet('/command.html?wm_command=' + MPC[act]);
+    if (act === 'close') return { state: 'closed' };
+  } else throw new Error('nepoznata radnja ' + act);
+  await new Promise(function (r) { setTimeout(r, 300); });
+  return mpcState();
+}
+// ---------- clipboard (text only) ----------
+async function clipboard(a) {
+  if (!IS_WIN) throw new Error('međuspremnik radi samo na Windowsu');
+  if (a.action === 'set') {
+    const text = String(a.text || '');
+    if (!text) throw new Error('nema teksta za međuspremnik');
+    if (text.length > 100000) throw new Error('tekst je predug');
+    const b64 = Buffer.from(text, 'utf8').toString('base64');
+    await psSta('Add-Type -AssemblyName System.Windows.Forms\r\n[System.Windows.Forms.Clipboard]::SetText([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\'' + b64 + '\')))\r\nWrite-Output OK', 20000);
+    return { set: text.length };
+  }
+  const out = await psSta('Add-Type -AssemblyName System.Windows.Forms\r\n$t = [System.Windows.Forms.Clipboard]::GetText()\r\nWrite-Output (\'B64=\' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$t)))', 20000);
+  const m = /B64=([A-Za-z0-9+/=]*)/.exec(String(out || ''));
+  if (!m) throw new Error('međuspremnik nije moguće pročitati');
+  const text = Buffer.from(m[1], 'base64').toString('utf8');
+  return { text: text.slice(0, 20000), length: text.length };
 }
 const AUDIO = /\.(mp3|wma|wav|flac|m4a|aac|ogg)$/i;
 async function playMusic(what) {
@@ -467,6 +552,8 @@ async function run(cfg, c) {
     case 'open': return open(a.target);
     case 'music': return playMusic(a.what);
     case 'video': return playVideo(a);
+    case 'film': return filmControl(a);
+    case 'clipboard': return clipboard(a);
     case 'programs': return { programs: Object.keys(programs()), folders: knownFolders().map(function (f) { return f.name; }) };
     case 'list': return list(a.folder);
     case 'find': return find(a.name);
@@ -566,4 +653,4 @@ async function main() {
 if (require.main === module) main().catch(function (e) { log('greška: ' + (e && e.stack || e)); if (!HIDDEN) setTimeout(function () {}, 10000); });
 module.exports = { ytFirst: ytFirst, run: run, tick: tick, list: list, find: find, open: open, playMusic: playMusic, status: status, knownFolders: knownFolders, insideRoots: insideRoots,
   claim: claim, loadCfg: loadCfg, saveCfg: saveCfg, parseShellFolders: parseShellFolders, initShellFolders: initShellFolders,
-  _set: function (o) { if (o.exec) exec = o.exec; if (o.execOut) execOut = o.execOut; if (o.webGet) webGet = o.webGet; if (o.win !== undefined) IS_WIN = o.win; }, _stop: function () { stopped = true; }, VERSION: VERSION };
+  _set: function (o) { if (o.exec) exec = o.exec; if (o.execOut) execOut = o.execOut; if (o.webGet) webGet = o.webGet; if (o.mpcGet) mpcGet = o.mpcGet; if (o.win !== undefined) IS_WIN = o.win; }, _stop: function () { stopped = true; }, VERSION: VERSION };

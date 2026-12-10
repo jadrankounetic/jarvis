@@ -3,13 +3,15 @@
 // 2) Raspored: pamti timere (KV) i izvršava ih svake minute (Cron) — i kad je Jarvis zatvoren.
 // 3) hOn (Haier klima): prijava tvojim hOn računom i slanje naredbi klimi.
 // 4) Računala: program "Jarvis PC" na računalu preuzima naredbe i datoteke (/agent/*).
+// 6) Zajednički popis za kupovinu: Jarvis ga usklađuje (/jarvis/shop), a mala stranica shop.html s tajnom
+//    poveznicom smije samo čitati i mijenjati taj popis (/shop?t=…) — ništa drugo.
 // 5) Izmjena koda: pokreće GitHub provjeru izmjene, odobrava je, odbija ili vraća prethodnu verziju (/jarvis/code/*).
 // Potrebno na Cloudflareu: KV veza JARVIS_KV, tajne TUYA_ID, TUYA_SECRET, HON_EMAIL, HON_PASSWORD, Cron "* * * * *".
 // Za izmjenu koda još: tajne GITHUB_TOKEN (fine-grained, samo Jarvisov repozitorij) i GITHUB_REPO ("vlasnik/repozitorij").
 const ALLOWED_ORIGINS = ['https://<korisnik>.github.io'];
 const TUYA_HOST = /^https:\/\/openapi(-[a-z]+)?\.tuya(eu|us|cn|in)\.com$/;
 const PASS = ['client_id', 'sign', 't', 'sign_method', 'access_token', 'nonce', 'content-type'];
-const VERSION = 6; // 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
+const VERSION = 7; // 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
 const MAX_FILE = 20 * 1024 * 1024; // KV value limit is 25 MiB
 
 // hOn (kao službena aplikacija; prema otvorenom projektu pyhOn)
@@ -45,6 +47,10 @@ export default {
     };
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     const url = new URL(request.url);
+    if (url.pathname === '/shop') {
+      try { return json({ success: true, result: await shopPublic(request, env, url) }, 200, cors); }
+      catch (e) { return json({ success: false, msg: String(e && e.message || e) }, e.status || 200, cors); }
+    }
     if (url.pathname.startsWith('/jarvis/')) {
       const raw = ['GET', 'HEAD'].includes(request.method) ? new Uint8Array(0) : new Uint8Array(await request.arrayBuffer());
       try {
@@ -85,7 +91,7 @@ async function checkJarvis(request, env, url, body) {
 async function jarvisRoute(method, url, body, env) {
   const p = url.pathname;
   if (p === '/jarvis/ping') {
-    return { success: true, result: { version: VERSION, kv: !!env.JARVIS_KV, tuya: !!(env.TUYA_ID && env.TUYA_SECRET), hon: !!(env.HON_EMAIL && env.HON_PASSWORD), code: !!(env.GITHUB_TOKEN && env.GITHUB_REPO),
+    return { success: true, result: { version: VERSION, kv: !!env.JARVIS_KV, tuya: !!(env.TUYA_ID && env.TUYA_SECRET), hon: !!(env.HON_EMAIL && env.HON_PASSWORD), shop: !!env.JARVIS_KV, code: !!(env.GITHUB_TOKEN && env.GITHUB_REPO),
       cron: env.JARVIS_KV ? Number(await env.JARVIS_KV.get('cron_at')) || 0 : 0 } };
   }
   if (p === '/jarvis/timers') {
@@ -104,6 +110,7 @@ async function jarvisRoute(method, url, body, env) {
       return { success: true, result: true };
     }
   }
+  if (p.startsWith('/jarvis/shop')) return { success: true, result: await shopJarvis(method, url, body, env) };
   if (p.startsWith('/jarvis/code/')) return { success: true, result: await codeRoute(method, url, body, env) };
   if (p.startsWith('/jarvis/pc')) return { success: true, result: await pcRoute(method, url, body, env) };
   if (p === '/jarvis/hon/devices') return { success: true, result: await honDevices(env, url.searchParams.get('refresh') === '1') };
@@ -579,4 +586,66 @@ async function codeRoute(method, url, body, env) {
     return out;
   }
   throw new Error('nepoznata putanja /jarvis/code/' + p);
+}
+
+// ---------- Zajednički popis za kupovinu ----------
+// Items: { id, text, done, u (last change, ms), del (deleted) }. Two copies are merged item by item: the newer
+// change wins, deletions are kept for 30 days so they do not come back.
+const SHOP_MAX = 300;
+function shopClean(list) {
+  return (Array.isArray(list) ? list : []).filter(i => i && typeof i.id === 'string' && i.id.length <= 60).slice(0, SHOP_MAX * 2)
+    .map(i => ({ id: i.id, text: String(i.text || '').slice(0, 120), done: !!i.done, u: Number(i.u) || 0, ...(i.del ? { del: true } : {}) }));
+}
+function shopMerge(a, b) {
+  const m = new Map();
+  for (const i of [...shopClean(a), ...shopClean(b)]) { const x = m.get(i.id); if (!x || i.u > x.u) m.set(i.id, i); }
+  const cut = Date.now() - 30 * 86400000;
+  return [...m.values()].filter(i => !(i.del && i.u < cut)).slice(-SHOP_MAX * 2);
+}
+async function shopLoad(env) { return kvGet(env, 'shop', []); }
+async function shopJarvis(method, url, body, env) {
+  needKv(env);
+  const p = url.pathname;
+  if (p === '/jarvis/shop/sync' && method === 'POST') {
+    const merged = shopMerge(await shopLoad(env), (body || {}).items);
+    await env.JARVIS_KV.put('shop', JSON.stringify(merged));
+    return { items: merged, shared: !!(await kvGet(env, 'shop_token', null)) };
+  }
+  if (p === '/jarvis/shop/token' && method === 'POST') { // a new secret link; the old one stops working
+    const t = b64url(crypto.getRandomValues(new Uint8Array(24)));
+    await env.JARVIS_KV.put('shop_token', JSON.stringify(t));
+    return { token: t };
+  }
+  if (p === '/jarvis/shop/token' && method === 'DELETE') { await env.JARVIS_KV.delete('shop_token'); return { token: null }; }
+  if (p === '/jarvis/shop/token' && method === 'GET') return { token: await kvGet(env, 'shop_token', null) };
+  throw new Error('nepoznata putanja ' + p);
+}
+async function shopPublic(request, env, url) {
+  needKv(env);
+  const t = url.searchParams.get('t') || '';
+  const real = await kvGet(env, 'shop_token', null);
+  if (!real || !/^[\w-]{20,64}$/.test(t) || t !== real) { const e = new Error('Poveznica više ne vrijedi — zatraži novu.'); e.status = 403; throw e; }
+  let list = await shopLoad(env);
+  if (request.method === 'POST') {
+    const b = await request.json().catch(() => ({}));
+    const now = Date.now();
+    if (b.op === 'add') {
+      const text = String(b.text || '').trim().slice(0, 120);
+      if (!text) throw new Error('prazna stavka');
+      const same = list.find(i => !i.del && i.text.toLowerCase() === text.toLowerCase());
+      if (same) { same.done = false; same.u = now; }
+      else {
+        if (list.filter(i => !i.del).length >= SHOP_MAX) throw new Error('popis je pun');
+        list.push({ id: 'shop_' + now + '_' + b64url(crypto.getRandomValues(new Uint8Array(3))), text, done: false, u: now });
+      }
+    } else if (b.op === 'toggle' || b.op === 'remove') {
+      const i = list.find(x => x.id === b.id && !x.del);
+      if (!i) throw new Error('nema te stavke');
+      if (b.op === 'toggle') i.done = b.done === undefined ? !i.done : !!b.done; else { i.del = true; i.text = ''; }
+      i.u = now;
+    } else throw new Error('nepoznata radnja');
+    list = shopMerge(list, []);
+    await env.JARVIS_KV.put('shop', JSON.stringify(list));
+  }
+  return { items: list.filter(i => !i.del).map(i => ({ id: i.id, text: i.text, done: i.done })) };
 }

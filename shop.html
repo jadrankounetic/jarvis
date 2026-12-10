@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="hr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000308">
+<meta name="robots" content="noindex">
+<title>Popis za kupovinu</title>
+<style>
+  :root { --bg: #000308; --panel: #07101b; --fg: #e8eef5; --dim: #8a97a8; --gold: #ffb547; --cyan: #4dd6ff; --red: #ff4d6d; --line: #1c2633; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 17px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 18px 16px calc(24px + env(safe-area-inset-bottom)); }
+  h1 { font-size: 19px; letter-spacing: .08em; color: var(--gold); margin: 4px 0 14px; font-weight: 600; text-transform: uppercase; }
+  form { display: flex; gap: 8px; margin-bottom: 14px; }
+  input { flex: 1; min-width: 0; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; padding: 12px; font: inherit; }
+  input:focus { outline: none; border-color: var(--cyan); }
+  button { background: transparent; color: var(--cyan); border: 1px solid var(--cyan); border-radius: 10px; padding: 0 16px; font: inherit; cursor: pointer; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); padding: 4px 0; }
+  li .t { flex: 1; padding: 10px 0; cursor: pointer; user-select: none; }
+  li.done .t { color: var(--dim); text-decoration: line-through; }
+  li .box { width: 22px; height: 22px; border: 2px solid var(--cyan); border-radius: 6px; display: inline-grid; place-items: center; flex: none; cursor: pointer; }
+  li.done .box { border-color: var(--dim); background: var(--dim); color: var(--bg); }
+  li .x { border: none; color: var(--dim); font-size: 20px; padding: 6px 8px; }
+  .empty, #msg { color: var(--dim); margin: 14px 0; }
+  #msg.err { color: var(--red); }
+  h2 { font-size: 13px; letter-spacing: .1em; color: var(--dim); font-weight: 500; text-transform: uppercase; margin: 22px 0 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🛒 Popis za kupovinu</h1>
+  <form id="add" autocomplete="off">
+    <input id="text" maxlength="120" placeholder="Dodaj… (npr. mlijeko)" enterkeyhint="done" aria-label="Nova stavka">
+    <button type="submit">Dodaj</button>
+  </form>
+  <ul id="open"></ul>
+  <h2 id="doneTitle" hidden>Kupljeno</h2>
+  <ul id="done"></ul>
+  <div id="msg"></div>
+</main>
+<script>
+(() => {
+  // The secret link carries the address of the user's proxy and a token that allows only this list.
+  const KEY = 'jarvis_shop_link';
+  let params = new URLSearchParams(location.hash.slice(1));
+  if (params.get('t')) { try { localStorage.setItem(KEY, location.hash.slice(1)); } catch {} }
+  else { try { params = new URLSearchParams(localStorage.getItem(KEY) || ''); } catch {} }
+  const proxy = (params.get('p') || '').replace(/\/+$/, ''), token = params.get('t') || '';
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  let items = [], busy = false;
+  function say(text, err) { $('msg').className = err ? 'err' : ''; $('msg').textContent = text || ''; }
+  async function call(body) {
+    if (!/^https:\/\//.test(proxy) || !token) throw new Error('Poveznica nije potpuna — otvori je ponovno iz poruke.');
+    const r = await fetch(proxy + '/shop?t=' + encodeURIComponent(token), body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+    const j = await r.json().catch(() => null);
+    if (!j || !j.success) throw new Error((j && j.msg) || 'Popis trenutno nije dostupan.');
+    return j.result.items;
+  }
+  function render() {
+    const row = i => `<li class="${i.done ? 'done' : ''}" data-id="${esc(i.id)}"><span class="box" role="checkbox" aria-checked="${i.done}">${i.done ? '✓' : ''}</span><span class="t">${esc(i.text)}</span><button class="x" type="button" aria-label="Ukloni">×</button></li>`;
+    const open = items.filter(i => !i.done), done = items.filter(i => i.done);
+    $('open').innerHTML = open.length ? open.map(row).join('') : '<li class="empty">Popis je prazan.</li>';
+    $('done').innerHTML = done.map(row).join('');
+    $('doneTitle').hidden = !done.length;
+  }
+  async function run(body) {
+    if (busy && !body) return;
+    busy = true;
+    try { items = await call(body); render(); say(''); }
+    catch (e) { say(e.message, true); }
+    finally { busy = false; }
+  }
+  $('add').addEventListener('submit', e => {
+    e.preventDefault();
+    const t = $('text').value.trim(); if (!t) return;
+    $('text').value = '';
+    run({ op: 'add', text: t });
+  });
+  document.addEventListener('click', e => {
+    const li = e.target.closest('li[data-id]'); if (!li) return;
+    const id = li.dataset.id, it = items.find(i => i.id === id); if (!it) return;
+    if (e.target.closest('.x')) { if (confirm(`Ukloniti "${it.text}" s popisa?`)) run({ op: 'remove', id }); return; }
+    it.done = !it.done; render();
+    run({ op: 'toggle', id, done: it.done });
+  });
+  run();
+  setInterval(() => { if (document.visibilityState === 'visible') run(); }, 10000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') run(); });
+})();
+</script>
+</body>
+</html>

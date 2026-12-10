@@ -37,7 +37,7 @@ const fmt = n => n.toLocaleString('hr-HR');
 (async () => {
   await sleep(300);
   const app = lines('index.html');
-  const total = ['index.html', 'proxy/jarvis-posrednik.js', 'pc/jarvis-pc.js', 'sw.js', 'rollback.html'].reduce((a, f) => a + lines(f), 0);
+  const total = ['index.html', 'proxy/jarvis-posrednik.js', 'pc/jarvis-pc.js', 'sw.js', 'rollback.html', 'shop.html'].reduce((a, f) => a + lines(f), 0);
   await type('koliko linija koda imaš?');
   await waitFor(() => lastA().startsWith('Cijeli sustav'), 'reply');
   pass(lastA().startsWith(`Cijeli sustav ima ${fmt(total)} linija koda. Sama aplikacija ima ${fmt(app)} linija; od verzije 8.4 narasla je s ${fmt(5238)} linija`), 'Odgovor: cijeli sustav i aplikacija, rast od prve zapamćene verzije');
@@ -45,7 +45,7 @@ const fmt = n => n.toLocaleString('hr-HR');
   const card = [...d.querySelectorAll('.card-util')].pop();
   pass(card.textContent.includes('VELIČINA KODA') && card.textContent.includes('Posrednik (Cloudflare)') && card.textContent.includes('Jarvis PC (računala)') && card.textContent.includes(fmt(total) + ' linija'),
     'Kartica: dijelovi sustava i ukupno');
-  pass(card.textContent.includes('v' + ver) && card.textContent.includes('v14.2') && card.textContent.includes(`(+${fmt(app - 10895)})`), 'Kartica: zadnje verzije s porastom');
+  pass(card.textContent.includes('v' + ver) && card.textContent.includes('v14.3') && card.textContent.includes(`(+${fmt(app - 10903)})`), 'Kartica: zadnje verzije s porastom');
   pass(JSON.parse(w.localStorage.getItem('jarvis_code_stats'))[ver] === app, 'Nova verzija zapamćena na uređaju');
   for (const q of ['kolika je veličina tvog koda', 'statistika koda', 'koliko linija ima jarvis']) {
     const n = d.querySelectorAll('.card-util').length;
