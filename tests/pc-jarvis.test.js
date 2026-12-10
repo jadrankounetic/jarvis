@@ -33,6 +33,7 @@ function fakeAgent(c) {
     if (c.pc === 'Staro') return { ok: false, error: 'nepoznata naredba video' }; // old Jarvis PC 2
     if (a.url) return { ok: true, data: { kind: 'url', playing: a.url } };
     if (a.youtube) return { ok: true, data: { kind: 'youtube', playing: 'Sarma — recept', id: 'abcdefghijk' } };
+    if (c.pc === 'Radno' && a.player === 'mpc-hc') return { ok: false, error: 'na računalu nije instaliran player "mpc-hc"' };
     return { ok: true, data: { kind: 'file', playing: 'Avatar 2009.mkv', player: a.player || 'default', others: ['Avatar 2.mp4'], total: 2 } };
   }
   if (c.type === 'open') return a.target === 'nesto cudno' ? { ok: false, error: 'ne znam otvoriti "nesto cudno"' } : { ok: true, data: { opened: a.target, kind: 'program' } };
@@ -189,7 +190,7 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   await sleep(3800);
   console.log('--- 1. Dodavanje računala ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 14.2', 'Verzija 14.2');
+  pass($('versionLabel').textContent === 'Verzija 14.3', 'Verzija 14.3');
   pass($('pcList').textContent.includes('Još nema povezanih računala'), 'Postavke: još nema računala');
   $('pcNameInput').value = 'Staro'; click($('addPcBtn'));
   await waitFor(() => $('pcStatus').textContent.includes('ABCD-EF23'), 'pair');
@@ -324,13 +325,13 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   // ---- video (v14.1) ----
   { const l = JSON.parse(w.localStorage.getItem('jarvis_pcs')); l.push({ name: 'NUC' }); w.localStorage.setItem('jarvis_pcs', JSON.stringify(l)); pcs.add('NUC'); }
   await say('pusti film avatar na NUC-u');
-  pass(lastCmd2().pc === 'NUC' && lastCmd2().type === 'video' && lastCmd2().args.what === 'avatar' && lastCmd2().args.player === 'default' && lastSpeak().startsWith('Puštam Avatar 2009 na računalu NUC.') && lastSpeak().includes('Avatar 2.mp4'),
-    '"pusti film avatar na NUC-u": računalo po imenu, zadani player, spominje i druge pogotke');
+  pass(lastCmd2().pc === 'NUC' && lastCmd2().type === 'video' && lastCmd2().args.what === 'avatar' && lastCmd2().args.player === 'mpc-hc' && lastSpeak().startsWith('Puštam Avatar 2009 na računalu NUC u MPC-HC-u.') && lastSpeak().includes('Avatar 2.mp4'),
+    '"pusti film avatar na NUC-u": računalo po imenu, zadano MPC-HC, spominje i druge pogotke');
   await say('pusti film avatar u VLC-u na NUC-u');
   pass(lastCmd2().args.what === 'avatar' && lastCmd2().args.player === 'vlc' && lastSpeak().startsWith('Puštam Avatar 2009 na računalu NUC u VLC-u.'), '"… u VLC-u": player za taj put');
-  { const l = JSON.parse(w.localStorage.getItem('jarvis_pcs')); l.find(p => p.name === 'NUC').player = 'mpc-hc'; w.localStorage.setItem('jarvis_pcs', JSON.stringify(l)); }
+  { const l = JSON.parse(w.localStorage.getItem('jarvis_pcs')); l.find(p => p.name === 'NUC').player = 'potplayer'; w.localStorage.setItem('jarvis_pcs', JSON.stringify(l)); }
   await say('pusti video avatar na NUC-u');
-  pass(lastCmd2().args.player === 'mpc-hc', 'Player odabran u postavkama računala');
+  pass(lastCmd2().args.player === 'potplayer', 'Player odabran u postavkama računala');
   await say('pusti video avatar na NUC-u u zadanom playeru');
   pass(lastCmd2().args.player === 'default' && lastCmd2().args.what === 'avatar', '"u zadanom playeru" nadjača postavku');
   // exact volume
@@ -353,7 +354,8 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   await say('pokreni youtube video mačke na nucu');
   pass(lastCmd2().args.youtube === true && lastCmd2().args.what === 'macke', '"pokreni youtube video mačke na nucu"');
   await say('pusti video godišnji odmor 2025 na radnom računalu');
-  pass(lastCmd2().pc === 'Radno' && lastCmd2().args.what === 'godisnji odmor 2025', 'Video na računalu nazvanom riječju "računalo"');
+  pass(lastCmd2().pc === 'Radno' && lastCmd2().args.what === 'godisnji odmor 2025' && lastCmd2().args.player === 'default' && pcCmds[pcCmds.length - 2].args.player === 'mpc-hc'
+    && lastSpeak().startsWith('Puštam Avatar 2009 na računalu Radno. MPC-HC nije instaliran'), 'Video na "radnom računalu"; bez MPC-HC-a pusti programom iz Windowsa i kaže to');
   n = pcCmds.length;
   await say('pusti ovaj video na NUC-u');
   pass(pcCmds.length === n && lastSpeak().includes('Podijeli video'), 'Bez podijeljene poveznice: objašnjava kako (ništa ne šalje)');
@@ -368,6 +370,6 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   modelPlan = null;
   click($('settingsBtn')); await sleep(80);
   const psel = [...d.querySelectorAll('.pc-player')];
-  pass(psel.length === 3 && psel[2].value === 'mpc-hc' && [...psel[0].options].map(o => o.value).join() === 'default,vlc,windows media player,mpc-hc,potplayer', 'Settings → Računala: izbor playera po računalu');
+  pass(psel.length === 3 && psel[2].value === 'potplayer' && psel[0].value === 'mpc-hc' && [...psel[0].options].map(o => o.value).join() === 'mpc-hc,vlc,windows media player,potplayer,default' && psel[0].options[0].textContent === 'MPC-HC (zadano)', 'Settings → Računala: izbor playera po računalu');
   process.exit(0);
 })().catch(e => { console.error('TEST ERROR', e); process.exit(1); });
