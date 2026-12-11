@@ -964,10 +964,11 @@
       <div class="field">
         <label>Model</label>
         <select id="anthropicModel">
-          <option value="claude-opus-5-5">Claude Opus 5.5 — najnoviji, vrhunski ($4 / $20 po 1M tokena)</option>
-          <option value="claude-sonnet-5">Claude Sonnet 5 — uravnotežen</option>
-          <option value="claude-haiku-4-5-20251001">Claude Haiku 4.5 — najbrži i najjeftiniji ($1 / $5)</option>
-          <option value="claude-fable-5-1">Claude Fable 5.1 — najjači, najskuplji</option>
+          <option value="claude-haiku-5-5">Claude Haiku 5.5 — najjeftiniji, za svakodnevno ($0,10 / $0,50 po 1M tokena)</option>
+          <option value="claude-sonnet-5-5">Claude Sonnet 5.5 — uravnotežen ($2 / $10)</option>
+          <option value="claude-opus-5-5">Claude Opus 5.5 — vrhunski ($4 / $20)</option>
+          <option value="claude-fable-5-2">Claude Fable 5.2 — najjači, najskuplji ($10 / $50)</option>
+          <option value="claude-haiku-4-5-20251001">Claude Haiku 4.5 — stariji ($1 / $5)</option>
         </select>
       </div>
       <div class="field">
@@ -977,7 +978,7 @@
           <option value="medium">Uravnoteženo</option>
           <option value="high">Temeljito — sporije i skuplje</option>
         </select>
-        <div class="field-hint">Opus 5.5, Sonnet 5 i Fable 5.1 uvijek razmišljaju prije odgovora; ovo određuje koliko. Haiku 4.5 ne razmišlja pa ga ova postavka ne mijenja.</div>
+        <div class="field-hint">Određuje koliko model razmišlja prije odgovora (razmišljanje se plaća kao izlazni tokeni). Haiku 4.5 ne razmišlja pa ga ova postavka ne mijenja. Stalni dio svakog pitanja (opis alata i upute) Jarvis šalje s predmemorijom, pa se u istom razgovoru plaća samo 5–10 % cijene.</div>
       </div>
     </div>
 
@@ -1588,7 +1589,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.0';
+  const JARVIS_VERSION = '15.1';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -2173,7 +2174,7 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
   //    prompt must not change mid-loop (both handled in runToolLoop).
   // Haiku 4.5 does not think and does not take an effort setting.
   const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
-  function anthropicThinks(model) { return !/haiku/i.test(model || ''); }
+  function anthropicThinks(model) { return !/haiku-[34]/i.test(model || ''); } // Haiku 5.5 has adjustable effort, older Haikus don't
 
   // Thinking from earlier, finished turns is dropped (only the current tool loop
   // keeps its thinking). This keeps every request valid even though the system
@@ -2213,6 +2214,11 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
       if (body.output_config && /effort|output_config/i.test(t)) {
         delete body.output_config;
         res = await send(body);
+      } else if (/cache_control/i.test(t)) { // an account or model without prompt caching: plain request
+        delete body.cache_control;
+        if (Array.isArray(body.system)) body.system = body.system.map(b => b.text).join('\n\n');
+        if (body.tools) body.tools = TOOLS;
+        res = await send(body);
       } else if (rawMessages && /thinking/i.test(t)) {
         body.messages = prepareAnthropicMessages(rawMessages, { currentTurnOnly: true });
         res = await send(body);
@@ -2221,9 +2227,29 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
     if (!res.ok) throw await httpError(res, 'Anthropic');
     const data = await res.json();
     trackUsage('anthropic', data.usage?.input_tokens, data.usage?.output_tokens);
+    const u = data.usage || {};
+    if (u.cache_read_input_tokens || u.cache_creation_input_tokens) {
+      const a = state.usageStats.anthropic;
+      a.cacheRead = (a.cacheRead || 0) + (u.cache_read_input_tokens || 0);
+      a.cacheWrite = (a.cacheWrite || 0) + (u.cache_creation_input_tokens || 0);
+      saveUsageStats();
+    }
     return data;
   }
 
+  // Prompt caching: the ~9,000 tokens that are the same in every request (tool definitions and Jarvis's
+  // instructions) are cached for 5 minutes, so the next request in a conversation (and every step of a tool
+  // loop) reads them at a tenth of the price or less. Order: tools → stable system → (date/time) → messages.
+  //   breakpoint 1: last tool · 2: stable system text · 3: automatic, on the conversation itself
+  const CACHED_TOOLS = TOOLS.map((t, i) => i === TOOLS.length - 1 ? { ...t, cache_control: { type: 'ephemeral' } } : t);
+  const DATE_MARK = '\n\nCurrent date and time';
+  function anthropicCached(system) {
+    const s = String(system || ''), i = s.lastIndexOf(DATE_MARK);
+    const stable = i > 0 ? s.slice(0, i) : s, moving = i > 0 ? s.slice(i + 2) : '';
+    const blocks = [{ type: 'text', text: stable, cache_control: { type: 'ephemeral' } }];
+    if (moving) blocks.push({ type: 'text', text: moving });
+    return { system: blocks, tools: CACHED_TOOLS, cache_control: { type: 'ephemeral' } };
+  }
   const anthropicAdapter = {
     name: 'anthropic',
     label: 'CLAUDE',
@@ -2231,8 +2257,7 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
       const body = {
         model,
         max_tokens: anthropicThinks(model) ? 8000 : 1500,
-        system,
-        tools: TOOLS,
+        ...anthropicCached(system),
         messages: prepareAnthropicMessages(messages),
       };
       if (anthropicThinks(model)) body.output_config = { effort: state.anthropicEffort || 'low' };
@@ -3066,7 +3091,9 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
   {
     const MODEL_MIGRATIONS = {
       'claude-opus-4-7': 'claude-opus-5-5',
-      'claude-sonnet-4-6': 'claude-sonnet-5',
+      'claude-sonnet-4-6': 'claude-sonnet-5-5',
+      'claude-sonnet-5': 'claude-sonnet-5-5',
+      'claude-fable-5-1': 'claude-fable-5-2',
       'gemini-3.1-pro-preview': 'gemini-3-flash-preview',
       'gemini-2.5-flash': 'gemini-3-flash-preview',
     };
@@ -3935,7 +3962,8 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
       if (!requests) return; // skip providers never used
       rows.push(`<div class="usage-row"><span class="usage-name">${name}</span><span class="usage-numbers">${requests}× ${detail || ''}</span></div>`);
     };
-    addRow('Claude', s.anthropic.requests, `${formatTokens(s.anthropic.inputTokens)} in / ${formatTokens(s.anthropic.outputTokens)} out`);
+    addRow('Claude', s.anthropic.requests, `${formatTokens(s.anthropic.inputTokens)} in / ${formatTokens(s.anthropic.outputTokens)} out`
+      + (s.anthropic.cacheRead || s.anthropic.cacheWrite ? ` · predmemorija ${formatTokens(s.anthropic.cacheRead || 0)} čitano / ${formatTokens(s.anthropic.cacheWrite || 0)} upisano` : ''));
     addRow('Gemini', s.gemini.requests, `${formatTokens(s.gemini.inputTokens)} in / ${formatTokens(s.gemini.outputTokens)} out`);
     if (s.openai) addRow('OpenAI', s.openai.requests, `${formatTokens(s.openai.inputTokens)} in / ${formatTokens(s.openai.outputTokens)} out`);
     addRow('OpenRouter', s.openrouter.requests, `${formatTokens(s.openrouter.inputTokens)} in / ${formatTokens(s.openrouter.outputTokens)} out`);
@@ -5392,7 +5420,7 @@ Rules:
   // Sizes of earlier versions come from the backups; each new version (also ones made by "promijeni svoj kod")
   // is measured once and remembered on this device.
   const CODE_STATS = 'jarvis_code_stats'; // { "<version>": lines of index.html }
-  const CODE_SIZE_SEED = '8.4:5238,8.5:5350,8.6:5544,8.7:6206,8.8:6381,8.9:6378,9.0:7084,9.1:7217,9.2:7490,10.0:7896,10.1:8074,10.2:8325,10.3:8325,10.4:8353,10.5:8358,10.6:8378,10.7:8653,10.8:8774,10.9:8864,11.0:9245,11.1:9531,11.2:9556,12.0:9816,12.1:9820,13.0:10161,13.1:10167,13.2:10192,13.3:10194,13.4:10282,13.5:10393,13.6:10404,13.7:10456,13.8:10456,13.9:10466,14.0:10737,14.1:10787,14.2:10895,14.3:10903,14.4:11373';
+  const CODE_SIZE_SEED = '8.4:5238,8.5:5350,8.6:5544,8.7:6206,8.8:6381,8.9:6378,9.0:7084,9.1:7217,9.2:7490,10.0:7896,10.1:8074,10.2:8325,10.3:8325,10.4:8353,10.5:8358,10.6:8378,10.7:8653,10.8:8774,10.9:8864,11.0:9245,11.1:9531,11.2:9556,12.0:9816,12.1:9820,13.0:10161,13.1:10167,13.2:10192,13.3:10194,13.4:10282,13.5:10393,13.6:10404,13.7:10456,13.8:10456,13.9:10466,14.0:10737,14.1:10787,14.2:10895,14.3:10903,14.4:11373,15.0:11762';
   const CODE_PARTS = [['index.html', 'Aplikacija (index.html)'], ['proxy/jarvis-posrednik.js', 'Posrednik (Cloudflare)'], ['pc/jarvis-pc.js', 'Jarvis PC (računala)'],
     ['sw.js', 'Rad bez mreže (sw.js)'], ['rollback.html', 'Vraćanje izmjena (rollback.html)'], ['shop.html', 'Zajednički popis (shop.html)']];
   const lineCount = txt => { const n = txt.split('\n').length; return txt.endsWith('\n') ? n - 1 : n; };
@@ -6776,7 +6804,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   // ---------- Settings by voice (only safe, predefined options) ----------
   const THEMES = { plava: 'Plava', zlatna: 'Zlatna', crvena: 'Crvena (Mark III)', zelena: 'Zelena' };
   const ELEVEN_VOICES = { george: ['JBFqnCBsd6RMkjVDRZzb', 'George'], daniel: ['onwK4e9ZLuTAKqWW03F9', 'Daniel'], callum: ['N2lVS1w4EtoT3dr4eOWO', 'Callum'], jessica: ['cgSgspJ2msm6clMCkdW9', 'Jessica'], adam: ['pNInz6obpgDQGcFmaJgB', 'Adam'] };
-  const CLAUDE_MODELS = { opus: ['claude-opus-5-5', 'Opus 5.5'], sonnet: ['claude-sonnet-5', 'Sonnet 5'], haiku: ['claude-haiku-4-5-20251001', 'Haiku 4.5'], fable: ['claude-fable-5-1', 'Fable 5.1'] };
+  const CLAUDE_MODELS = { opus: ['claude-opus-5-5', 'Opus 5.5'], sonnet: ['claude-sonnet-5-5', 'Sonnet 5.5'], haiku: ['claude-haiku-5-5', 'Haiku 5.5'], fable: ['claude-fable-5-2', 'Fable 5.2'] };
   const PROVIDER_NAMES = { anthropic: 'Claude', gemini: 'Gemini', openai: 'OpenAI', openrouter: 'OpenRouter' };
   function providerFromText(v) {
     v = String(v || '').toLowerCase();

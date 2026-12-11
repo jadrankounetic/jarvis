@@ -54,7 +54,7 @@ const hasThinkingBefore = (msgs) => { let last = -1; msgs.forEach((m, i) => { if
   await sleep(300);
   console.log('--- 1. Zamjena zastarjelih modela ---');
   click($('settingsBtn')); await sleep(30);
-  pass($('anthropicModel').value === 'claude-sonnet-5', 'Sonnet 4.6 → Sonnet 5');
+  pass($('anthropicModel').value === 'claude-sonnet-5-5', 'Sonnet 4.6 → Sonnet 5.5');
   pass(!$('groqModel') && !d.querySelector('.provider-tab[data-provider="groq"]') && ![...$('forcedProviderSelect').options].some(o => o.value === 'groq'), 'Groq uklonjen iz postavki');
   pass(w.localStorage.getItem('jarvis_groq_key') === null && w.localStorage.getItem('jarvis_groq_model') === null, 'Stari Groq ključ i model obrisani iz preglednika');
   pass($('anthropicEffort').value === 'low', 'Brzina razmišljanja: zadano "Brzo"');
@@ -71,7 +71,11 @@ const hasThinkingBefore = (msgs) => { let last = -1; msgs.forEach((m, i) => { if
   pass(r1.model === 'claude-opus-5-5' && r1.output_config?.effort === 'low', 'Model claude-opus-5-5 s effort "low"');
   pass(!('thinking' in r1) && !('temperature' in r1) && !('tool_choice' in r1), 'Bez polja koja Opus 5.5 odbija (thinking, temperature, tool_choice)');
   pass(r1.max_tokens >= 4096, `max_tokens ${r1.max_tokens} ostavlja mjesta za razmišljanje`);
-  pass(r2.system === r1.system, 'Sustavske upute iste tijekom cijele petlje alata');
+  pass(JSON.stringify(r2.system) === JSON.stringify(r1.system), 'Sustavske upute iste tijekom cijele petlje alata');
+  pass(r1.tools[r1.tools.length - 1].cache_control?.type === 'ephemeral' && r1.tools.slice(0, -1).every(t => !t.cache_control) && JSON.stringify(r1.tools) === JSON.stringify(r2.tools), 'Predmemorija 1: opis alata (oznaka na zadnjem alatu, isti u svakom zahtjevu)');
+  pass(Array.isArray(r1.system) && r1.system[0].cache_control?.type === 'ephemeral' && r1.system[0].text.startsWith('You are J.A.R.V.I.S.') && !r1.system[0].text.includes('Current date and time') && /^Current date and time/.test(r1.system[1].text) && !r1.system[1].cache_control,
+    'Predmemorija 2: stalne upute; datum i vrijeme odvojeno iza (ne kvare predmemoriju)');
+  pass(r1.cache_control?.type === 'ephemeral', 'Predmemorija 3: automatska, za sam razgovor');
   const echoed = r2.messages[r2.messages.length - 2];
   pass(echoed.role === 'assistant' && JSON.stringify(echoed.content) === JSON.stringify([{ type: 'thinking', thinking: '', signature: 'SIG-1' }, { type: 'tool_use', id: 'tu1', name: 'get_utility_summary', input: { periods: 2 } }]), 'Blok razmišljanja vraćen nepromijenjen uz rezultat alata');
   pass(JSON.stringify(r2.messages.slice(0, r1.messages.length)) === JSON.stringify(r1.messages), 'Kontekst se u petlji samo nadopunjuje');
@@ -87,6 +91,12 @@ const hasThinkingBefore = (msgs) => { let last = -1; msgs.forEach((m, i) => { if
     { content: [{ type: 'text', text: 'Radi i bez effort.' }], stop_reason: 'end_turn', usage: {} }];
   await say('test effort');
   pass(A[A.length - 1].output_config === undefined && lastText() === 'Radi i bez effort.', 'Ako model odbije effort — ponovni pokušaj bez njega');
+  anthropicScript = [() => res({ type: 'error', error: { type: 'invalid_request_error', message: 'cache_control: not supported' } }, 400),
+    { content: [{ type: 'text', text: 'Radi i bez predmemorije.' }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 9000 } }];
+  await say('test predmemorije');
+  const pr = A[A.length - 1];
+  pass(pr.cache_control === undefined && typeof pr.system === 'string' && !pr.tools.some(t => t.cache_control) && lastText() === 'Radi i bez predmemorije.', 'Ako API odbije predmemoriju — ponovni pokušaj bez nje');
+  pass(JSON.parse(w.localStorage.getItem('jarvis_usage_stats') || '{}').anthropic?.cacheRead >= 9000, 'Statistika bilježi tokene iz predmemorije');
   anthropicScript = [{ content: [{ type: 'thinking', thinking: '', signature: 'R' }], stop_reason: 'refusal', usage: {} }];
   await say('nešto zabranjeno');
   pass(lastText() === 'Na to ne mogu odgovoriti.', 'Odbijanje modela: Jarvis to kaže umjesto da šuti');
@@ -96,6 +106,11 @@ const hasThinkingBefore = (msgs) => { let last = -1; msgs.forEach((m, i) => { if
   anthropicScript = [{ content: [{ type: 'text', text: 'Haiku.' }], stop_reason: 'end_turn', usage: {} }];
   await say('pozdrav');
   pass(!('output_config' in A[A.length - 1]) && A[A.length - 1].max_tokens === 1500, 'Haiku: bez effort parametra');
+  await setModel('anthropic', 'claude-haiku-5-5');
+  anthropicScript = [{ content: [{ type: 'text', text: 'Haiku 5.5.' }], stop_reason: 'end_turn', usage: {} }];
+  await say('pozdrav opet');
+  const h5 = A[A.length - 1];
+  pass(h5.model === 'claude-haiku-5-5' && h5.output_config?.effort === 'low' && h5.cache_control?.type === 'ephemeral' && lastText() === 'Haiku 5.5.', 'Haiku 5.5: effort "low" i predmemorija');
 
   console.log('--- 7. Gemini 3.8 Flash ---');
   await setModel('gemini', 'gemini-3.8-flash');
