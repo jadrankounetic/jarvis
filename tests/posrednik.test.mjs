@@ -68,7 +68,7 @@ pass(r.status === 403, 'Tuđa stranica: Forbidden');
 let x = await jreq('GET', '/jarvis/ping', null, 'krivo');
 pass(x.status === 401 && /Access Secret/.test(x.j.msg), 'Krivi potpis: 401 s jasnom porukom');
 x = await jreq('GET', '/jarvis/ping');
-pass(x.j.success && x.j.result.version === 7 && x.j.result.kv && x.j.result.tuya && x.j.result.hon && x.j.result.shop && x.cors === O, 'Ping: verzija 7, KV, Tuya i hOn tajne postoje');
+pass(x.j.success && x.j.result.version === 8 && x.j.result.kv && x.j.result.tuya && x.j.result.hon && x.j.result.shop && x.cors === O, 'Ping: verzija 8, KV, Tuya i hOn tajne postoje');
 // hOn devices
 x = await jreq('GET', '/jarvis/hon/devices');
 const ac = x.j.result && x.j.result.find(d => d.type === 'AC');

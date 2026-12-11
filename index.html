@@ -1274,7 +1274,7 @@
       <input type="text" id="morningBriefingPrompt" value="Daj mi kratki jutarnji pregled: što imam u kalendaru danas i jedna zanimljiva vijest iz svijeta. Budi kratak.">
     </div>
     <div class="info-note">
-      Okine se jednom po kalendarskom danu, pri prvom otvaranju aplikacije taj dan (bilo koje doba dana).
+      Okine se jednom po kalendarskom danu, pri prvom otvaranju aplikacije taj dan (bilo koje doba dana). Prvo Jarvis sam (bez AI-ja) kaže pregled dana: vrijeme, podsjetnike, rođendane, garancije, popis i raspored — isto kao kad kažeš "dobro jutro". Zatim AI doda ono iz upita iznad (npr. vijest); prazan upit = samo pregled.
     </div>
 
     <h3>Režije</h3>
@@ -1358,6 +1358,10 @@
       Na računalo kopiraj <b>jarvis-pc.exe</b> i <b>jarvis-pc.json</b> (u istu mapu), pokreni exe i upiši kod koji ti Jarvis pokaže. Isti program radi na Windowsu 7, 10 i 11 (64-bitnom, i Home i Pro), ide preko posrednika — na ruteru ništa ne treba otvarati.
       Glasom ili tekstom: "je li računalo upaljeno", "ugasi računalo", "uspavaj / zaključaj računalo", "pojačaj zvuk na računalu", "pusti glazbu na računalu", "otvori chrome na računalu", "pokaži ekran računala", "pokaži dokumente s računala", "pošalji mi račun struja s računala", "pošalji sliku na računalo", "daljinski pristup računalu". Ako imaš dva računala, reci i ime ("ugasi staro računalo").
     </div>
+    <div class="info-note">
+      <b>Buđenje ("probudi NUC")</b>: drugo računalo koje je budno pošalje signal za buđenje (Wake-on-LAN) — oba moraju biti u istoj kućnoj mreži, a računalo koje se budi spojeno <b>kabelom</b> (preko Wi-Fija buđenje rijetko radi). MAC adresu Jarvis zapamti sam kad jednom pitaš "stanje računala NUC".
+      Na računalu koje se budi, jednom: 1) <b>BIOS/UEFI</b> (tipka F2 ili Del pri paljenju; na Intel NUC-u F2): uključi "Wake on LAN" / "Power On by PCI-E" / "Wake on LAN from S4/S5". 2) <b>Windows</b>: Upravitelj uređaja → Mrežni prilagodnici → tvoja mrežna kartica → Svojstva → <i>Upravljanje napajanjem</i>: kvačice "Dopusti ovom uređaju buđenje računala" i "Samo čarobni paket"; kartica <i>Napredno</i>: "Wake on Magic Packet" = Omogućeno. 3) Za buđenje iz <i>ugašenog</i> stanja još: Upravljačka ploča → Mogućnosti napajanja → "Odaberite što rade gumbi za uključivanje" → isključi "Brzo pokretanje". Iz stanja spavanja radi i bez toga.
+    </div>
 
     <h3>Expenses</h3>
     <div id="expensesSummary" class="usage-table"></div>
@@ -1417,6 +1421,15 @@
     <div class="info-note">
       Glasom: "Jarvis, nova ideja: …" sprema ideju s datumom. "Pročitaj moje ideje" ih izgovori. "Kopiraj sve" ih stavlja u međuspremnik, spremne za lijepljenje u razgovor u kojem se Jarvis razvija.
     </div>
+
+    <h3>Obavijesti na mobitel</h3>
+    <div class="field-hint" id="pushStatus"></div>
+    <div class="btn-row" style="margin-top:6px;">
+      <button class="btn btn-secondary" type="button" id="pushOnBtn">Uključi obavijesti</button>
+      <button class="btn btn-secondary" type="button" id="pushTestBtn" style="display:none;">Probna obavijest</button>
+      <button class="btn btn-small-danger" type="button" id="pushOffBtn" style="display:none;">Isključi</button>
+    </div>
+    <div class="info-note">Stižu i kad je Jarvis zatvoren: podsjetnici, rođendani (tjedan prije i na dan), garancije (30 i 7 dana prije isteka), pravila po vanjskoj temperaturi, greške rasporeda i tjedni izvještaj (nedjeljom u 18 h — dodir na obavijest ga otvori). Šalje ih posrednik v8. "Tjedni izvještaj" glasom pokaže zadnji.</div>
 
     <h3>Vlastite naredbe</h3>
     <div id="customCmdsList" class="reminders-list"></div>
@@ -1575,7 +1588,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '14.4';
+  const JARVIS_VERSION = '15.0';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -2006,11 +2019,11 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
     },
     {
       name: 'pc_control',
-      description: "Control the user's home Windows computers through the Jarvis PC program: status (on? CPU, memory, disk), shutdown/restart (only after the user confirms), cancel_shutdown, sleep, lock, volume, media keys, play music, open a program/folder/web address, play a video full screen (a video file on the computer, a YouTube search, or a web link), screenshot (shown as a card), find a file (shown as a card the user taps to bring the file to the phone), list a folder.",
+      description: "Control the user's home Windows computers through the Jarvis PC program: status (on? CPU, memory, disk), shutdown/restart (only after the user confirms), cancel_shutdown, sleep, lock, volume, media keys, play music, wake a sleeping computer (wake — another awake computer sends Wake-on-LAN), open a program/folder/web address, play a video full screen (a video file on the computer, a YouTube search, or a web link), screenshot (shown as a card), find a file (shown as a card the user taps to bring the file to the phone), list a folder.",
       input_schema: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['status', 'shutdown', 'restart', 'cancel_shutdown', 'sleep', 'lock', 'volume_up', 'volume_down', 'set_volume', 'get_volume', 'mute', 'play_pause', 'next_track', 'previous_track', 'play_music', 'play_video', 'open', 'screenshot', 'find_file', 'list_folder'] },
+          action: { type: 'string', enum: ['status', 'shutdown', 'restart', 'cancel_shutdown', 'sleep', 'lock', 'wake', 'volume_up', 'volume_down', 'set_volume', 'get_volume', 'mute', 'play_pause', 'next_track', 'previous_track', 'play_music', 'play_video', 'open', 'screenshot', 'find_file', 'list_folder'] },
           pc: { type: 'string', description: 'Computer name, if the user has several.' },
           target: { type: 'string', description: 'For open: program name (chrome, word, notepad…), folder (dokumenti, slike…) or https address. For play_video: words from the video file name, a YouTube search (with youtube: true) or an https link. For find_file: part of the file name. For list_folder: folder name.' },
           youtube: { type: 'boolean', description: 'play_video: search YouTube instead of the computer\'s files.' },
@@ -3446,6 +3459,7 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
   }
   function saveReminders(list) {
     try { localStorage.setItem('jarvis_reminders', JSON.stringify(list)); } catch {}
+    pushQueueSoon();
   }
   function escapeHtml(str) {
     const div = document.createElement('div');
@@ -3466,7 +3480,7 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
     delete reminderTimers[id];
     renderRemindersInSettings();
 
-    if ('Notification' in window && Notification.permission === 'granted') {
+    if ('Notification' in window && Notification.permission === 'granted' && !pushOn()) { // with push on, the proxy sends it
       try { new Notification('J.A.R.V.I.S.', { body: reminder.message }); } catch {}
     }
     if (state.textMode && navigator.vibrate) { try { navigator.vibrate([200, 100, 200]); } catch {} } // silent mode: buzz instead of speaking
@@ -3623,12 +3637,16 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
     if (localStorage.getItem('jarvis_last_briefing_date') === today) return;
     localStorage.setItem('jarvis_last_briefing_date', today);
     const lang = state.lang === 'auto' ? state.currentLang : state.lang;
-    let prompt = state.morningBriefingPrompt || 'Give me a short morning briefing.';
+    // The local overview first (weather, reminders, dates, warranties, list, schedule — no AI needed), then the
+    // user's own briefing prompt for what only the model knows (calendar, news), told not to repeat the rest.
+    let prompt = (state.morningBriefingPrompt || '').trim();
     const notes = noticesText(getUpcomingNotices());
-    if (notes) prompt += `\n\nUključi i ove podsjetnike iz Jarvisove bilježnice:\n${notes}\nZa svaki rođendan ili imendan predloži jednu konkretnu ideju za poklon.`;
+    if (prompt && notes) prompt += `\n\nZa ove rođendane ili imendane predloži jednu konkretnu ideju za poklon:\n${notes}`;
+    if (prompt) prompt = `Upravo sam izgovorio lokalni pregled dana (vrijeme, podsjetnici, datumi, garancije, popis za kupovinu, raspored) — to NE ponavljaj. ${prompt}`;
     const delay = state.bootSequenceEnabled ? 2200 : 600; // wait out the boot overlay so the message isn't hidden behind it
-    setTimeout(() => {
-      handleUserMessage(prompt, lang, { displayText: isHr(lang) ? '☀️ Jutarnji brifing' : '☀️ Morning briefing' });
+    setTimeout(async () => {
+      try { await voiceBriefing(isHr(lang) ? '☀️ Jutarnji brifing' : '☀️ Morning briefing', lang, true); } catch {}
+      if (prompt) { await waitUntilQuiet(60000); handleUserMessage(prompt, lang, { displayText: isHr(lang) ? '☀️ Još za danas' : '☀️ More for today' }); }
     }, delay);
   }
 
@@ -5084,6 +5102,7 @@ Rules:
     if (key === SHOP) list = shopStamp(list);
     try { localStorage.setItem(key, JSON.stringify(list)); } catch {}
     if (key === SHOP) shopSyncSoon();
+    if (key === DATES || key === WAR) pushQueueSoon();
   }
   function newId(p) { return `${p}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`; }
   function normText(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/\s+/g, ' ').trim(); }
@@ -5373,7 +5392,7 @@ Rules:
   // Sizes of earlier versions come from the backups; each new version (also ones made by "promijeni svoj kod")
   // is measured once and remembered on this device.
   const CODE_STATS = 'jarvis_code_stats'; // { "<version>": lines of index.html }
-  const CODE_SIZE_SEED = '8.4:5238,8.5:5350,8.6:5544,8.7:6206,8.8:6381,8.9:6378,9.0:7084,9.1:7217,9.2:7490,10.0:7896,10.1:8074,10.2:8325,10.3:8325,10.4:8353,10.5:8358,10.6:8378,10.7:8653,10.8:8774,10.9:8864,11.0:9245,11.1:9531,11.2:9556,12.0:9816,12.1:9820,13.0:10161,13.1:10167,13.2:10192,13.3:10194,13.4:10282,13.5:10393,13.6:10404,13.7:10456,13.8:10456,13.9:10466,14.0:10737,14.1:10787,14.2:10895,14.3:10903';
+  const CODE_SIZE_SEED = '8.4:5238,8.5:5350,8.6:5544,8.7:6206,8.8:6381,8.9:6378,9.0:7084,9.1:7217,9.2:7490,10.0:7896,10.1:8074,10.2:8325,10.3:8325,10.4:8353,10.5:8358,10.6:8378,10.7:8653,10.8:8774,10.9:8864,11.0:9245,11.1:9531,11.2:9556,12.0:9816,12.1:9820,13.0:10161,13.1:10167,13.2:10192,13.3:10194,13.4:10282,13.5:10393,13.6:10404,13.7:10456,13.8:10456,13.9:10466,14.0:10737,14.1:10787,14.2:10895,14.3:10903,14.4:11373';
   const CODE_PARTS = [['index.html', 'Aplikacija (index.html)'], ['proxy/jarvis-posrednik.js', 'Posrednik (Cloudflare)'], ['pc/jarvis-pc.js', 'Jarvis PC (računala)'],
     ['sw.js', 'Rad bez mreže (sw.js)'], ['rollback.html', 'Vraćanje izmjena (rollback.html)'], ['shop.html', 'Zajednički popis (shop.html)']];
   const lineCount = txt => { const n = txt.split('\n').length; return txt.endsWith('\n') ? n - 1 : n; };
@@ -5739,6 +5758,7 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
     $('shopShareOnBtn').textContent = shopShared() ? 'Pokaži poveznicu' : 'Uključi zajednički popis';
   }
   setInterval(() => { if (shopShared() && document.visibilityState === 'visible') shopSync().catch(() => {}); }, 30000);
+  setTimeout(() => { if (pushOn()) pushQueueSync(); }, 15000); // birthdays and warranties move forward each day
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') shopSyncSoon(300); });
 
   // ---------- Potrošnja uređaja (Tuya utičnice s mjerenjem) × cijena struje iz režija ----------
@@ -5834,6 +5854,308 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
       if (ranked.length) return `Ovaj mjesec najviše troši ${ranked[0].dev.name}: ${numHr(ranked[0].month, 1)} kWh, oko ${eurs(ranked[0].month * price).replace('€', 'eura')}. Ostalo je na kartici.`;
       const live = m.filter(r => r.watts != null).sort((a, b) => b.watts - a.watts);
       return live.length ? `Trenutno najviše troši ${live[0].dev.name}: ${Math.round(live[0].watts)} W. Mjesečnu potrošnju Tuya za te uređaje ne daje.` : 'Uređaji mjere, ali trenutno nema podataka.';
+    }, lang);
+  }
+
+  // ---------- Vrijeme (Open-Meteo, bez ključa) i lokacija doma ----------
+  // Home is remembered once (rounded to ~1 km) — for the weather, the morning briefing and the outdoor-temperature rules.
+  const HOME = 'jarvis_home_coords';
+  const WMO = { 0: 'vedro', 1: 'pretežno vedro', 2: 'djelomično oblačno', 3: 'oblačno', 45: 'magla', 48: 'magla s injem', 51: 'slaba rosulja', 53: 'rosulja', 55: 'jaka rosulja',
+    56: 'ledena rosulja', 57: 'ledena rosulja', 61: 'slaba kiša', 63: 'kiša', 65: 'jaka kiša', 66: 'ledena kiša', 67: 'ledena kiša', 71: 'slab snijeg', 73: 'snijeg', 75: 'jak snijeg',
+    77: 'snježna zrnca', 80: 'pljuskovi', 81: 'pljuskovi', 82: 'jaki pljuskovi', 85: 'snježni pljuskovi', 86: 'snježni pljuskovi', 95: 'grmljavina', 96: 'grmljavina s tučom', 99: 'grmljavina s tučom' };
+  const round2 = n => Math.round(n * 100) / 100;
+  function homeSaved() { try { const h = JSON.parse(localStorage.getItem(HOME) || 'null'); return h && isFinite(h.lat) && isFinite(h.lon) ? h : null; } catch { return null; } }
+  async function homeCoords(forceHere) {
+    const h = forceHere ? null : homeSaved();
+    if (h) return h;
+    const here = await getHere();
+    if (here.error) throw new Error(here.error);
+    const v = { lat: round2(here.lat), lon: round2(here.lng), at: Date.now() };
+    try { localStorage.setItem(HOME, JSON.stringify(v)); } catch {}
+    return v;
+  }
+  async function fetchWeather(c, days) {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${c.lat}&longitude=${c.lon}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m`
+      + `&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&timezone=auto&forecast_days=${days || 2}`;
+    const j = await fetchJsonTimeout(url, {}, 10000);
+    if (!j || !j.current || !j.daily) throw new Error('Prognoza trenutno nije dostupna.');
+    const d = j.daily;
+    return { now: { temp: j.current.temperature_2m, feels: j.current.apparent_temperature, code: j.current.weather_code, wind: j.current.wind_speed_10m },
+      days: d.time.map((t, i) => ({ date: t, max: d.temperature_2m_max[i], min: d.temperature_2m_min[i], rain: d.precipitation_probability_max[i], code: d.weather_code[i] })) };
+  }
+  const deg = n => `${Math.round(n)}°`;
+  function dayWeatherText(x, label) {
+    return `${label} ${WMO[x.code] || 'promjenjivo'}, od ${deg(x.min)} do ${deg(x.max)}${x.rain >= 30 ? `, kiša ${x.rain} %` : ''}`;
+  }
+  function weatherCard(w) {
+    const body = utilRow('Sada', `${deg(w.now.temp)} (osjećaj ${deg(w.now.feels)}) · ${WMO[w.now.code] || ''} · vjetar ${Math.round(w.now.wind)} km/h`)
+      + w.days.slice(0, 2).map((x, i) => utilRow(i ? 'Sutra' : 'Danas', `${WMO[x.code] || ''} · ${deg(x.min)} – ${deg(x.max)} · kiša ${x.rain ?? 0} %`)).join('');
+    return utilCard(null, 'VRIJEME', body, [], '⛅');
+  }
+  function matchWeatherIntent(t) {
+    const x = normText(t).replace(/[.!?]+$/, '').replace(/^jarvis\w*\s+/, '').trim();
+    if (/^(zapamti|spremi|postavi)( ovu| ovo| ovdje)? (lokaciju|mjesto)( kao)? (doma|kuce|dom|moju kucu|moj dom)$|^(ovo je|ovdje je) (moja kuca|moj dom|dom)$/.test(x)) return { home: true };
+    const m = /^(?:kakvo je|kakvo ce biti|kakva je|kakva ce biti|kakvo|kakva)\s+(?:vrijeme|prognoza)(?:\s+(danas|sutra|vani|sada|sad))?$|^(?:vremenska )?prognoza(?:\s+(danas|sutra|za sutra|za danas))?$|^(?:hoce li|ce li|da li ce)\s+(?:(danas|sutra)\s+)?(?:padati|pasti)\s+(?:kisa|snijeg)(?:\s+(danas|sutra))?$|^(?:koliko je|kolika je)\s+(?:stupnjeva|temperatura|toplo|hladno)\s+vani$/.exec(x);
+    if (!m) return null;
+    const when = m.slice(1).find(Boolean) || '';
+    return { day: /sutra/.test(when) ? 1 : 0, rain: /padati|pasti/.test(x) };
+  }
+  async function voiceWeather(userText, it, lang) {
+    await smartBusy(userText, async () => {
+      if (it.home) { const c = await homeCoords(true); return `Zapamtio sam ovo mjesto kao dom (${c.lat.toFixed(2)}, ${c.lon.toFixed(2)}) — za vrijeme i pravila po vanjskoj temperaturi.`; }
+      const w = await fetchWeather(await homeCoords());
+      weatherCard(w);
+      const day = w.days[it.day];
+      if (it.rain) return `${it.day ? 'Sutra' : 'Danas'} je šansa za oborine ${day.rain ?? 0} posto${day.rain >= 50 ? ' — ponesi kišobran.' : '.'}`;
+      return it.day ? dayWeatherText(day, 'Sutra je') + '.' : `Vani je ${deg(w.now.temp)}, ${WMO[w.now.code] || ''}. ${dayWeatherText(day, 'Danas')}.`;
+    }, lang);
+  }
+
+  // ---------- Jutarnji brifing ("dobro jutro") ----------
+  function matchBriefingIntent(t) {
+    const x = normText(t).replace(/[.!?,]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\bjarvis\w*\b/g, '').trim();
+    return /^(dobro jutro|jutro|jutarnji brifing|brifing|brifing dana|sto me ceka danas|sta me ceka danas|pregled dana|plan dana|kakav mi je dan)( gospodine)?$/.test(x);
+  }
+  async function buildBriefing(auto) {
+    const now = new Date(), h = now.getHours();
+    const lines = [], rows = [];
+    const dayName = now.toLocaleDateString('hr-HR', { weekday: 'long' });
+    lines.push(`${h < 11 ? 'Dobro jutro' : h < 18 ? 'Dobar dan' : 'Dobra večer'}. Danas je ${dayName}, ${now.getDate()}. ${MONTHS_GEN[now.getMonth()]}.`);
+    try {
+      const home = auto ? homeSaved() : await homeCoords(); // on its own at start: never ask for the location
+      if (!home) throw new Error('no home');
+      const w = await fetchWeather(home, 1);
+      const d0 = w.days[0];
+      lines.push(`Vani je ${deg(w.now.temp)}, ${WMO[w.now.code] || ''}; ${dayWeatherText(d0, 'danas').replace(/^danas /, 'danas ')}.`);
+      rows.push(utilRow('⛅ Vrijeme', `${deg(w.now.temp)} · ${WMO[d0.code] || ''} · ${deg(d0.min)}–${deg(d0.max)}${d0.rain >= 30 ? ` · kiša ${d0.rain} %` : ''}`));
+    } catch { rows.push(utilRow('⛅ Vrijeme', 'nije dostupno')); }
+    const end = new Date(now); end.setHours(23, 59, 59, 999);
+    const rem = loadReminders().filter(r => r.fireAt >= now.getTime() && r.fireAt <= end.getTime()).sort((a, b) => a.fireAt - b.fireAt);
+    if (rem.length) {
+      const txt = rem.map(r => `u ${new Date(r.fireAt).toLocaleTimeString('hr-HR', { hour: '2-digit', minute: '2-digit' })} ${r.message}`).join(', ');
+      lines.push(`Podsjetnici: ${txt}.`); rows.push(utilRow('⏰ Podsjetnici', txt));
+    }
+    const dates = upcomingDates(7);
+    if (dates.length) {
+      const txt = dates.map(x => `${x.entry.name} — ${x.entry.type} ${dateWhen(x)}`).join(', ');
+      lines.push(`Važni datumi: ${txt}.`); rows.push(utilRow('🎂 Datumi', txt));
+    }
+    const today = new Date(now); today.setHours(12, 0, 0, 0);
+    const war = loadList(WAR).map(w => ({ w, days: Math.round((warrantyExpiry(w) - today) / 86400000) })).filter(x => x.days >= 0 && x.days <= 30).sort((a, b) => a.days - b.days);
+    if (war.length) {
+      const txt = war.map(x => `${x.w.product} (${x.days === 0 ? 'danas' : 'za ' + x.days + ' ' + daniWord(x.days)})`).join(', ');
+      lines.push(`Garancija uskoro ističe: ${txt}.`); rows.push(utilRow('🧾 Garancije', txt));
+    }
+    const shop = loadList(SHOP).filter(i => !i.done);
+    if (shop.length) {
+      const txt = shop.slice(0, 6).map(i => i.text).join(', ') + (shop.length > 6 ? ` i još ${shop.length - 6}` : '');
+      lines.push(`Na popisu za kupovinu: ${txt}.`); rows.push(utilRow('🛒 Popis', txt));
+    }
+    const timers = loadTuyaTimers().filter(t => t.repeat ? t.loops[now.getDay()] === '1' && t.time >= `${pad2(now.getHours())}:${pad2(now.getMinutes())}` : t.at >= now.getTime() && t.at <= end.getTime());
+    if (timers.length) {
+      const txt = timers.map(t => `${t.label} ${t.target === 'hon' ? t.desc : t.on ? 'se pali' : 'se gasi'} u ${t.repeat ? t.time : new Date(t.at).toLocaleTimeString('hr-HR', { hour: '2-digit', minute: '2-digit' })}`).join(', ');
+      lines.push(`Raspored: ${txt}.`); rows.push(utilRow('🏠 Raspored', txt));
+    }
+    const rules = loadRules();
+    if (rules.length) rows.push(utilRow('🌡 Pravila', rules.map(ruleText).join('; ')));
+    if (lines.length === 2) lines.push('Danas nemaš ništa zapisano.');
+    return { text: lines.join(' '), rows };
+  }
+  async function voiceBriefing(userText, lang, auto) {
+    await smartBusy(userText, async () => {
+      const b = await buildBriefing(auto);
+      utilCard(null, 'PREGLED DANA', b.rows.join('') || utilRow('Danas', 'ništa zapisano'), [], '☀');
+      return b.text;
+    }, lang);
+  }
+
+  // ---------- Pravila po vanjskoj temperaturi (na posredniku, v8) ----------
+  // "ako je vani iznad 28 stupnjeva, upali klimu na 24 radnim danima od 14 do 20 h" → the proxy checks every
+  // 10 minutes inside the window and acts at most once a day.
+  const RULES = 'jarvis_rules';
+  function loadRules() { try { return JSON.parse(localStorage.getItem(RULES) || '[]'); } catch { return []; } }
+  function saveRules(l) { try { localStorage.setItem(RULES, JSON.stringify(l)); } catch {} }
+  function rulesReady() { const i = serverInfo(); return !!(i && i.version >= 8 && i.kv && proxyBase()); }
+  const LOOP_TEXT = { '1111111': 'svaki dan', '0111110': 'radnim danima', '1000001': 'vikendom' };
+  function ruleText(r) {
+    return `ako je vani ${r.op === '>' ? 'iznad' : 'ispod'} ${r.value}°: ${r.action.label} — ${r.action.desc} (${LOOP_TEXT[r.loops] || 'odabrani dani'}, ${r.from}–${r.to})`;
+  }
+  function matchRuleIntent(t) {
+    const x0 = normText(t).replace(/[.!?]+$/, '').trim();
+    if (/^((pokazi|prikazi|procitaj|koja su)( mi)? (pravila|automatizacij\w*)|pravila|automatizacije)$/.test(x0)) return { list: true };
+    let m = /^(?:obrisi|izbrisi|makni|ukloni)\s+(?:(sva)\s+)?(?:pravil\w*|automatizacij\w*)(?:\s+(?:broj\s+)?(\d+))?$/.exec(x0);
+    if (m) return { del: true, all: !!m[1], n: m[2] ? +m[2] : null };
+    m = /^ako\s+(?:je|bude)\s+vani\s+(iznad|preko|vise od|toplije od|vece od|ispod|manje od|hladnije od|nize od)\s+(-?\d{1,2})\s*(?:°|stupnj\w*|celzij\w*)?\s*,?\s*(?:onda\s+)?(.+)$/.exec(x0);
+    if (!m) return null;
+    const op = /iznad|preko|vise|toplije|vece/.test(m[1]) ? '>' : '<';
+    let rest = ` ${m[3]} `, loops = '1111111', from = '08:00', to = '22:00';
+    const cut = re => { const k = re.exec(rest); if (k) rest = rest.replace(k[0], ' '); return k; };
+    if (cut(/ (?:radnim danima|radnim danom|radnih dana) /)) loops = '0111110';
+    else if (cut(/ (?:vikendom|vikendima) /)) loops = '1000001';
+    else cut(/ (?:svaki dan|svakog dana|svakodnevno) /);
+    const w = cut(/ (?:izmedu|od) (\d{1,2})(?:[:.](\d{2}))?\s*(?:h|sati)? (?:i|do) (\d{1,2})(?:[:.](\d{2}))?\s*(?:h|sati)? /);
+    if (w) { from = `${pad2(+w[1])}:${w[2] || '00'}`; to = `${pad2(+w[3])}:${w[4] || '00'}`; }
+    return { op, value: +m[2], loops, from, to, phrase: rest.replace(/\s+/g, ' ').trim() };
+  }
+  function ruleAction(phrase) {
+    const ci = matchClimaIntent(phrase);
+    if (ci && ci.action === 'set') {
+      if (!honDevices().length) throw new Error('Klima još nije učitana — reci prvo "stanje klime".');
+      const ac = acPick(ci.phrase), p = honPayload(ac, ci);
+      return { kind: 'hon', hon: p, label: acName(ac), desc: honDesc(p) };
+    }
+    const si = matchSmartIntent(phrase);
+    if (si && si.action === 'switch' && si.device) {
+      return { kind: 'tuya', base: TUYA_REGIONS[tuyaCfg().region].url, devId: si.device.id, commands: tuyaCodesFor(si.device, si.channel).map(code => ({ code, value: !!si.on })),
+        label: tuyaLabel(si.device, si.channel), desc: si.on ? 'upali' : 'ugasi' };
+    }
+    return null;
+  }
+  async function voiceRule(userText, it, lang) {
+    if (it.list || it.del) {
+      await smartBusy(userText, async () => {
+        let list = loadRules();
+        if (rulesReady()) { try { list = (await jarvisApi('GET', '/jarvis/rules')).rules || list; saveRules(list); } catch {} }
+        if (it.list) {
+          if (!list.length) return 'Nema pravila. Primjer: ako je vani iznad 28 stupnjeva, upali klimu na 24.';
+          utilCard(null, 'PRAVILA', list.map((r, i) => utilRow(`${i + 1}.`, ruleText(r))).join(''), [], '🌡');
+          return `${list.length === 1 ? 'Imaš jedno pravilo' : `Imaš ${list.length} pravila`}: ${list.map(ruleText).join('; ')}.`;
+        }
+        const pick = it.all ? list : it.n ? list.slice(it.n - 1, it.n) : list.length === 1 ? list : [];
+        if (!pick.length) return list.length ? 'Koje pravilo? Reci npr. "obriši pravilo 2" ili "obriši sva pravila".' : 'Nema pravila.';
+        setState('idle'); updateMic();
+        if (!(await requirePassword(`Obrisati ${pick.length === 1 ? 'pravilo' : pick.length + ' pravila'}?`))) return 'U redu, ništa nisam obrisao.';
+        await jarvisApi('DELETE', '/jarvis/rules?id=' + pick.map(r => r.id).join(','));
+        saveRules(list.filter(r => !pick.includes(r)));
+        return pick.length === 1 ? 'Pravilo je obrisano.' : `Obrisano ${pick.length} pravila.`;
+      }, lang);
+      return;
+    }
+    let rule;
+    try {
+      if (!rulesReady()) { await refreshServerInfo(); if (!rulesReady()) throw new Error('Pravila po vanjskoj temperaturi rade na posredniku verzije 8 — zalijepi noviji kod posrednika na Cloudflare.'); }
+      const action = ruleAction(it.phrase);
+      if (!action) throw new Error(`Ne znam što da napravim: "${it.phrase}". Reci npr. "ako je vani iznad 28, upali klimu na 24" ili "… upali ventilator".`);
+      const home = await homeCoords();
+      rule = { id: 'rule_' + Date.now().toString(36), op: it.op, value: it.value, loops: it.loops, from: it.from, to: it.to, lat: home.lat, lon: home.lon,
+        tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Zagreb', action, created: Date.now() };
+    } catch (e) { await localReply(userText, e.message, lang); return; }
+    utilCard(null, 'NOVO PRAVILO', utilRow('Uvjet', `vani ${rule.op === '>' ? 'iznad' : 'ispod'} ${rule.value} °C`) + utilRow('Radnja', `${rule.action.label} — ${rule.action.desc}`)
+      + utilRow('Kada', `${LOOP_TEXT[rule.loops]}, ${rule.from}–${rule.to}, najviše jednom dnevno`) + utilRow('Provjera', 'posrednik svakih 10 minuta, i kad je Jarvis zatvoren'), [], '🌡');
+    setPendingConfirm(async (lg, tx) => {
+      try { await jarvisApi('POST', '/jarvis/rules', rule); saveRules([...loadRules(), rule]); localReply(tx, 'Pravilo je spremljeno.', lg); }
+      catch (e) { localReply(tx, 'Pravilo nije spremljeno: ' + e.message, lg); }
+    }, (lg, tx) => localReply(tx, 'U redu, ništa.', lg));
+    await localReply(userText, `Spremiti pravilo: ${ruleText(rule)}? Reci "da" ili "ne".`, lang);
+  }
+
+  // ---------- Obavijesti na mobitel (Web Push preko posrednika v8) ----------
+  // Chrome gives this page a push subscription; the proxy keeps it and sends: reminders, birthdays and
+  // warranties (from the queue Jarvis keeps up to date), rules that fired, schedule errors and the weekly report.
+  const PUSH_ON = 'jarvis_push_on';
+  let pushQueueTimer = null;
+  function pushOn() { return localStorage.getItem(PUSH_ON) === '1'; }
+  function pushReady() { const i = serverInfo(); return !!(i && i.version >= 8 && i.kv && proxyBase()); }
+  const b64ToBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+  async function pushEnable() {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) throw new Error('Ovaj preglednik ne podržava obavijesti (treba Chrome).');
+    if (!pushReady()) { try { await refreshServerInfo(); } catch {} }
+    if (!pushReady()) throw new Error('Za obavijesti treba posrednik v8 na Cloudflareu (zalijepi noviji kod posrednika).');
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') throw new Error('Obavijesti nisu dopuštene. U Chromeu: ikona lijevo od adrese → Dopuštenja → Obavijesti → Dopusti.');
+    const reg = await navigator.serviceWorker.ready;
+    const { key } = await jarvisApi('GET', '/jarvis/push/key');
+    let sub = await reg.pushManager.getSubscription();
+    if (sub) { const cur = sub.options && sub.options.applicationServerKey ? new Uint8Array(sub.options.applicationServerKey) : null; const want = b64ToBytes(key);
+      if (cur && (cur.length !== want.length || cur.some((b, i) => b !== want[i]))) { await sub.unsubscribe(); sub = null; } }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+    await jarvisApi('POST', '/jarvis/push/subscribe', { sub: sub.toJSON(), label: /Android/i.test(navigator.userAgent) ? 'mobitel' : 'računalo' });
+    localStorage.setItem(PUSH_ON, '1');
+    await pushQueueSync();
+  }
+  async function pushDisable() {
+    try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription();
+      if (sub) { try { await jarvisApi('DELETE', '/jarvis/push/subscribe?endpoint=' + encodeURIComponent(sub.endpoint)); } catch {} await sub.unsubscribe(); } } catch {}
+    localStorage.removeItem(PUSH_ON);
+  }
+  // Every future notice Jarvis knows about, as the proxy's queue (replaced whole on every change).
+  function pushQueueItems() {
+    const now = Date.now(), items = [];
+    const at = (d, h) => { const x = new Date(d); x.setHours(h, 0, 0, 0); return x.getTime(); };
+    for (const r of loadReminders()) if (r.fireAt > now) items.push({ id: 'rem_' + r.id, at: r.fireAt, title: '⏰ Podsjetnik', body: r.message });
+    for (const x of upcomingDates(60)) {
+      const what = `${x.entry.name} — ${x.entry.type}${x.age ? ` (${x.age}.)` : ''}`;
+      items.push({ id: `date_${x.entry.id}_0`, at: at(x.date, 8), title: '🎂 Danas', body: what });
+      if (x.days >= 7) items.push({ id: `date_${x.entry.id}_7`, at: at(x.date.getTime() - 7 * 86400000, 9), title: '🎂 Za tjedan dana', body: what });
+    }
+    for (const w of loadList(WAR)) {
+      const exp = warrantyExpiry(w).getTime();
+      for (const d of [30, 7]) items.push({ id: `war_${w.id}_${d}`, at: at(exp - d * 86400000, 10), title: '🧾 Garancija ističe', body: `${w.product}: za ${d} dana (${fmtDateHr(new Date(exp))})` });
+    }
+    return items.filter(x => x.at > now + 30000).sort((a, b) => a.at - b.at).slice(0, 200);
+  }
+  async function pushQueueSync() {
+    if (!pushOn() || !pushReady()) return;
+    try { await jarvisApi('POST', '/jarvis/push/queue', { items: pushQueueItems() }); } catch {}
+  }
+  function pushQueueSoon() { if (!pushOn()) return; clearTimeout(pushQueueTimer); pushQueueTimer = setTimeout(pushQueueSync, 2000); }
+  function renderPushInSettings() {
+    const st = $('pushStatus'); if (!st) return;
+    const perm = 'Notification' in window ? Notification.permission : 'denied';
+    st.textContent = pushOn() ? (perm === 'granted' ? '✓ Obavijesti su uključene na ovom uređaju.' : '⚠ Uključene, ali Chrome ih više ne dopušta — dopusti obavijesti za ovu stranicu.') : 'Obavijesti su isključene.';
+    $('pushOnBtn').textContent = pushOn() ? 'Osvježi pretplatu' : 'Uključi obavijesti';
+    $('pushTestBtn').style.display = pushOn() ? '' : 'none';
+    $('pushOffBtn').style.display = pushOn() ? '' : 'none';
+  }
+  function matchPushIntent(t) {
+    const x = normText(t).replace(/[.!?]+$/, '');
+    if (/^(ukljuci|upali|aktiviraj|omoguci)( mi)? (obavijesti|notifikacij\w*)( na mobitel\w*| na mobitelu)?$/.test(x)) return { on: true };
+    if (/^(iskljuci|ugasi|onemoguci)( mi)? (obavijesti|notifikacij\w*)$/.test(x)) return { off: true };
+    if (/^(posalji|probaj|testiraj)( mi)? (probnu |testnu )?(obavijest\w*|notifikacij\w*)$/.test(x)) return { test: true };
+    return null;
+  }
+  async function voicePush(userText, it, lang) {
+    if (it.on) { // Chrome asks for permission only after a tap — so a card with a button
+      addMessage('user', userText);
+      const card = utilCard(null, 'OBAVIJESTI', utilRow('Što stiže', 'podsjetnici, rođendani, garancije, pravila, greške rasporeda, tjedni izvještaj — i kad je Jarvis zatvoren'),
+        [{ label: '🔔 Uključi obavijesti', onClick: async () => { try { await pushEnable(); utilCard(card, 'OBAVIJESTI', utilRow('Stanje', '✓ uključene'), [], '🔔'); addMessage('assistant', 'Obavijesti su uključene.'); } catch (e) { addMessage('error', e.message); } } }], '🔔');
+      await localReply(userText, 'Dodirni "Uključi obavijesti" na kartici — Chrome će pitati smije li Jarvis slati obavijesti.', lang, true);
+      return;
+    }
+    await smartBusy(userText, async () => {
+      if (it.off) { await pushDisable(); return 'Obavijesti su isključene.'; }
+      if (!pushOn()) return 'Obavijesti još nisu uključene — reci "uključi obavijesti".';
+      const r = await jarvisApi('POST', '/jarvis/push/test');
+      return r.sent ? 'Poslao sam probnu obavijest.' : 'Posrednik nema nijednu pretplatu — uključi obavijesti ponovno.';
+    }, lang);
+  }
+
+  // ---------- Tjedni izvještaj ----------
+  function matchReportIntent(t) {
+    const x = normText(t).replace(/[.!?]+$/, '');
+    return /^(pokazi |prikazi |procitaj |daj mi )?(tjedni |zadnji )?izvjestaj( tjedna| za ovaj tjedan)?$|^kako je proslo ovaj tjedan$|^(napravi|slozi) (tjedni )?izvjestaj( sada| sad)?$/.test(x) ? { now: /^(napravi|slozi)/.test(x) } : null;
+  }
+  function localReportItems() {
+    const out = [], i = serverInfo();
+    if (proxyBase() && i && i.version < 8) out.push({ level: 'warn', text: `Posrednik je verzije ${i.version} — najnovija je 8 (obavijesti, pravila, izvještaj).` });
+    if (!pushOn()) out.push({ level: 'info', text: 'Obavijesti na mobitel su isključene — reci "uključi obavijesti".' });
+    for (const p of loadPcs()) if (p.agent && p.agent < 6) out.push({ level: 'info', text: `Na računalu ${p.name} je Jarvis PC ${p.agent} — za buđenje i tjedni izvještaj treba verzija 6.` });
+    return out;
+  }
+  async function voiceReport(userText, it, lang) {
+    await smartBusy(userText, async () => {
+      let r = null;
+      if (pushReady() || (await refreshServerInfo().then(pushReady).catch(() => false))) r = await jarvisApi(it.now ? 'POST' : 'GET', '/jarvis/report');
+      const items = [...((r && r.items) || []), ...localReportItems()];
+      const icon = { error: '⛔', warn: '⚠', info: 'ℹ' };
+      const body = (r ? utilRow('Razdoblje', `${fmtDateHr(new Date(r.from))} – ${fmtDateHr(new Date(r.at))}`) + utilRow('Po rasporedu', `${r.ran} izvršeno${r.failed ? `, ${r.failed} s greškom` : ''}`)
+          + utilRow('Pravila / timeri', `${r.rules} / ${r.timers}`) + (r.changes.length ? utilRow('Izmjene koda', r.changes.map(c => `${c.text} (${CODE_STATE[c.state] || c.state})`).join('; ')) : '') : '')
+        + (items.length ? items.map(x => utilRow(icon[x.level] || '•', x.text)).join('') : utilRow('✓', 'sve u redu'));
+      const fixes = items.filter(x => x.fix).slice(0, 3);
+      utilCard(null, 'TJEDNI IZVJEŠTAJ', body, fixes.map((x, n) => ({ label: `🛠 Popravi ${fixes.length > 1 ? n + 1 : ''}`.trim(), onClick: () => voiceCodeRequest('Popravi: ' + x.text, { text: x.fix }, currentLang()) })), '📋');
+      if (!r) return items.length ? `Tjedni izvještaj radi s posrednikom v8. Na uređaju vidim: ${items.map(x => x.text).join(' ')}` : 'Tjedni izvještaj radi s posrednikom v8.';
+      const probs = items.filter(x => x.level !== 'info');
+      return `Ovaj tjedan: ${r.ran} ${plural(r.ran, 'radnja', 'radnje', 'radnji')} po rasporedu${r.failed ? `, ${r.failed} s greškom` : ''}. ${probs.length ? `Za pogledati: ${probs.map(x => x.text).join(' ')}` : 'Sve je u redu.'}${fixes.length ? ' Za greške imaš tipku Popravi.' : ''}`;
     }, lang);
   }
 
@@ -6209,7 +6531,14 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       img.src = url;
     });
   }
+  function handleOpenParam() { // a notification was tapped: ?open=report
+    const o = new URLSearchParams(location.search).get('open');
+    if (!o) return;
+    try { history.replaceState(null, '', location.pathname); } catch {}
+    if (o === 'report') setTimeout(() => voiceReport('', { now: false }, currentLang()), 1500);
+  }
   async function handleIncomingShare() {
+    handleOpenParam();
     const id = new URLSearchParams(location.search).get('shared');
     if (!id) return;
     try { history.replaceState(null, '', location.pathname); } catch {}
@@ -8612,9 +8941,44 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     while (Date.now() < end) {
       await new Promise(r => setTimeout(r, 1500));
       const r = await jarvisApi('GET', '/jarvis/pc/result?id=' + id);
-      if (r && r.done) { if (!r.ok) throw new Error(`${pcLabel(pc)}: ${r.error}`); return r.data; }
+      if (r && r.done) {
+        if (!r.ok) throw new Error(`${pcLabel(pc)}: ${r.error}`);
+        if (r.data && Array.isArray(r.data.net) && r.data.net.length) rememberPcNet(pc.name, r.data.net);
+        if (r.data && type === 'status' && r.data.agent) { const l = loadPcs(), x = l.find(q => q.name === pc.name); if (x && x.agent !== r.data.agent) { x.agent = r.data.agent; savePcs(l); } }
+        return r.data;
+      }
     }
     throw new Error(`${pcLabel(pc)} se ne javlja — ugašeno je, nema interneta ili Jarvis PC na njemu ne radi.`);
+  }
+  // ---- Wake-on-LAN: an awake computer wakes a sleeping one (Jarvis PC 6) ----
+  function rememberPcNet(name, net) {
+    const l = loadPcs(), p = l.find(x => x.name === name);
+    if (!p) return;
+    const best = net.find(n => /ethernet|lan|eth|ethernet/i.test(n.ifname)) || net[0];
+    const wake = { mac: best.mac, ip: best.ip, mask: best.mask, at: Date.now() };
+    if (p.wake && p.wake.manual) return; // the user typed the MAC himself
+    if (p.wake && p.wake.mac === wake.mac && p.wake.ip === wake.ip) return;
+    p.wake = wake; savePcs(l);
+  }
+  const MAC_RE = /^[0-9a-f]{2}([:-]?[0-9a-f]{2}){5}$/i;
+  async function pcWake(pc, onStep) {
+    const fresh = loadPcs().find(x => x.name === pc.name) || pc;
+    // Already awake?
+    try { await pcCmd(fresh, 'status', {}, 9000); return `${pcLabel(fresh)} je već budno.`; } catch { /* asleep, as expected */ }
+    if (!fresh.wake || !MAC_RE.test(fresh.wake.mac || '')) return `Ne znam MAC adresu računala ${fresh.name}. Kad je budno, reci jednom "stanje računala ${fresh.name}" — Jarvis je zapamti (ili je upiši u Settings → Računala).`;
+    const helpers = loadPcs().filter(x => x.name !== fresh.name);
+    if (!helpers.length) return `Za buđenje treba drugo računalo u istoj kućnoj mreži na kojem radi Jarvis PC — ono pošalje signal za buđenje.`;
+    let by;
+    try {
+      by = await Promise.any(helpers.map(h => pcCmd(h, 'wake', { mac: fresh.wake.mac, ip: fresh.wake.ip, mask: fresh.wake.mask }, 15000).then(() => h.name)));
+    } catch (e) {
+      const why = (e.errors || []).map(x => x.message).find(m => /Jarvis PC|nepoznata naredba/.test(m) && /nepoznata naredba/.test(m));
+      if (why) return `Za buđenje treba Jarvis PC 6 na računalu koje budi (${helpers.map(h => h.name).join(', ')}).`;
+      return `Nijedno drugo računalo (${helpers.map(h => h.name).join(', ')}) nije budno, pa nema tko poslati signal za buđenje.`;
+    }
+    if (onStep) onStep(`Poslao sam signal za buđenje preko računala ${by}. Čekam da se ${fresh.name} javi…`);
+    try { await pcCmd(fresh, 'status', {}, 120000); return `${pcLabel(fresh)} je budno.`; }
+    catch { return `${fresh.name} se nije javio u dvije minute. Provjeri je li na njemu uključen Wake-on-LAN (upute: Settings → Računala) i jesu li oba računala u istoj mreži.`; }
   }
   const gb = b => (b / 1073741824).toFixed(1).replace('.', ',');
   function uptimeText(sec) { const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60); return h >= 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : h ? `${h} h ${m} min` : `${m} min`; }
@@ -8834,6 +9198,10 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (vid) return vid;
     const vol = matchPcVolume(nameRe ? x.replace(nameRe, ' ') : x);
     if (vol) return { pc, ...vol };
+    { // "probudi NUC", "upali računalo", "uključi NUC" — only the computer itself, nothing else in the sentence
+      const rest = (nameRe ? x.replace(nameRe, ' ') : x).replace(PC_WORD, ' ').replace(/^(?:molim te\s+)?(?:probudi|upali|ukljuci|pokreni|budi)\s+/, ' ').replace(/\b(mi|molim|te|na|iz|sna|spavanja|sleepa|stanja|mirovanja|kucno|kucni|ono|ovo|moje|moj)\b/g, ' ').trim();
+      if (/^(?:molim te\s+)?(?:probudi|budi|upali|ukljuci|pokreni)\b/.test(x) && !rest) return { pc, a: 'wake' };
+    }
     if (/\b(otkazi|prekini|zaustavi|ponisti)\b.*\b(gasenj\w*|restart\w*|iskljucivanj\w*)\b/.test(x)) return { pc, a: 'power', act: 'cancel' };
     if (/\b(ugasi|iskljuci|zaustavi)\b.*\b(glazb\w*|muzik\w*|pjesm\w*)\b/.test(x)) return { pc, a: 'media', act: 'play' };
     const timed = TIME_HINT.test(x.replace(/\bza\b(?!\s+\d|\s+(pola|sat|jedan|dva|tri|pet|deset))/g, ' '));
@@ -8909,6 +9277,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     await smartBusy(userText, async () => {
       switch (it.a) {
         case 'status': return pcStatusText(pc, await pcCmd(pc, 'status'));
+        case 'wake': return pcWake(pc, m => addMessage('assistant', m));
         case 'power': {
           await pcCmd(pc, 'power', { action: it.act });
           return { shutdown: `${pcLabel(pc)} se gasi za 30 sekundi. Za prekid reci: otkaži gašenje računala.`, restart: `${pcLabel(pc)} se ponovno pokreće za 30 sekundi.`,
@@ -8971,6 +9340,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (a === 'play_music') return 'Done: ' + JSON.stringify(await pcCmd(pc, 'music', {}));
     if (a === 'open') return 'Done: ' + JSON.stringify(await pcCmd(pc, 'open', { target: input.target || '' }));
     if (a === 'screenshot') { await pcScreenshot(pc); return 'Shown the screenshot to the user as a card.'; }
+    if (a === 'wake') return 'Done: ' + await pcWake(pc);
     if (a === 'set_volume' || a === 'get_volume') return 'Done: ' + await pcVolume(pc, a === 'set_volume' ? input.level : null);
     if (a === 'play_video') { const t = String(input.target || '').trim(); return 'Done: ' + await pcVideo(pc, /^https?:\/\//i.test(t) ? { url: t } : input.youtube ? { youtube: true, what: t } : { what: t }); }
     if (a === 'find_file') {
@@ -8991,10 +9361,17 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
         <label>Daljinski ekran</label>
         <select class="pc-rd" data-i="${i}"><option value="none">— nije odabrano —</option><option value="rustdesk">RustDesk (radi i na Windowsu 7)</option><option value="crd">Chrome Remote Desktop (Windows 10/11, bilo gdje)</option><option value="rdp">Windows App / Udaljena radna površina (Windows Pro, samo kod kuće)</option></select>
         <input type="text" class="pc-rdid" data-i="${i}" placeholder="ID ili ime računala za daljinski pristup (neobavezno)" value="${escapeHtml(p.rdId || '')}">
+        <label>Buđenje (MAC adresa)</label>
+        <input type="text" class="pc-mac" data-i="${i}" placeholder="Jarvis je sam zapamti kad pitaš &quot;stanje računala&quot;" value="${escapeHtml((p.wake && p.wake.mac) || '')}">
         <label>Player za video</label>
         <select class="pc-player" data-i="${i}">${Object.entries(PLAYERS).map(([k, v]) => `<option value="${k}">${v}${k === DEFAULT_PLAYER ? ' (zadano)' : ''}</option>`).join('')}<option value="default">Program koji Windows ima za tu datoteku</option></select>
       </div>`).join('') : '<div class="field-hint">Još nema povezanih računala.</div>';
     box.querySelectorAll('.pc-rd').forEach(s => { s.value = list[+s.dataset.i].rd || 'none'; s.addEventListener('change', () => { const l = loadPcs(); l[+s.dataset.i].rd = s.value; savePcs(l); }); });
+    box.querySelectorAll('.pc-mac').forEach(inp => inp.addEventListener('change', () => {
+      const l = loadPcs(), p = l[+inp.dataset.i], v = inp.value.trim().toLowerCase().replace(/-/g, ':');
+      if (v && !MAC_RE.test(v)) { inp.value = (p.wake && p.wake.mac) || ''; addMessage('error', 'MAC adresa izgleda ovako: 1c:69:7a:0a:12:34'); return; }
+      p.wake = v ? { ...(p.wake || {}), mac: v.length === 12 ? v.match(/../g).join(':') : v, manual: true } : null; savePcs(l);
+    }));
     box.querySelectorAll('.pc-player').forEach(s => { s.value = list[+s.dataset.i].player || DEFAULT_PLAYER; s.addEventListener('change', () => { const l = loadPcs(); l[+s.dataset.i].player = s.value; savePcs(l); }); });
     box.querySelectorAll('.pc-rdid').forEach(inp => inp.addEventListener('change', () => { const l = loadPcs(); l[+inp.dataset.i].rdId = inp.value.trim(); savePcs(l); }));
     box.querySelectorAll('.pc-del').forEach(b => b.addEventListener('click', async () => {
@@ -9301,12 +9678,21 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (contactHandleVoiceConfirm(t, lang)) return;
     if (utilHandleVoiceConfirm(t, lang)) return;
     // Smart Life switches: only when the spoken name matches a known device ("uključi wake word" stays a setting)
+    const rule = matchRuleIntent(t); // before devices: "ako je vani iznad 28, upali klimu" is a rule, not "upali klimu"
+    if (rule) { voiceRule(t, rule, lang); return; }
     const timerAdmin = matchTimerAdminIntent(t);
     if (timerAdmin) { voiceTimerAdmin(t, timerAdmin, lang); return; }
     const smart = matchSmartIntent(t);
     if (smart) { voiceSmart(t, smart, lang); return; }
     const clima = matchClimaIntent(t);
     if (clima) { voiceClima(t, clima, lang); return; }
+    if (matchBriefingIntent(t)) { voiceBriefing(t, lang); return; }
+    const pushIt = matchPushIntent(t);
+    if (pushIt) { voicePush(t, pushIt, lang); return; }
+    const repIt = matchReportIntent(t);
+    if (repIt) { voiceReport(t, repIt, lang); return; }
+    const weather = matchWeatherIntent(t);
+    if (weather) { voiceWeather(t, weather, lang); return; }
     const energy = matchEnergyIntent(t);
     if (energy) { voiceEnergy(t, energy, lang); return; }
     const shopShare = matchShopShareIntent(t);
@@ -10814,7 +11200,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     renderExpensesInSettings();
     renderUsageStats();
     renderIdeasInSettings();
-    renderCustomCmdsInSettings(); renderCodeJobsInSettings(); renderCodeSizeInSettings(); renderShopShareInSettings();
+    renderCustomCmdsInSettings(); renderCodeJobsInSettings(); renderCodeSizeInSettings(); renderShopShareInSettings(); renderPushInSettings();
     renderShoppingInSettings(); renderWarrantiesInSettings(); renderDatesInSettings();
     $('installAppBtn').style.display = deferredInstallPrompt ? '' : 'none';
     $('versionLabel').textContent = `Verzija ${JARVIS_VERSION}`;
@@ -10969,7 +11355,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       'jarvis_last_briefing_date', 'jarvis_protocols',
       'jarvis_continuous_conv', 'jarvis_memories', 'jarvis_memory_retention',
       'jarvis_contacts', 'jarvis_expenses', 'jarvis_usage_stats',
-      'jarvis_anthropic_effort', 'jarvis_ideas', 'jarvis_theme', 'jarvis_mode', 'jarvis_quiz_best', 'jarvis_quiz_seen', 'jarvis_quiz_voice', 'jarvis_text_speak', 'jarvis_text_open', 'jarvis_rescue_caller', 'jarvis_rescue_lines', 'jarvis_custom_cmds', 'jarvis_code_jobs', 'jarvis_code_stats', 'jarvis_shop_shared', ...TUYA_STORE_KEYS,
+      'jarvis_anthropic_effort', 'jarvis_ideas', 'jarvis_theme', 'jarvis_mode', 'jarvis_quiz_best', 'jarvis_quiz_seen', 'jarvis_quiz_voice', 'jarvis_text_speak', 'jarvis_text_open', 'jarvis_rescue_caller', 'jarvis_rescue_lines', 'jarvis_custom_cmds', 'jarvis_code_jobs', 'jarvis_code_stats', 'jarvis_shop_shared', 'jarvis_home_coords', 'jarvis_rules', 'jarvis_push_on', ...TUYA_STORE_KEYS,
       'jarvis_openai_key', 'jarvis_openai_model', 'jarvis_provider_enabled', 'jarvis_wa_country',
       'jarvis_shopping', 'jarvis_warranties', 'jarvis_dates', 'jarvis_last_notice_date',
       'jarvis_rezije_url', 'jarvis_rezije_node', 'jarvis_rezije_auth', 'jarvis_rezije_app_url', 'jarvis_rezije_title',
@@ -11147,6 +11533,9 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     renderShopShareInSettings();
   };
   $('shopShareOnBtn').addEventListener('click', shopBtn(false));
+  $('pushOnBtn').addEventListener('click', async () => { try { await pushEnable(); } catch (e) { $('pushStatus').textContent = '✕ ' + e.message; return; } renderPushInSettings(); });
+  $('pushOffBtn').addEventListener('click', async () => { await pushDisable(); renderPushInSettings(); });
+  $('pushTestBtn').addEventListener('click', async () => { try { const r = await jarvisApi('POST', '/jarvis/push/test'); $('pushStatus').textContent = r.sent ? '✓ Probna obavijest poslana.' : '⚠ Posrednik nema pretplatu — uključi ponovno.'; } catch (e) { $('pushStatus').textContent = '✕ ' + e.message; } });
   $('shopShareNewBtn').addEventListener('click', shopBtn(true));
   $('shopShareOffBtn').addEventListener('click', async () => { await shopShareOff(); renderShopShareInSettings(); });
   $('shoppingClearDoneBtn').addEventListener('click', async () => {

@@ -27,3 +27,23 @@ self.addEventListener('fetch', (event) => {
     }
   })());
 });
+
+// Notifications from Jarvis's proxy (reminders, warranties, rules, weekly report) — also when Jarvis is closed.
+self.addEventListener('push', (event) => {
+  let d = {};
+  try { d = event.data ? event.data.json() : {}; } catch (e) { d = { body: event.data ? event.data.text() : '' }; }
+  event.waitUntil(self.registration.showNotification(d.title || 'J.A.R.V.I.S.', {
+    body: d.body || '', tag: d.tag || undefined, renotify: !!d.tag, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png',
+    data: { url: d.url || './' + (d.open ? '?open=' + encodeURIComponent(d.open) : '') },
+  }));
+});
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = new URL((event.notification.data && event.notification.data.url) || './', self.registration.scope).href;
+  event.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const c = all.find((x) => x.url.startsWith(self.registration.scope));
+    if (c) { try { await c.focus(); if (target !== c.url && c.navigate && /\?open=/.test(target)) await c.navigate(target); } catch (e) { /* ignore */ } return; }
+    await self.clients.openWindow(target);
+  })());
+});

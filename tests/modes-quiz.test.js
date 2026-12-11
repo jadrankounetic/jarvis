@@ -205,7 +205,7 @@ const lastUserBubble = () => { const m = [...d.querySelectorAll('.msg-user .msg-
 
   console.log('--- 11. Postavke ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 14.4', 'Verzija 14.4');
+  pass($('versionLabel').textContent === 'Verzija 15.0', 'Verzija 15.0');
   pass($('modeSelect').value === 'normal' && $('modeSelect').options.length === 4, 'Postavke: izbornik "Način rada" s 4 opcije');
   pass($('quizVoiceToggle').checked === false, 'Postavke: "Kviz s glasom" isključen');
   $('modeSelect').value = 'detektiv'; $('quizVoiceToggle').checked = true; click($('saveSettings')); await sleep(60);

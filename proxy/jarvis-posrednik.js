@@ -11,7 +11,7 @@
 const ALLOWED_ORIGINS = ['https://<korisnik>.github.io'];
 const TUYA_HOST = /^https:\/\/openapi(-[a-z]+)?\.tuya(eu|us|cn|in)\.com$/;
 const PASS = ['client_id', 'sign', 't', 'sign_method', 'access_token', 'nonce', 'content-type'];
-const VERSION = 7; // 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
+const VERSION = 8; // 8: pravila po vanjskoj temperaturi, obavijesti na mobitel (Web Push), tjedni izvještaj; 7: 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
 const MAX_FILE = 20 * 1024 * 1024; // KV value limit is 25 MiB
 
 // hOn (kao službena aplikacija; prema otvorenom projektu pyhOn)
@@ -59,7 +59,7 @@ export default {
         if (url.pathname === '/jarvis/pc/upload') return json(await pcUpload(env, url, raw, request), 200, cors);
         if (url.pathname === '/jarvis/pc/file') return await fileResponse(env, url.searchParams.get('id'), cors);
         const text = new TextDecoder().decode(raw);
-        return json(await jarvisRoute(request.method, url, text ? JSON.parse(text) : null, env), 200, cors);
+        return json(await jarvisRoute(request.method, url, text ? JSON.parse(text) : null, env, request.headers.get('Origin') || ''), 200, cors);
       } catch (e) {
         return json({ success: false, msg: String(e && e.message || e) }, 200, cors);
       }
@@ -88,7 +88,7 @@ async function checkJarvis(request, env, url, body) {
   return sign === expect ? '' : 'neispravan potpis (Access Secret u Jarvisu i na Cloudflareu nije isti)';
 }
 
-async function jarvisRoute(method, url, body, env) {
+async function jarvisRoute(method, url, body, env, reqOrigin) {
   const p = url.pathname;
   if (p === '/jarvis/ping') {
     return { success: true, result: { version: VERSION, kv: !!env.JARVIS_KV, tuya: !!(env.TUYA_ID && env.TUYA_SECRET), hon: !!(env.HON_EMAIL && env.HON_PASSWORD), shop: !!env.JARVIS_KV, code: !!(env.GITHUB_TOKEN && env.GITHUB_REPO),
@@ -107,6 +107,23 @@ async function jarvisRoute(method, url, body, env) {
     if (method === 'DELETE') {
       const ids = (url.searchParams.get('id') || '').split(',');
       await env.JARVIS_KV.put('timers', JSON.stringify(list.filter(x => !ids.includes(x.id))));
+      return { success: true, result: true };
+    }
+  }
+  if (p.startsWith('/jarvis/push')) return { success: true, result: await pushRoute(method, url, body, env, reqOrigin) };
+  if (p === '/jarvis/report') return { success: true, result: method === 'POST' ? await weeklyReport(env, Date.now(), true) : await kvGet(env, 'report', null) };
+  if (p === '/jarvis/rules') {
+    needKv(env);
+    const list = await kvGet(env, 'rules', []);
+    if (method === 'GET') return { success: true, result: { rules: list } };
+    if (method === 'POST') {
+      const r = ruleClean(body || {});
+      await env.JARVIS_KV.put('rules', JSON.stringify([...list.filter(x => x.id !== r.id), r].slice(-30)));
+      return { success: true, result: r };
+    }
+    if (method === 'DELETE') {
+      const ids = (url.searchParams.get('id') || '').split(',');
+      await env.JARVIS_KV.put('rules', JSON.stringify(list.filter(x => !ids.includes(x.id))));
       return { success: true, result: true };
     }
   }
@@ -134,7 +151,6 @@ async function runDue(env, now) {
   const last = Number(await env.JARVIS_KV.get('cron_at')) || 0;
   if (now - last > 9 * 60000) { try { await env.JARVIS_KV.put('cron_at', String(now)); } catch {} } // never let the mark block the timers
   const list = await kvGet(env, 'timers', []);
-  if (!list.length) return;
   const keep = [], log = [];
   let changed = false;
   for (const t of list) {
@@ -154,6 +170,10 @@ async function runDue(env, now) {
     catch (e) { log.push({ t: now, id: t.id, label: t.label, ok: false, msg: String(e.message || e) }); }
   }
   if (changed) await env.JARVIS_KV.put('timers', JSON.stringify(keep));
+  try { log.push(...await runRules(env, now)); } catch (e) { log.push({ t: now, id: 'rules', label: 'Pravila', ok: false, msg: String(e.message || e) }); }
+  try { await runPushQueue(env, now); } catch (e) { /* next minute */ }
+  try { await weeklyReport(env, now, false); } catch (e) { log.push({ t: now, id: 'report', label: 'Tjedni izvještaj', ok: false, msg: String(e.message || e) }); }
+  for (const x of log) if (!x.ok && x.id !== 'report') { try { await notifyAll(env, { title: '⚠ ' + (x.label || 'Raspored'), body: x.msg || 'greška', tag: 'err-' + x.id }); } catch (e) { /* ignore */ } }
   if (log.length) await env.JARVIS_KV.put('log', JSON.stringify([...log, ...await kvGet(env, 'log', [])].slice(0, 30)));
 }
 async function runTimer(env, t) {
@@ -365,6 +385,12 @@ async function pcRoute(method, url, body, env) {
     const names = await kvGet(env, 'pcs', []);
     return names;
   }
+  if (p === '/jarvis/pc/seen') { // { name: last heartbeat ms }
+    const names = await kvGet(env, 'pcs', []);
+    const out = {};
+    for (const n of names) out[n] = Number(await env.JARVIS_KV.get('seen:' + n)) || 0;
+    return out;
+  }
   if (p === '/jarvis/pc/pair' && method === 'POST') {
     const name = String((body || {}).name || '').trim().slice(0, 40);
     if (!name) throw new Error('računalo treba ime');
@@ -443,6 +469,7 @@ async function agentRoute(request, env, url) {
     if ((request.headers.get('x-pc-sign') || '') !== expect) return json({ success: false, msg: 'neispravan potpis računala — poveži ga ponovno' }, 401);
     if (url.pathname === '/agent/poll') {
       const since = Number(url.searchParams.get('since')) || 0, now = Date.now();
+      if (url.searchParams.get('hb') === '1') await env.JARVIS_KV.put('seen:' + name, String(now)); // ~every 15 min — "last seen" for Jarvis
       const q = (await kvGet(env, 'pcq:' + name, [])).filter(c => alive(c, now) && (c.keep || c.ts > since));
       return json({ success: true, result: { cmds: q, now } });
     }
@@ -648,4 +675,187 @@ async function shopPublic(request, env, url) {
     await env.JARVIS_KV.put('shop', JSON.stringify(list));
   }
   return { items: list.filter(i => !i.del).map(i => ({ id: i.id, text: i.text, done: i.done })) };
+}
+
+// ---------- Pravila po vanjskoj temperaturi ----------
+// { id, op: '>'|'<', value, loops: '1111111' (Sunday first), from: 'HH:mm', to: 'HH:mm', lat, lon, tz, action: { kind, … like a timer } }
+// Checked every 10 minutes inside the window; acts at most once a day (lastFired). Weather: Open-Meteo, no key.
+function ruleClean(r) {
+  const hm = /^([01]\d|2[0-3]):[0-5]\d$/;
+  if (!r.id || !/^[\w-]{1,40}$/.test(r.id)) throw new Error('pravilo bez oznake');
+  if (!['>', '<'].includes(r.op) || !isFinite(r.value) || Math.abs(r.value) > 60) throw new Error('neispravan uvjet temperature');
+  if (!/^[01]{7}$/.test(r.loops || '') || !hm.test(r.from || '') || !hm.test(r.to || '')) throw new Error('neispravni dani ili sati');
+  if (!(Math.abs(r.lat) <= 90 && Math.abs(r.lon) <= 180)) throw new Error('nema lokacije');
+  const a = r.action || {};
+  if (a.kind === 'hon') { if (!a.hon || !a.hon.mac) throw new Error('neispravna radnja klime'); }
+  else if (a.kind === 'tuya') { if (!TUYA_HOST.test(a.base || '') || !a.devId || !Array.isArray(a.commands)) throw new Error('neispravna radnja uređaja'); }
+  else throw new Error('nepoznata radnja');
+  return { id: r.id, op: r.op, value: Number(r.value), loops: r.loops, from: r.from, to: r.to, lat: Number(r.lat), lon: Number(r.lon), tz: String(r.tz || 'Europe/Zagreb').slice(0, 40),
+    action: a, label: String(a.label || '').slice(0, 60), desc: String(a.desc || '').slice(0, 80), created: Number(r.created) || Date.now(), lastFired: r.lastFired || '' };
+}
+async function outdoorTemp(lat, lon) {
+  const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m`);
+  const j = await r.json();
+  const t = j && j.current && j.current.temperature_2m;
+  if (typeof t !== 'number') throw new Error('vanjska temperatura nije dostupna');
+  return t;
+}
+async function runRules(env, now) {
+  const lpNow = localParts(now, 'Europe/Zagreb');
+  if (Number(lpNow.hm.slice(3)) % 10 !== 0) return []; // every 10 minutes
+  const rules = await kvGet(env, 'rules', []);
+  if (!rules.length) return [];
+  const temps = {}, log = [];
+  let changed = false;
+  for (const r of rules) {
+    const lp = localParts(now, r.tz);
+    if (r.loops[lp.day] !== '1' || lp.hm < r.from || lp.hm >= r.to || r.lastFired === lp.date) continue;
+    const key = r.lat + ',' + r.lon;
+    try {
+      if (temps[key] === undefined) temps[key] = await outdoorTemp(r.lat, r.lon);
+      const t = temps[key];
+      if (!(r.op === '>' ? t > r.value : t < r.value)) continue;
+      await runTimer(env, r.action);
+      r.lastFired = lp.date; changed = true;
+      log.push({ t: now, id: r.id, label: r.label || r.action.label, ok: true, msg: `${r.desc || r.action.desc || ''} — vani ${Math.round(t)} °C` });
+      await notifyAll(env, { title: '🌡 Pravilo izvršeno', body: `${r.label || r.action.label}: ${r.desc || r.action.desc || ''} (vani ${Math.round(t)} °C)`, tag: 'rule-' + r.id });
+    } catch (e) { log.push({ t: now, id: r.id, label: r.label || 'Pravilo', ok: false, msg: String(e.message || e) }); }
+  }
+  if (changed) await env.JARVIS_KV.put('rules', JSON.stringify(rules));
+  return log;
+}
+
+// ---------- Obavijesti na mobitel (Web Push, RFC 8291 + VAPID RFC 8292) ----------
+// The proxy makes its own VAPID key once (kept in KV). Jarvis subscribes in Chrome and sends the subscription here.
+// Queue: Jarvis keeps the list of future notices (reminders, birthdays, warranties) here; the Cron sends them on time.
+const b64d = s => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((String(s).length + 3) % 4)), c => c.charCodeAt(0));
+const cat = (...a) => { const out = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let o = 0; for (const x of a) { out.set(x, o); o += x.length; } return out; };
+async function vapidKeys(env) {
+  let k = await kvGet(env, 'vapid', null);
+  if (!k) {
+    const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    const jwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
+    const pub = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+    k = { jwk, pub: b64url(pub) };
+    await env.JARVIS_KV.put('vapid', JSON.stringify(k));
+  }
+  return k;
+}
+async function vapidAuth(env, endpoint, subject) {
+  const k = await vapidKeys(env);
+  const u = new URL(endpoint);
+  const head = b64url(enc.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
+  const body = b64url(enc.encode(JSON.stringify({ aud: u.origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: subject || 'mailto:jarvis@example.com' })));
+  const key = await crypto.subtle.importKey('jwk', k.jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, enc.encode(head + '.' + body)));
+  return `vapid t=${head}.${body}.${b64url(sig)}, k=${k.pub}`;
+}
+async function hkdf(salt, ikm, info, len) {
+  const key = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, key, len * 8));
+}
+// aes128gcm content encoding for one push message (one record, no padding)
+async function pushEncrypt(sub, payload, fixed) {
+  const uaPub = b64d(sub.keys.p256dh), auth = b64d(sub.keys.auth);
+  const eph = fixed ? fixed.pair : await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const asPub = new Uint8Array(await crypto.subtle.exportKey('raw', eph.publicKey));
+  const uaKey = await crypto.subtle.importKey('raw', uaPub, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, eph.privateKey, 256));
+  const ikm = await hkdf(auth, shared, cat(enc.encode('WebPush: info\0'), uaPub, asPub), 32);
+  const salt = fixed ? fixed.salt : crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, enc.encode('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await hkdf(salt, ikm, enc.encode('Content-Encoding: nonce\0'), 12);
+  const key = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, cat(enc.encode(payload), new Uint8Array([2]))));
+  const head = new Uint8Array(21); head.set(salt, 0); new DataView(head.buffer).setUint32(16, 4096); head[20] = 65;
+  return cat(head, asPub, ct);
+}
+async function pushSend(env, sub, msg) {
+  if (!/^https:\/\//.test(sub.endpoint || '')) return 'bad';
+  const body = await pushEncrypt(sub, JSON.stringify(msg));
+  const r = await fetch(sub.endpoint, { method: 'POST', body, headers: { TTL: '86400', Urgency: 'high', 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream',
+    Authorization: await vapidAuth(env, sub.endpoint, sub.subject) } });
+  if (r.status === 404 || r.status === 410) return 'gone';
+  if (!r.ok) throw new Error('push ' + r.status);
+  return 'ok';
+}
+async function notifyAll(env, msg) {
+  if (!env.JARVIS_KV) return 0;
+  const subs = await kvGet(env, 'push_subs', []);
+  if (!subs.length) return 0;
+  let sent = 0; const keep = [];
+  for (const s of subs) {
+    try { const r = await pushSend(env, s, msg); if (r === 'ok') { sent++; keep.push(s); } else if (r !== 'gone') keep.push(s); }
+    catch { keep.push(s); }
+  }
+  if (keep.length !== subs.length) await env.JARVIS_KV.put('push_subs', JSON.stringify(keep));
+  return sent;
+}
+async function pushRoute(method, url, body, env, origin) {
+  needKv(env);
+  const p = url.pathname;
+  if (p === '/jarvis/push/key') return { key: (await vapidKeys(env)).pub, subs: (await kvGet(env, 'push_subs', [])).length };
+  if (p === '/jarvis/push/subscribe' && method === 'POST') {
+    const s = (body || {}).sub || {};
+    if (!/^https:\/\//.test(s.endpoint || '') || !s.keys || !s.keys.p256dh || !s.keys.auth) throw new Error('neispravna pretplata');
+    const subject = /^https:\/\/[\w.-]+$/.test(origin) ? origin : 'mailto:jarvis@example.com';
+    const list = (await kvGet(env, 'push_subs', [])).filter(x => x.endpoint !== s.endpoint);
+    list.push({ endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth }, subject, label: String((body || {}).label || '').slice(0, 40), at: Date.now() });
+    await env.JARVIS_KV.put('push_subs', JSON.stringify(list.slice(-5)));
+    return { subs: Math.min(list.length, 5) };
+  }
+  if (p === '/jarvis/push/subscribe' && method === 'DELETE') {
+    const ep = url.searchParams.get('endpoint') || '';
+    const list = await kvGet(env, 'push_subs', []);
+    await env.JARVIS_KV.put('push_subs', JSON.stringify(list.filter(x => x.endpoint !== ep)));
+    return { subs: list.filter(x => x.endpoint !== ep).length };
+  }
+  if (p === '/jarvis/push/test' && method === 'POST') return { sent: await notifyAll(env, { title: 'J.A.R.V.I.S.', body: 'Obavijesti rade. ✓', tag: 'test' }) };
+  if (p === '/jarvis/push/queue' && method === 'POST') { // the whole list of future notices from Jarvis
+    const q = (Array.isArray((body || {}).items) ? body.items : []).filter(x => x && x.id && x.at > Date.now() - 60000)
+      .map(x => ({ id: String(x.id).slice(0, 60), at: Number(x.at), title: String(x.title || 'J.A.R.V.I.S.').slice(0, 80), body: String(x.body || '').slice(0, 300) }))
+      .sort((a, b) => a.at - b.at).slice(0, 200);
+    await env.JARVIS_KV.put('push_queue', JSON.stringify(q));
+    return { queued: q.length };
+  }
+  throw new Error('nepoznata putanja ' + p);
+}
+async function runPushQueue(env, now) {
+  const q = await kvGet(env, 'push_queue', []);
+  if (!q.length || q[0].at > now) return;
+  const due = q.filter(x => x.at <= now), rest = q.filter(x => x.at > now);
+  await env.JARVIS_KV.put('push_queue', JSON.stringify(rest));
+  for (const x of due) if (now - x.at < 6 * 3600000) await notifyAll(env, { title: x.title, body: x.body, tag: x.id });
+}
+
+// ---------- Tjedni izvještaj ----------
+// Sunday 18:00: what ran, what failed, which computers were silent, which code changes happened — as a
+// notification and as a card in Jarvis ("tjedni izvještaj"). Each problem carries a suggested fix sentence.
+async function weeklyReport(env, now, force) {
+  const lp = localParts(now, 'Europe/Zagreb');
+  if (!force && !(lp.day === 0 && lp.hm === '18:00')) return null;
+  const week = now - 7 * 86400000;
+  const log = (await kvGet(env, 'log', [])).filter(x => x.t >= week);
+  const ok = log.filter(x => x.ok), bad = log.filter(x => !x.ok);
+  const items = [];
+  const byMsg = {};
+  for (const b of bad) { const k = (b.label || '') + ' — ' + (b.msg || ''); byMsg[k] = (byMsg[k] || 0) + 1; }
+  for (const [k, n] of Object.entries(byMsg).slice(0, 5)) items.push({ level: 'error', text: `${k}${n > 1 ? ` (${n}×)` : ''}`, fix: `U rasporedu ili pravilu "${k.split(' — ')[0]}" posrednik javlja grešku "${k.split(' — ')[1] || ''}". Provjeri uzrok i ispravi Jarvisa da tu grešku jasnije objasni korisniku.` });
+  const names = await kvGet(env, 'pcs', []);
+  for (const n of names) {
+    const seen = Number(await env.JARVIS_KV.get('seen:' + n)) || 0;
+    if (!seen) items.push({ level: 'info', text: `Računalo ${n} se još nije javilo (treba Jarvis PC 6).` });
+    else if (now - seen > 3 * 86400000) items.push({ level: 'warn', text: `Računalo ${n} se nije javilo ${Math.floor((now - seen) / 86400000)} dana.` });
+  }
+  const cron = Number(await env.JARVIS_KV.get('cron_at')) || 0;
+  if (now - cron > 30 * 60000) items.push({ level: 'error', text: 'Raspored (Cron) na Cloudflareu ne radi.' });
+  const ids = await kvGet(env, 'code_ids', []);
+  const changes = [];
+  for (const i of ids.slice(0, 10)) { const r = await kvGet(env, 'code:' + i, null); if (r && r.at >= week) changes.push(r); }
+  const rep = { at: now, from: week, ran: ok.length, failed: bad.length, items, changes: changes.map(c => ({ text: c.text, state: c.state })),
+    rules: (await kvGet(env, 'rules', [])).length, timers: (await kvGet(env, 'timers', [])).length };
+  await env.JARVIS_KV.put('report', JSON.stringify(rep));
+  const problems = items.filter(i => i.level !== 'info').length;
+  await notifyAll(env, { title: '📋 Tjedni izvještaj', body: `${ok.length} izvršeno po rasporedu${bad.length ? `, ${bad.length} s greškom` : ''}${problems ? ` · ${problems} za pogledati` : ' · sve u redu'}${changes.length ? ` · ${changes.length} izmjena koda` : ''}.`, tag: 'report', open: 'report' });
+  return rep;
 }

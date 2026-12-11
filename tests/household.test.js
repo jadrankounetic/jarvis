@@ -149,8 +149,10 @@ function makePhone(opts = {}) {
   pass(nc && nc.textContent.includes('Danas: Martina — rođendan (30.)') && nc.textContent.includes('Za 10 dana istječe garancija: Televizor'), 'Kartica: rođendan danas (30.) i garancija za 10 dana');
   ph.click(ph.btn(nc, 'Čestitka')); await sleep(20);
   pass(decodeURIComponent(ph.P.links[ph.P.links.length - 1] || '').includes('Sretan rođendan, Martina! 🎉'), 'Tipka "Čestitka" otvara WhatsApp s gotovom čestitkom');
-  const briefing = ph.P.gemini.find(b => JSON.stringify(b).includes('Uključi i ove podsjetnike'));
-  pass(briefing && JSON.stringify(briefing).includes('Martina') && JSON.stringify(briefing).includes('ideju za poklon'), 'Jutarnji brifing spominje rođendan i predlaže poklon');
+  await ph.waitFor(() => ph.P.gemini.find(b => JSON.stringify(b).includes('ideju za poklon')), 'briefing AI', 8000);
+  const briefing = ph.P.gemini.find(b => JSON.stringify(b).includes('ideju za poklon'));
+  pass(ph.cards('PREGLED DANA').length && ph.cards('PREGLED DANA')[0].textContent.includes('Martina — rođendan danas'), 'Jutarnji brifing: lokalni pregled dana (rođendan danas)');
+  pass(briefing && JSON.stringify(briefing).includes('Martina') && JSON.stringify(briefing).includes('NE ponavljaj'), 'Pa model: samo ono što zna samo on + ideja za poklon (bez ponavljanja)');
 
   // ================= Sharing =================
   console.log('--- 5. Podijeli s Jarvisom ---');

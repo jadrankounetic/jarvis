@@ -78,7 +78,7 @@ async function cmd(type, args) {
 }
 // 2. status
 let s = await cmd('status');
-pass(s.done && s.ok && s.data.cpu >= 0 && s.data.memTotal > 0 && s.data.agent === 5, 'Stanje: procesor, memorija, verzija programa');
+pass(s.done && s.ok && s.data.cpu >= 0 && s.data.memTotal > 0 && s.data.agent === 6, 'Stanje: procesor, memorija, verzija programa');
 // 3. power / media / open
 s = await cmd('power', { action: 'shutdown' });
 pass(s.ok && JSON.stringify(spawned.pop()).includes('"shutdown.exe","/s","/t","30"'), 'Ugasi: shutdown /s /t 30 (30 s upozorenja)');
@@ -195,6 +195,22 @@ agent._set({ execOut: async (file, args) => { if (file === 'cscript.exe') script
   pass(!s.ok, 'Prazan tekst se odbija');
   agent._set({ execOut: async (file, args) => { if (file === 'cscript.exe') scripts.push(readFileSync(args[args.length - 1], 'utf8')); return ''; } });
 }
+// 3e. Wake-on-LAN
+{
+  const sent = [];
+  agent._set({ udpSend: async (buf, port, addr) => { sent.push({ buf, port, addr }); } });
+  s = await cmd('wake', { mac: '1C-69-7A-0A-12-34', ip: '192.168.1.23', mask: '255.255.255.0' });
+  const pkt = sent[0] && sent[0].buf;
+  pass(s.ok && pkt && pkt.length === 102 && pkt.slice(0, 6).equals(Buffer.alloc(6, 0xff)) && pkt.slice(6, 12).toString('hex') === '1c697a0a1234' && pkt.slice(96).toString('hex') === '1c697a0a1234', 'Čarobni paket: 6×FF + 16× MAC');
+  pass(sent.some(x => x.addr === '255.255.255.255' && x.port === 9) && sent.some(x => x.addr === '192.168.1.255' && x.port === 7) && s.data.sent === sent.length && sent.length >= 12, 'Šalje na opći i mrežni broadcast, portovi 9 i 7, tri puta');
+  s = await cmd('wake', { mac: 'nije-mac' });
+  pass(!s.ok && /neispravna MAC/.test(s.error), 'Neispravna MAC adresa se odbija');
+  agent._set({ udpSend: async () => { throw new Error('EACCES'); } });
+  s = await cmd('wake', { mac: '1c:69:7a:0a:12:34' });
+  pass(!s.ok && /nije poslan/.test(s.error), 'Mreža ne da slati: jasna greška');
+  s = await cmd('status', {});
+  pass(s.ok && Array.isArray(s.data.net), 'Stanje računala sadrži mrežne kartice (za buđenje)');
+}
 // 4. files: PC → phone
 s = await cmd('list');
 pass(s.ok && s.data.roots && s.data.items.map(i => i.name).join(',') === 'radna površina,dokumenti,preuzimanja,slike,glazba,videozapisi', 'Mape: samo osobne mape korisnika');
@@ -223,6 +239,7 @@ await agent.tick(cfg);
 s = (await jj('GET', '/jarvis/pc/result?id=' + r.result.cmdId)).result;
 pass(s.data.path.endsWith('Slika 1 (1).jpg'), 'Isto ime: ne prepisuje, dodaje (1)');
 // 6. security & housekeeping
+{ const seen = (await jj('GET', '/jarvis/pc/seen')).result; pass(seen.Staro > Date.now() - 600000, 'Računalo se javlja posredniku (zadnje javljanje za tjedni izvještaj)'); }
 const bad = await fetch(PROXY + '/agent/poll?since=0', { headers: { 'x-pc-name': 'Staro', 'x-pc-t': String(Date.now()), 'x-pc-sign': 'X' } });
 pass(bad.status === 401, 'Program s krivim ključem: 401');
 const nocors = await fetch(PROXY + '/jarvis/pc/list');

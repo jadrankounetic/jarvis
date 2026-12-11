@@ -87,7 +87,7 @@ const pass = (c, m) => console.log((c ? 'PASS' : 'FAIL') + ' — ' + m);
   await say('budi balansiran');
   await say('možeš li biti malo duhovitiji');
   pass(ls('jarvis_personality') === '2', 'Slobodna rečenica → alat change_setting promijenio ton');
-  await say('kakvo je vrijeme');
+  await say('tko je napisao Hamleta');
   const sys = gemini[gemini.length - 1].systemInstruction.parts[0].text;
   pass(/sarcastic/i.test(sys), 'Od sljedećeg pitanja model koristi novi ton');
 
@@ -102,7 +102,7 @@ const pass = (c, m) => console.log((c ? 'PASS' : 'FAIL') + ' — ' + m);
 
   console.log('--- 5. Postavke dodirom ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 14.4', 'Verzija 14.4 u postavkama');
+  pass($('versionLabel').textContent === 'Verzija 15.0', 'Verzija 15.0 u postavkama');
   pass($('themeSelect').options.length === 4 && $('themeSelect').value === 'plava', 'Izbornik tema prikazuje trenutnu temu');
   $('themeSelect').value = 'zelena'; click($('saveSettings')); await sleep(40);
   pass(theme() === 'zelena' && ls('jarvis_theme') === 'zelena', 'Odabir teme u postavkama i Save → tema primijenjena');

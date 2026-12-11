@@ -52,7 +52,7 @@ async function jreq(method, path, body, secret = 'tsecret') {
   return { status: r.status, j: await r.json() };
 }
 let x = await jreq('GET', '/jarvis/ping');
-pass(x.j.result.version === 7 && x.j.result.code === true, 'Ping: v7, izmjena koda postavljena');
+pass(x.j.result.version === 8 && x.j.result.code === true, 'Ping: v8, izmjena koda postavljena');
 x = await jreq('POST', '/jarvis/code/request', { text: 'dodaj sat' }, 'krivo');
 pass(x.status === 401 && !dispatched, 'Bez Jarvisovog potpisa nema izmjene koda');
 x = await jreq('POST', '/jarvis/code/request', { text: 'dodaj sat na ekran' });

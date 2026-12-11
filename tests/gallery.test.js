@@ -81,7 +81,7 @@ const lastVision = () => G.vision[G.vision.length - 1];
   pass(v && v.contents[0].parts.some(p => p.inlineData && p.inlineData.data === 'GALIMG') && JSON.stringify(v).includes('koliko kalorija ima ovo'), 'Prvo pitanje nakon odabira ide uz sliku');
   pass(lastSpoken() === 'Na slici je šalica kave.', 'Jarvis odgovara o slici');
   const nChat = G.chat.length;
-  await say('kakvo je vrijeme sutra');
+  await say('tko je napisao Hamleta');
   pass(G.chat.length === nChat + 1 && G.vision.length === 1, 'Sljedeće nepovezano pitanje ide normalnom razgovoru, ne slici');
 
   console.log('--- 3. Tipka "Pročitaj dokument" i glas "pročitaj račun" ---');

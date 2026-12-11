@@ -20,8 +20,16 @@ const tuyaLog = [];
 let pcs = new Set(), pcCmds = [], pcResults = {}, cmdSeq = 0, pcOnline = true, uploads = [];
 const files = { f1: { body: '%PDF račun', name: 'Račun struja.pdf', type: 'application/pdf' }, f2: { body: 'JPEGDATA', name: 'ekran.jpg', type: 'image/jpeg' } };
 function binRes(body, name, type) { return { ok: true, status: 200, headers: { get: k => ({ 'x-file-name': encodeURIComponent(name), 'x-file-type': type })[k.toLowerCase()] || null }, blob: async () => new Blob([body], { type }), json: async () => ({}) }; }
+const asleep = new Set(), pendingSleep = {}; let wakeOld = false;
 function fakeAgent(c) {
+  if (c.type === 'wake') {
+    if (wakeOld && c.pc === 'Radno') return { ok: false, error: 'nepoznata naredba wake' };
+    const t = c.args.mac === '1c:69:7a:0a:12:34' ? 'NUC' : null;
+    if (t && asleep.has(t)) setTimeout(() => { asleep.delete(t); for (const q of pendingSleep[t] || []) pcResults[q.id] = fakeAgent(q.b); pendingSleep[t] = []; }, 2000);
+    return { ok: true, data: { sent: 12, to: ['255.255.255.255', '192.168.1.255'], by: c.pc } };
+  }
   const a = c.args || {};
+  if (c.type === 'status' && c.pc === 'NUC') return { ok: true, data: { os: 'Windows 11 Pro', cpu: 3, memUsed: 4e9, memTotal: 16e9, uptime: 600, agent: 6, net: [{ ifname: 'Wi-Fi', mac: 'aa:aa:aa:aa:aa:aa', ip: '192.168.1.40', mask: '255.255.255.0' }, { ifname: 'Ethernet', mac: '1c:69:7a:0a:12:34', ip: '192.168.1.23', mask: '255.255.255.0' }] } };
   if (c.type === 'status') return { ok: true, data: { name: 'STARO-PC', os: 'Windows 7', cpu: 12, memUsed: 3.2 * 1073741824, memTotal: 8 * 1073741824, diskFree: 120 * 1073741824, diskTotal: 500 * 1073741824, uptime: 3 * 3600 + 20 * 60, agent: 1 } };
   if (c.type === 'media' && (a.action === 'set' || a.action === 'get')) {
     if (c.pc === 'Staro') return { ok: false, error: 'nepoznata radnja ' + a.action };
@@ -78,7 +86,8 @@ function worker(url, opts) {
   if (u.pathname === '/jarvis/pc/cmd') {
     if (!pcs.has(b.pc)) return res({ success: false, msg: `računalo "${b.pc}" nije povezano` });
     const id = 'c' + (++cmdSeq); pcCmds.push({ id, ...b });
-    if (pcOnline) pcResults[id] = fakeAgent(b);
+    if (asleep.has(b.pc)) (pendingSleep[b.pc] = pendingSleep[b.pc] || []).push({ id, b });
+    else if (pcOnline) pcResults[id] = fakeAgent(b);
     return res({ success: true, result: { id } });
   }
   if (u.pathname === '/jarvis/pc/result') { const r = pcResults[u.searchParams.get('id')]; return res({ success: true, result: r ? { done: true, ...r } : { done: false } }); }
@@ -176,7 +185,7 @@ async function waitFor(fn, l, ms = 4000) { const t = Date.now(); while (Date.now
 const click = el => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
 const idle = () => $('stateLabel').textContent === 'STANDBY';
 const pass = (c, m) => console.log((c ? 'PASS' : 'FAIL') + ' — ' + m);
-const say = async (u) => { await waitFor(idle, 'idle'); speechQueue.push(u); click($('micBtn')); await sleep(80); await waitFor(() => idle() && !speechQueue.length, 'after ' + u); await sleep(200); await waitFor(idle, 'idle2'); };
+const say = async (u, ms) => { await waitFor(idle, 'idle'); speechQueue.push(u); click($('micBtn')); await sleep(80); await waitFor(() => idle() && !speechQueue.length, 'after ' + u, ms); await sleep(200); await waitFor(idle, 'idle2', ms); };
 const lastSpeak = () => events[events.length - 1] || '';
 const dev = id => devices.find(x => x.id === id);
 const swOf = (id, code) => (dev(id).status || extraStatus[id]).find(s => s.code === code).value;
@@ -206,7 +215,7 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   await sleep(3800);
   console.log('--- 1. Dodavanje računala ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 14.4', 'Verzija 14.4');
+  pass($('versionLabel').textContent === 'Verzija 15.0', 'Verzija 15.0');
   pass($('pcList').textContent.includes('Još nema povezanih računala'), 'Postavke: još nema računala');
   $('pcNameInput').value = 'Staro'; click($('addPcBtn'));
   await waitFor(() => $('pcStatus').textContent.includes('ABCD-EF23'), 'pair');
@@ -430,6 +439,26 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   pass(pcCmds.length === n || lastCmd2().type !== 'clipboard', 'Poruka koja spominje računalo nije međuspremnik');
   await say('otvori index.hr na NUC-u');
   pass(lastCmd2().pc === 'NUC' && lastCmd2().type === 'open' && lastCmd2().args.target === 'https://index.hr', '"otvori index.hr na NUC-u" → https://index.hr');
+  // ---- Wake-on-LAN (v15.0) ----
+  await say('probudi NUC');
+  pass(lastSpeak().startsWith('Ne znam MAC adresu računala NUC') || lastSpeak() === 'Računalo NUC je već budno.' || /već budno/.test(lastSpeak()), 'Budno računalo: "već budno" (ili traži MAC)');
+  await say('stanje računala NUC');
+  const nucW = JSON.parse(w.localStorage.getItem('jarvis_pcs')).find(p => p.name === 'NUC').wake;
+  pass(nucW && nucW.mac === '1c:69:7a:0a:12:34' && nucW.ip === '192.168.1.23', 'Iz stanja računala Jarvis zapamti MAC (kabelska kartica ima prednost)');
+  asleep.add('NUC');
+  n = pcCmds.length;
+  await say('probudi NUC', 30000);
+  const wk = pcCmds.slice(n).filter(c => c.type === 'wake');
+  pass(wk.length === 2 && wk.every(c => c.args.mac === '1c:69:7a:0a:12:34' && c.args.ip === '192.168.1.23') && wk.map(c => c.pc).sort().join() === 'Radno,Staro', 'Signal za buđenje šalju ostala računala (MAC, IP, maska)');
+  pass(/^Računalo NUC je budno\.|NUC je budno\./.test(lastSpeak()) && [...d.querySelectorAll('.msg-assistant .msg-text')].some(m => /Poslao sam signal za buđenje preko računala (Staro|Radno)/.test(m.textContent)), 'Čeka da se NUC javi: "NUC je budno"');
+  pass(!asleep.has('NUC'), 'NUC se probudio');
+  n = pcCmds.length;
+  await say('upali glazbu na NUC-u');
+  pass(!pcCmds.slice(n).some(c => c.type === 'wake' || (c.type === 'status' && c.pc === 'NUC')), '"upali glazbu na NUC-u" nije buđenje');
+  click($('settingsBtn')); await sleep(80);
+  const macIn = [...d.querySelectorAll('.pc-mac')].find(i => i.value === '1c:69:7a:0a:12:34');
+  pass(!!macIn, 'Settings → Računala: MAC za buđenje');
+  click($('closeSettings') || $('saveSettings')); await sleep(60);
   modelPlan = (fr) => fr.length === 0 ? { name: 'pc_control', args: { action: 'set_volume', pc: 'NUC', level: 55 } } : null;
   await say('namjesti onaj mali kompjuter da bude ugodno za gledanje');
   pass(lastCmd2().args.action === 'set' && lastCmd2().args.level === 55, 'AI alat: set_volume');

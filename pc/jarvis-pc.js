@@ -12,8 +12,9 @@ const os = require('os');
 const crypto = require('crypto');
 const cp = require('child_process');
 const net = require('net');
+const dgram = require('dgram');
 
-const VERSION = 5; // 5: daljinski za film (MPC-HC), međuspremnik; 4: 4: točna glasnoća u postocima, izbor playera za video; 3: 3: videozapisi (datoteke, YouTube, poveznice s mobitela) preko cijelog ekrana; 2: 2: prave mape iz registra (OneDrive na Windowsu 11), oštra slika ekrana uz povećanje prikaza, disk bez wmic
+const VERSION = 6; // 6: buđenje drugog računala (Wake-on-LAN), javljanje posredniku; 5: 5: daljinski za film (MPC-HC), međuspremnik; 4: 4: točna glasnoća u postocima, izbor playera za video; 3: 3: videozapisi (datoteke, YouTube, poveznice s mobitela) preko cijelog ekrana; 2: 2: prave mape iz registra (OneDrive na Windowsu 11), oštra slika ekrana uz povećanje prikaza, disk bez wmic
 let IS_WIN = process.platform === 'win32';
 const DIR = process.pkg ? path.dirname(process.execPath) : __dirname;
 const CFG_FILE = path.join(DIR, 'jarvis-pc.json');
@@ -207,6 +208,7 @@ async function status() {
     cpu: total ? Math.round(100 * (1 - idle / total)) : 0,
     memUsed: os.totalmem() - os.freemem(), memTotal: os.totalmem(), uptime: Math.round(os.uptime()), agent: VERSION,
     players: ['vlc', 'windows media player', 'mpc-hc', 'potplayer'].filter(function (k) { return !!programs()[k]; }),
+    net: lanInfo(),
   };
   if (IS_WIN) {
     try {
@@ -361,6 +363,56 @@ async function playVideo(a) {
   }
   return { kind: 'file', playing: f.name, path: f.path, player: player, others: hits.slice(1, 6).map(function (h) { return h.name; }), total: hits.length };
 }
+// ---------- Wake-on-LAN ----------
+// This computer's wired/Wi-Fi adapters (MAC, IP, mask) — Jarvis keeps them so another computer can wake this one.
+function lanInfo() {
+  const out = [];
+  const ifs = os.networkInterfaces();
+  Object.keys(ifs).forEach(function (n) {
+    (ifs[n] || []).forEach(function (a) {
+      if (a.family !== 'IPv4' && a.family !== 4) return;
+      if (a.internal || !a.mac || /^00(:00){5}$/.test(a.mac) || /virtual|vmware|vbox|hyper-v|vethernet|loopback|bluetooth|tap|tun/i.test(n)) return;
+      out.push({ ifname: n, mac: a.mac.toLowerCase(), ip: a.address, mask: a.netmask });
+    });
+  });
+  return out;
+}
+function broadcastOf(ip, mask) {
+  const a = String(ip || '').split('.').map(Number), m = String(mask || '').split('.').map(Number);
+  if (a.length !== 4 || m.length !== 4 || a.concat(m).some(function (x) { return !(x >= 0 && x <= 255); })) return null;
+  return a.map(function (x, i) { return (x & m[i]) | (~m[i] & 255); }).join('.');
+}
+function magicPacket(mac) {
+  const hex = String(mac || '').toLowerCase().replace(/[^0-9a-f]/g, '');
+  if (hex.length !== 12) throw new Error('neispravna MAC adresa');
+  const m = Buffer.from(hex, 'hex'), buf = Buffer.alloc(102, 0xff);
+  for (let i = 0; i < 16; i++) m.copy(buf, 6 + i * 6);
+  return buf;
+}
+let udpSend = function (buf, port, addr) {
+  return new Promise(function (resolve, reject) {
+    const sock = dgram.createSocket('udp4');
+    sock.on('error', function (e) { try { sock.close(); } catch (x) {} reject(e); });
+    sock.bind(function () {
+      try { sock.setBroadcast(true); } catch (e) { /* some adapters */ }
+      sock.send(buf, 0, buf.length, port, addr, function (err) { try { sock.close(); } catch (x) {} if (err) reject(err); else resolve(); });
+    });
+  });
+};
+async function wake(a) {
+  const pkt = magicPacket(a.mac);
+  const targets = ['255.255.255.255'];
+  const b = broadcastOf(a.ip, a.mask); if (b && targets.indexOf(b) < 0) targets.push(b);
+  lanInfo().forEach(function (n) { const x = broadcastOf(n.ip, n.mask); if (x && targets.indexOf(x) < 0) targets.push(x); });
+  let sent = 0;
+  for (let round = 0; round < 3; round++) {
+    for (const t of targets) for (const port of [9, 7]) { try { await udpSend(pkt, port, t); sent++; } catch (e) { log('  WoL ' + t + ':' + port + ' — ' + e.message); } }
+    await new Promise(function (r) { setTimeout(r, 300); });
+  }
+  if (!sent) throw new Error('paket za buđenje nije poslan (mreža?)');
+  return { sent: sent, to: targets, by: os.hostname() };
+}
+
 // ---------- film remote: MPC-HC's own web interface, only on this computer (127.0.0.1) ----------
 const MPC_PORT = 13579;
 const MPC = { playpause: 889, play: 887, pause: 888, stop: 890, fullscreen: 830, volup: 907, voldown: 908, mute: 909,
@@ -553,6 +605,8 @@ async function run(cfg, c) {
     case 'music': return playMusic(a.what);
     case 'video': return playVideo(a);
     case 'film': return filmControl(a);
+    case 'wake': return wake(a);
+    case 'net': return { net: lanInfo() };
     case 'clipboard': return clipboard(a);
     case 'programs': return { programs: Object.keys(programs()), folders: knownFolders().map(function (f) { return f.name; }) };
     case 'list': return list(a.folder);
@@ -566,9 +620,13 @@ async function run(cfg, c) {
 
 // ---------- main loop ----------
 const done = [];
-let since = 0, fastUntil = 0, stopped = false;
+let since = 0, fastUntil = 0, stopped = false, lastHb = 0, lastTick = 0;
 async function tick(cfg) {
-  const r = await api(cfg, 'GET', '/agent/poll?since=' + since);
+  // Every 15 minutes (and right after waking from sleep) tell the proxy "I am here" — for the weekly report.
+  const now = Date.now(), hb = now - lastHb > 15 * 60000 || now - lastTick > 120000;
+  lastTick = now;
+  const r = await api(cfg, 'GET', '/agent/poll?since=' + since + (hb ? '&hb=1' : ''));
+  if (hb) lastHb = now;
   for (const c of r.cmds || []) {
     since = Math.max(since, c.ts);
     if (done.indexOf(c.id) >= 0) continue;
@@ -651,6 +709,6 @@ async function main() {
   await loop();
 }
 if (require.main === module) main().catch(function (e) { log('greška: ' + (e && e.stack || e)); if (!HIDDEN) setTimeout(function () {}, 10000); });
-module.exports = { ytFirst: ytFirst, run: run, tick: tick, list: list, find: find, open: open, playMusic: playMusic, status: status, knownFolders: knownFolders, insideRoots: insideRoots,
+module.exports = { magicPacket: magicPacket, broadcastOf: broadcastOf, ytFirst: ytFirst, run: run, tick: tick, list: list, find: find, open: open, playMusic: playMusic, status: status, knownFolders: knownFolders, insideRoots: insideRoots,
   claim: claim, loadCfg: loadCfg, saveCfg: saveCfg, parseShellFolders: parseShellFolders, initShellFolders: initShellFolders,
-  _set: function (o) { if (o.exec) exec = o.exec; if (o.execOut) execOut = o.execOut; if (o.webGet) webGet = o.webGet; if (o.mpcGet) mpcGet = o.mpcGet; if (o.win !== undefined) IS_WIN = o.win; }, _stop: function () { stopped = true; }, VERSION: VERSION };
+  _set: function (o) { if (o.exec) exec = o.exec; if (o.execOut) execOut = o.execOut; if (o.webGet) webGet = o.webGet; if (o.mpcGet) mpcGet = o.mpcGet; if (o.udpSend) udpSend = o.udpSend; if (o.win !== undefined) IS_WIN = o.win; }, _stop: function () { stopped = true; }, VERSION: VERSION };

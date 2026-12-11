@@ -48,9 +48,9 @@ const lastText = sel => { const m = [...d.querySelectorAll(sel + ' .msg-text')];
 
   console.log('--- 2. Napisani upit: tihi odgovor ---');
   let n = calls.length, ev = events.length, sr = srStarts;
-  await type('Kakvo je vrijeme sutra?');
-  pass(calls.length > n && calls[calls.length - 1].user.includes('Kakvo je vrijeme sutra?'), 'Upit ide modelu kao i izgovoreni');
-  pass(lastText('.msg-user') === 'Kakvo je vrijeme sutra?' && lastText('.msg-assistant').startsWith('Odgovor na:'), 'Upit i odgovor vidljivi u razgovoru');
+  await type('Tko je napisao Hamleta?');
+  pass(calls.length > n && calls[calls.length - 1].user.includes('Tko je napisao Hamleta?'), 'Upit ide modelu kao i izgovoreni');
+  pass(lastText('.msg-user') === 'Tko je napisao Hamleta?' && lastText('.msg-assistant').startsWith('Odgovor na:'), 'Upit i odgovor vidljivi u razgovoru');
   pass(events.length === ev, 'Jarvis ne govori naglas');
   pass(srStarts === sr, 'Mikrofon se ne otvara sam (iako je uključen "Automatski nastavi slušati")');
   pass($('textInput').value === '' && idle(), 'Polje se isprazni, Jarvis je spreman za sljedeći upit');
@@ -79,7 +79,7 @@ const lastText = sel => { const m = [...d.querySelectorAll(sel + ' .msg-text')];
 
   console.log('--- 5. Postavka "Čitaj odgovore naglas i kad pišem" ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 14.4', 'Verzija 14.4');
+  pass($('versionLabel').textContent === 'Verzija 15.0', 'Verzija 15.0');
   pass($('textSpeakToggle').checked === false, 'Zadano isključeno');
   $('textSpeakToggle').checked = true; click($('saveSettings')); await sleep(60);
   pass(w.localStorage.getItem('jarvis_text_speak') === 'true', 'Spremljeno');
