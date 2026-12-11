@@ -70,7 +70,7 @@ const lastText = sel => { const m = [...d.querySelectorAll(sel + ' .msg-text')];
   w.localStorage.removeItem('jarvis_quiz_voice');
 
   console.log('--- 4. Mikrofon vraća glas ---');
-  await say('Koliko je sati?');
+  await say('Tko je napisao Hamleta?');
   pass(events.length > ev && events[events.length - 1].startsWith('Odgovor na:'), 'Nakon dodira mikrofona Jarvis opet odgovara glasom');
   await sleep(600); await waitFor(idle, 'idle');
   ev = events.length;
@@ -79,7 +79,7 @@ const lastText = sel => { const m = [...d.querySelectorAll(sel + ' .msg-text')];
 
   console.log('--- 5. Postavka "Čitaj odgovore naglas i kad pišem" ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 15.3', 'Verzija 15.3');
+  pass($('versionLabel').textContent === 'Verzija 15.4', 'Verzija 15.4');
   pass($('textSpeakToggle').checked === false, 'Zadano isključeno');
   $('textSpeakToggle').checked = true; click($('saveSettings')); await sleep(60);
   pass(w.localStorage.getItem('jarvis_text_speak') === 'true', 'Spremljeno');

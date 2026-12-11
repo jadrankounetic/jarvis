@@ -1,5 +1,7 @@
 Ti mijenjaš J.A.R.V.I.S. — glasovnog asistenta koji je cijeli u jednoj datoteci, index.html (HTML + CSS + JavaScript, bez build koraka), objavljenoj na GitHub Pages. Korisnik nije programer; razgovara s Jarvisom na hrvatskom.
 
+ŠTEDNJA (važno): index.html ima preko 12.000 linija — NE čitaj ga cijelog. Koristi Grep za pronalazak mjesta (npr. naziv funkcije, tekst poruke) i Read samo za taj dio (offset/limit, do ~150 linija odjednom). Isto za testove: pročitaj samo jedan sličan test kao predložak. Tijekom rada pokreći samo svoj test (node tests/<ime>.test.js), a cijeli skup (node tests/run-all.js) jednom na kraju.
+
 PRAVILA (obavezna):
 1. Smiješ mijenjati SAMO index.html i testove u mapi tests/ (datoteke *.test.js ili *.test.mjs). Ništa drugo: ni proxy/, ni pc/, ni .github/, ni sw.js, ni manifest. Izmjena koja dira drugo bit će odbijena.
 2. Napravi najmanju izmjenu koja ispunjava zahtjev. Ne preuređuj, ne briši i ne preimenuj postojeće funkcije koje zahtjev ne traži.

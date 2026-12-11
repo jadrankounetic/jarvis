@@ -1546,6 +1546,14 @@
         <option value="pNInz6obpgDQGcFmaJgB">Adam — American male</option>
       </select>
     </div>
+    <div class="field">
+      <label>Kvaliteta glasa (ElevenLabs model)</label>
+      <select id="elevenModelSelect">
+        <option value="v2">Multilingual v2 — najbolja kvaliteta</option>
+        <option value="flash">Flash v2.5 — brži i troši manje znakova</option>
+      </select>
+      <div class="field-hint">Flash po ElevenLabsovom cjeniku troši otprilike upola manje kredita po znaku; hrvatski zvuči nešto manje prirodno — probaj pa odluči. Kratke fraze koje se ponavljaju Jarvis pamti na uređaju i ne plaća ih dvaput.</div>
+    </div>
 
     <div class="field">
       <label>System Voice Pitch (fallback)</label>
@@ -1601,7 +1609,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.3';
+  const JARVIS_VERSION = '15.4';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -3286,7 +3294,12 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
     // context. Inside the loop messages are only appended, never edited — Claude
     // models that think reject replayed thinking after an edit.
     const system = buildSystemPrompt();
-    const base = trimStartIndex(state.history);
+    compactHistory(state.history);
+    // After a long pause the old conversation is rarely needed: send only the last few messages.
+    const lastTurn = Number(localStorage.getItem('jarvis_last_turn_at')) || 0;
+    const stale = lastTurn && Date.now() - lastTurn > 30 * 60000;
+    try { localStorage.setItem('jarvis_last_turn_at', String(Date.now())); } catch {}
+    const base = trimStartIndex(state.history, stale ? 7 : 24);
 
     while (safety++ < 5) {
       const result = await adapter.call({
@@ -3339,9 +3352,20 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
     return collectedText.join(' ').trim();
   }
 
-  function trimStartIndex(hist) {
-    if (hist.length <= 24) return 0;
-    let start = hist.length - 24;
+  // Finished turns keep only the gist: long tool results (search, lists, route data) and long pasted or shared
+  // texts are cut once the conversation has moved on. The last five messages stay whole.
+  function compactHistory(hist) {
+    const cutTxt = (t, n) => t.length > n ? t.slice(0, n) + ' […skraćeno]' : t;
+    for (let i = 0; i < hist.length - 5; i++) {
+      const m = hist[i];
+      if (m.role !== 'user') continue;
+      if (typeof m.content === 'string') { if (m.content.length > 1500) m.content = cutTxt(m.content, 1200); }
+      else if (Array.isArray(m.content)) for (const b of m.content) if (b.type === 'tool_result' && typeof b.content === 'string' && b.content.length > 600) b.content = cutTxt(b.content, 500);
+    }
+  }
+  function trimStartIndex(hist, keep = 24) {
+    if (hist.length <= keep) return 0;
+    let start = hist.length - keep;
     while (start < hist.length) {
       const m = hist[start];
       const isToolResult = Array.isArray(m.content) && m.content.some(b => b.type === 'tool_result');
@@ -3982,7 +4006,7 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
     addRow('Gemini', s.gemini.requests, `${formatTokens(s.gemini.inputTokens)} in / ${formatTokens(s.gemini.outputTokens)} out`);
     if (s.openai) addRow('OpenAI', s.openai.requests, `${formatTokens(s.openai.inputTokens)} in / ${formatTokens(s.openai.outputTokens)} out`);
     addRow('OpenRouter', s.openrouter.requests, `${formatTokens(s.openrouter.inputTokens)} in / ${formatTokens(s.openrouter.outputTokens)} out`);
-    addRow('ElevenLabs', s.elevenlabs.requests, `${(s.elevenlabs.characters || 0).toLocaleString()} znakova`);
+    addRow('ElevenLabs', s.elevenlabs.requests, `${(s.elevenlabs.characters || 0).toLocaleString()} znakova` + (s.elevenlabs.saved ? ` · ${s.elevenlabs.saved.toLocaleString()} ušteđeno (ponovljene fraze)` : ''));
     addRow('Tavily', s.tavily.requests, '');
     container.innerHTML = rows.length ? rows.join('') : '<div class="reminders-empty">Još nema podataka o korištenju.</div>';
   }
@@ -5438,7 +5462,7 @@ Rules:
   // Sizes of earlier versions come from the backups; each new version (also ones made by "promijeni svoj kod")
   // is measured once and remembered on this device.
   const CODE_STATS = 'jarvis_code_stats'; // { "<version>": lines of index.html }
-  const CODE_SIZE_SEED = '8.4:5238,8.5:5350,8.6:5544,8.7:6206,8.8:6381,8.9:6378,9.0:7084,9.1:7217,9.2:7490,10.0:7896,10.1:8074,10.2:8325,10.3:8325,10.4:8353,10.5:8358,10.6:8378,10.7:8653,10.8:8774,10.9:8864,11.0:9245,11.1:9531,11.2:9556,12.0:9816,12.1:9820,13.0:10161,13.1:10167,13.2:10192,13.3:10194,13.4:10282,13.5:10393,13.6:10404,13.7:10456,13.8:10456,13.9:10466,14.0:10737,14.1:10787,14.2:10895,14.3:10903,14.4:11373,15.0:11762,15.1:11790,15.2:11888';
+  const CODE_SIZE_SEED = '8.4:5238,8.5:5350,8.6:5544,8.7:6206,8.8:6381,8.9:6378,9.0:7084,9.1:7217,9.2:7490,10.0:7896,10.1:8074,10.2:8325,10.3:8325,10.4:8353,10.5:8358,10.6:8378,10.7:8653,10.8:8774,10.9:8864,11.0:9245,11.1:9531,11.2:9556,12.0:9816,12.1:9820,13.0:10161,13.1:10167,13.2:10192,13.3:10194,13.4:10282,13.5:10393,13.6:10404,13.7:10456,13.8:10456,13.9:10466,14.0:10737,14.1:10787,14.2:10895,14.3:10903,14.4:11373,15.0:11762,15.1:11790,15.2:11888,15.3:11888';
   const CODE_PARTS = [['index.html', 'Aplikacija (index.html)'], ['proxy/jarvis-posrednik.js', 'Posrednik (Cloudflare)'], ['pc/jarvis-pc.js', 'Jarvis PC (računala)'],
     ['sw.js', 'Rad bez mreže (sw.js)'], ['rollback.html', 'Vraćanje izmjena (rollback.html)'], ['shop.html', 'Zajednički popis (shop.html)']];
   const lineCount = txt => { const n = txt.split('\n').length; return txt.endsWith('\n') ? n - 1 : n; };
@@ -6275,6 +6299,35 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
   }
   function showCostCard() {
     return utilCard(null, 'ŠTO KOLIKO TROŠI', costTableHtml(), [], '💲');
+  }
+
+  // ---------- Sitnice bez AI-ja: zahvala, sat, datum, jednostavni podsjetnici ----------
+  function matchSmallTalk(t) {
+    const x = normText(t).replace(/[.!?,]+/g, ' ').replace(/\bjarvis\w*\b/g, ' ').replace(/\s+/g, ' ').trim();
+    if (/^(hvala|hvala ti|hvala lijepa|hvala puno|puno hvala|fala|thanks|thank you|super hvala|ok hvala|odlicno hvala|hvala to je sve|to je sve hvala|to je sve)$/.test(x)) return 'Nema na čemu.';
+    if (/^(koliko je sati|koliko ima sati|koliko je sad sati|koje je vrijeme|tocno vrijeme)$/.test(x)) { const d = new Date(); return `Sada je ${d.getHours()} i ${d.getMinutes()}.`.replace(' i 0.', ' sati.'); }
+    if (/^(koji je (danas )?(datum|dan)|koji je dan danas|koji je datum danas|koji smo danas|sto je danas)$/.test(x)) { const d = new Date(); return `Danas je ${d.toLocaleDateString('hr-HR', { weekday: 'long' })}, ${d.getDate()}. ${MONTHS_GEN[d.getMonth()]} ${d.getFullYear()}.`; }
+    return null;
+  }
+  // "podsjeti me za 20 minuta da izvadim pizzu", "podsjeti me sutra u 9 na zubara" — only when the time is
+  // read with certainty and it is a one-time reminder; anything else goes to the AI model as before.
+  function matchReminderIntent(t) {
+    const x = normText(t).replace(/[.!?]+$/, '').trim();
+    if (!/^(?:molim te\s+)?(?:podsjeti me|podsjeti|postavi (?:mi )?podsjetnik|napravi (?:mi )?podsjetnik|dodaj podsjetnik)\b/.test(x)) return null;
+    const timed = parseSmartWhen(x);
+    if (!timed || timed.when.repeat) return null;
+    const rest = timed.rest.replace(/^(?:molim te\s+)?(?:podsjeti me|podsjeti|postavi (?:mi )?podsjetnik|napravi (?:mi )?podsjetnik|dodaj podsjetnik)\s*/, '').replace(/^(?:na|za)\s+/, '');
+    if (rest.length < 3 || TIME_HINT.test(rest.replace(/\b(za|kad|kada)\b/g, ' '))) return null; // a second time expression we did not read
+    // The same words as the user said them (with č, ć, š…), in order.
+    const want = rest.split(' '); let k = 0; const out = [];
+    for (const w of String(t).trim().split(/\s+/)) { if (k < want.length && normText(w).replace(/[.,!?;:]+$/g, '') === want[k]) { out.push(w.replace(/[.,!?;:]+$/g, '')); k++; } }
+    if (k !== want.length) return null;
+    const at = timed.when.rel != null ? new Date(Date.now() + timed.when.rel * 60000) : new Date(timed.when.at);
+    return { at, when: timed.when, message: out.join(' ') };
+  }
+  async function voiceReminder(userText, it, lang) {
+    addReminder(`Podsjetnik: ${it.message}.`, it.at.toISOString());
+    await localReply(userText, `Podsjetit ću te ${whenText(it.when)}: ${it.message}.`, lang);
   }
 
   // ---------- Shopping list ----------
@@ -7987,18 +8040,23 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   async function voiceSetMode(userText, mode, lang) { await localReply(userText, setMode(mode), lang); }
 
   // ---------- One question to a model, no tools, no history ----------
+  const CHEAP_CLAUDE = 'claude-haiku-5-5';
   async function askModelOnce(system, userText) {
     const primary = pickProvider(userText);
     if (!primary) throw new Error('Nijedan AI model nije podešen. Upiši API ključ u Settings → Providers.');
     let lastErr = null;
     for (const p of fallbackChain(primary)) {
-      const model = getModel(p); if (!model) continue;
-      try {
-        const r = await ADAPTERS[p].call({ apiKey: state.keys[p], model, messages: [{ role: 'user', content: userText }], system, noTools: true });
-        const text = (r.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
-        if (text) { state.lastProviderUsed = p; refreshStatusBar(); return text; }
-        lastErr = new Error('Model nije ništa odgovorio.');
-      } catch (e) { lastErr = e; }
+      const main = getModel(p); if (!main) continue;
+      // Translations and quiz questions do not need the big model: on Claude they go to the cheapest one first.
+      const models = p === 'anthropic' && main !== CHEAP_CLAUDE ? [CHEAP_CLAUDE, main] : [main];
+      for (const model of models) {
+        try {
+          const r = await ADAPTERS[p].call({ apiKey: state.keys[p], model, messages: [{ role: 'user', content: userText }], system, noTools: true });
+          const text = (r.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
+          if (text) { state.lastProviderUsed = p; refreshStatusBar(); return text; }
+          lastErr = new Error('Model nije ništa odgovorio.');
+        } catch (e) { lastErr = e; }
+      }
     }
     throw lastErr || new Error('Nijedan model nije odgovorio.');
   }
@@ -9805,6 +9863,12 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     const clima = matchClimaIntent(t);
     if (clima) { voiceClima(t, clima, lang); return; }
     if (matchBriefingIntent(t)) { voiceBriefing(t, lang); return; }
+    if (!sharedFresh()) {
+      const small = matchSmallTalk(t);
+      if (small) { localReply(t, small, lang); return; }
+      const remind = matchReminderIntent(t);
+      if (remind) { voiceReminder(t, remind, lang); return; }
+    }
     if (matchCostIntent(t)) {
       addMessage('user', t); showCostCard();
       const m = (Object.values(CLAUDE_MODELS).find(([id]) => id === state.models.anthropic) || [0, state.models.anthropic])[1];
@@ -11171,8 +11235,13 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       },
     };
 
+    // Short phrases Jarvis says again and again ("U redu.", "Pauzirano.") are kept on the device and not paid twice.
+    const model = localStorage.getItem('jarvis_eleven_model') === 'flash' ? 'eleven_flash_v2_5' : 'eleven_multilingual_v2';
+    const cacheKey = text.length <= 90 && 'caches' in window ? `https://tts.local/${state.elevenVoice}/${model}/${encodeURIComponent(text)}` : null;
+    let cached = null;
+    if (cacheKey) { try { const hit = await (await caches.open('jarvis-tts')).match(cacheKey); if (hit) cached = await hit.blob(); } catch {} }
     let res;
-    try {
+    if (!cached) try {
       res = await fetch(`${ELEVEN_API}/${state.elevenVoice}?output_format=mp3_44100_128`, {
         method: 'POST',
         signal: controller.signal,
@@ -11183,7 +11252,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
         },
         body: JSON.stringify({
           text,
-          model_id: 'eleven_multilingual_v2',
+          model_id: model,
           voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.35, use_speaker_boost: true },
         }),
       });
@@ -11191,12 +11260,18 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       if (speechInterrupted) return; // aborted by user — not an error
       throw e;
     }
-    if (!res.ok) {
+    if (!cached && !res.ok) {
       const err = await res.text();
       throw new Error(`ElevenLabs ${res.status}: ${err.slice(0, 120)}`);
     }
-    trackSimpleUsage('elevenlabs', { characters: text.length });
-    const blob = await res.blob();
+    if (cached) trackSimpleUsage('elevenlabs', { saved: text.length });
+    else trackSimpleUsage('elevenlabs', { characters: text.length });
+    const blob = cached || await res.blob();
+    if (!cached && cacheKey) { try {
+      const c = await caches.open('jarvis-tts');
+      await c.put(cacheKey, new Response(blob, { headers: { 'Content-Type': 'audio/mpeg' } }));
+      const keys = await c.keys(); if (keys.length > 300) for (const k of keys.slice(0, keys.length - 300)) await c.delete(k);
+    } catch {} }
     if (speechInterrupted) return;
     url = URL.createObjectURL(blob);
     return new Promise((resolve, reject) => {
@@ -11314,6 +11389,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     cloudFillSettings();
     $('elevenKeyInput').value = state.elevenKey;
     $('elevenVoiceSelect').value = state.elevenVoice;
+    $('elevenModelSelect').value = localStorage.getItem('jarvis_eleven_model') === 'flash' ? 'flash' : 'v2';
     $('langSelect').value = state.lang;
     $('pitchSlider').value = state.pitch;
 
@@ -11383,6 +11459,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
 
     state.elevenKey = $('elevenKeyInput').value.trim();
     state.elevenVoice = $('elevenVoiceSelect').value;
+    persist('jarvis_eleven_model', $('elevenModelSelect').value);
     state.lang = $('langSelect').value;
     state.pitch = parseFloat($('pitchSlider').value);
 
