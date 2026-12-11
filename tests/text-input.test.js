@@ -79,7 +79,7 @@ const lastText = sel => { const m = [...d.querySelectorAll(sel + ' .msg-text')];
 
   console.log('--- 5. Postavka "Čitaj odgovore naglas i kad pišem" ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 15.1', 'Verzija 15.1');
+  pass($('versionLabel').textContent === 'Verzija 15.2', 'Verzija 15.2');
   pass($('textSpeakToggle').checked === false, 'Zadano isključeno');
   $('textSpeakToggle').checked = true; click($('saveSettings')); await sleep(60);
   pass(w.localStorage.getItem('jarvis_text_speak') === 'true', 'Spremljeno');

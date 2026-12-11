@@ -112,6 +112,24 @@ const hasThinkingBefore = (msgs) => { let last = -1; msgs.forEach((m, i) => { if
   const h5 = A[A.length - 1];
   pass(h5.model === 'claude-haiku-5-5' && h5.output_config?.effort === 'low' && h5.cache_control?.type === 'ephemeral' && lastText() === 'Haiku 5.5.', 'Haiku 5.5: effort "low" i predmemorija');
 
+  console.log('--- 6. Što koliko troši ---');
+  const stats0 = JSON.parse(w.localStorage.getItem('jarvis_usage_stats')).features || {};
+  const before = (stats0['Razgovor s AI-jem'] || { n: 0, usd: 0 });
+  anthropicScript = [{ content: [{ type: 'text', text: 'Mjereno.' }], stop_reason: 'end_turn', usage: { input_tokens: 2500, output_tokens: 400, cache_read_input_tokens: 9000 } }];
+  await say('reci nešto');
+  const f1 = JSON.parse(w.localStorage.getItem('jarvis_usage_stats')).features['Razgovor s AI-jem'];
+  pass(f1.n === before.n + 1 && Math.abs(f1.usd - before.usd - (2500 * 0.10 + 400 * 0.5 + 9000 * 0.01) / 1e6) < 1e-9, 'Izmjereni trošak pitanja po cijenama Haiku 5.5 (ulaz, izlaz, čitanje predmemorije)');
+  await say('što koliko troši');
+  const cc = [...d.querySelectorAll('.card-util')].filter(c => c.textContent.includes('ŠTO KOLIKO TROŠI')).pop();
+  const rows = cc ? [...cc.querySelectorAll('tbody tr')].map(r => r.textContent) : [];
+  pass(cc && cc.textContent.includes('Haiku 5.5') && rows.some(r => r.startsWith('Razgovor s AI-jem (pitanje, savjet)') && r.includes('0,16 ¢') && r.includes('u razgovoru 0,05 ¢')), 'Tablica: razgovor na Haiku 5.5 ≈ 0,16 ¢, u razgovoru ≈ 0,05 ¢');
+  pass(rows.some(r => r.startsWith('Pametna kuća') && r.includes('besplatno')) && rows.some(r => r.startsWith('Izmjena koda')), 'Tablica: besplatne funkcije i izmjena koda');
+  pass(rows.some(r => r.startsWith('Razgovor s AI-jem') && /\d+×/.test(r)) && /centi|dolara/.test(lastText()), 'Izmjereno po funkciji + izgovoreni sažetak');
+  await setModel('anthropic', 'claude-opus-5-5');
+  await say('što koliko troši');
+  const cc2 = [...d.querySelectorAll('.card-util')].filter(c => c.textContent.includes('ŠTO KOLIKO TROŠI')).pop();
+  pass(cc2.textContent.includes('Opus 5.5') && [...cc2.querySelectorAll('tbody tr')][0].textContent.includes('0,06 $'), 'Opus 5.5: ista tablica s njegovim cijenama (≈ 0,06 $ prvo pitanje)');
+
   console.log('--- 7. Gemini 3.8 Flash ---');
   await setModel('gemini', 'gemini-3.8-flash');
   await say('što ima novo');

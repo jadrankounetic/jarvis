@@ -400,6 +400,14 @@
 
   /* Usage / expenses summary table */
   .usage-table { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+  .cost-table { width: 100%; border-collapse: collapse; font-size: 12px; margin: 6px 0; }
+  .cost-table th { text-align: left; color: var(--cyan-bright); font-family: 'Orbitron', sans-serif; font-size: 9px; letter-spacing: 0.08em; font-weight: 500; padding: 4px 4px 6px; border-bottom: 1px solid rgba(var(--accent-rgb), 0.3); }
+  .cost-table td { padding: 6px 4px; border-bottom: 1px solid rgba(var(--accent-rgb), 0.12); vertical-align: top; color: var(--text); }
+  .cost-table td:nth-child(2), .cost-table td:nth-child(3), .cost-table th:nth-child(2), .cost-table th:nth-child(3) { text-align: right; white-space: nowrap; }
+  .cost-table .cost-sub { color: var(--text-dim); font-size: 10px; margin-top: 2px; white-space: normal; }
+  .cost-table tr.cost-free td { color: var(--text-dim); }
+  .cost-table tr.cost-total td { font-weight: 600; border-bottom: none; }
+  .cost-note { color: var(--text-dim); font-size: 12px; line-height: 1.45; margin: 4px 0; }
   .usage-row {
     display: flex; justify-content: space-between; align-items: center;
     padding: 8px 10px; border: 1px solid var(--border);
@@ -1374,6 +1382,10 @@
       Automatski se popunjava kad skeniraš račun (dugi pritisak na 📷 → dokument mod). Pitaj i glasom: "koliko sam potrošio ovaj mjesec".
     </div>
 
+    <h3>Što koliko troši</h3>
+    <div id="costTable"></div>
+    <div class="info-note">Procjena po funkciji za odabrani Claude model (s predmemorijom), i stvarno izmjereno po funkciji. Glasom: "što koliko troši". Kredite plaćaš u Anthropic Consoleu (uz Max plan dobiješ mjesečne API kredite) — Claude pretplata se ovdje ne troši.</div>
+
     <h3>Usage</h3>
     <div id="usageStatsTable" class="usage-table"></div>
     <div class="btn-row danger-row" style="margin-top:8px;">
@@ -1589,7 +1601,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.1';
+  const JARVIS_VERSION = '15.2';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -2228,6 +2240,7 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
     const data = await res.json();
     trackUsage('anthropic', data.usage?.input_tokens, data.usage?.output_tokens);
     const u = data.usage || {};
+    recordFeature(claudeCost(body.model, u));
     if (u.cache_read_input_tokens || u.cache_creation_input_tokens) {
       const a = state.usageStats.anthropic;
       a.cacheRead = (a.cacheRead || 0) + (u.cache_read_input_tokens || 0);
@@ -2324,6 +2337,7 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
       if (!res.ok) throw await httpError(res, 'Gemini');
       const data = await res.json();
       trackUsage('gemini', data.usageMetadata?.promptTokenCount, data.usageMetadata?.candidatesTokenCount);
+      recordFeature(null);
       return geminiParseResponse(data);
     }
   };
@@ -3943,9 +3957,10 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
       openai: { requests: 0, inputTokens: 0, outputTokens: 0 },
       elevenlabs: { requests: 0, characters: 0 },
       tavily: { requests: 0 },
+      features: {},
     };
     saveUsageStats();
-    renderUsageStats();
+    renderUsageStats(); renderCostTableInSettings();
   }
   function formatTokens(n) {
     n = n || 0;
@@ -4826,6 +4841,9 @@ Rules:
       || /\b(brojil\w*|vodomjer\w*|strujomjer\w*)\b[\s\S]*\b(slikaj|uslikaj|očitaj|ocitaj|skeniraj)\b/.test(t);
   }
   async function callVisionWithFallback(base64Jpeg, promptText, systemPrompt, maxTokens, mime = 'image/jpeg') {
+    return tagged(mime === 'application/pdf' ? 'PDF dokumenti' : 'Slike i računi', () => callVisionInner(base64Jpeg, promptText, systemPrompt, maxTokens, mime));
+  }
+  async function callVisionInner(base64Jpeg, promptText, systemPrompt, maxTokens, mime) {
     const available = ['anthropic', 'gemini', 'openai'].filter(providerActive);
     if (!available.length) throw new Error('Za čitanje slike treba uključen Claude, Gemini ili OpenAI.');
     let lastErr;
@@ -5420,7 +5438,7 @@ Rules:
   // Sizes of earlier versions come from the backups; each new version (also ones made by "promijeni svoj kod")
   // is measured once and remembered on this device.
   const CODE_STATS = 'jarvis_code_stats'; // { "<version>": lines of index.html }
-  const CODE_SIZE_SEED = '8.4:5238,8.5:5350,8.6:5544,8.7:6206,8.8:6381,8.9:6378,9.0:7084,9.1:7217,9.2:7490,10.0:7896,10.1:8074,10.2:8325,10.3:8325,10.4:8353,10.5:8358,10.6:8378,10.7:8653,10.8:8774,10.9:8864,11.0:9245,11.1:9531,11.2:9556,12.0:9816,12.1:9820,13.0:10161,13.1:10167,13.2:10192,13.3:10194,13.4:10282,13.5:10393,13.6:10404,13.7:10456,13.8:10456,13.9:10466,14.0:10737,14.1:10787,14.2:10895,14.3:10903,14.4:11373,15.0:11762';
+  const CODE_SIZE_SEED = '8.4:5238,8.5:5350,8.6:5544,8.7:6206,8.8:6381,8.9:6378,9.0:7084,9.1:7217,9.2:7490,10.0:7896,10.1:8074,10.2:8325,10.3:8325,10.4:8353,10.5:8358,10.6:8378,10.7:8653,10.8:8774,10.9:8864,11.0:9245,11.1:9531,11.2:9556,12.0:9816,12.1:9820,13.0:10161,13.1:10167,13.2:10192,13.3:10194,13.4:10282,13.5:10393,13.6:10404,13.7:10456,13.8:10456,13.9:10466,14.0:10737,14.1:10787,14.2:10895,14.3:10903,14.4:11373,15.0:11762,15.1:11790';
   const CODE_PARTS = [['index.html', 'Aplikacija (index.html)'], ['proxy/jarvis-posrednik.js', 'Posrednik (Cloudflare)'], ['pc/jarvis-pc.js', 'Jarvis PC (računala)'],
     ['sw.js', 'Rad bez mreže (sw.js)'], ['rollback.html', 'Vraćanje izmjena (rollback.html)'], ['shop.html', 'Zajednički popis (shop.html)']];
   const lineCount = txt => { const n = txt.split('\n').length; return txt.endsWith('\n') ? n - 1 : n; };
@@ -6185,6 +6203,78 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
       const probs = items.filter(x => x.level !== 'info');
       return `Ovaj tjedan: ${r.ran} ${plural(r.ran, 'radnja', 'radnje', 'radnji')} po rasporedu${r.failed ? `, ${r.failed} s greškom` : ''}. ${probs.length ? `Za pogledati: ${probs.map(x => x.text).join(' ')}` : 'Sve je u redu.'}${fixes.length ? ' Za greške imaš tipku Popravi.' : ''}`;
     }, lang);
+  }
+
+  // ---------- Što koliko troši: cijene modela, mjerenje po funkciji i tablica ----------
+  // USD per million tokens: [input, output, cache write (5 min), cache read]. Claude API price list (12/2026).
+  const CLAUDE_PRICES = {
+    'claude-haiku-5-5': [0.10, 0.50, 0.125, 0.01], 'claude-sonnet-5-5': [2, 10, 2.5, 0.10], 'claude-opus-5-5': [4, 20, 5, 0.20],
+    'claude-fable-5-2': [10, 50, 12.5, 0.25], 'claude-haiku-4-5-20251001': [1, 5, 1.25, 0.10], 'claude-sonnet-5': [2, 10, 2.5, 0.20],
+  };
+  const priceOf = m => CLAUDE_PRICES[m] || CLAUDE_PRICES['claude-sonnet-5-5'];
+  function claudeCost(model, u) {
+    const [i, o, w, r] = priceOf(model);
+    return ((u.input_tokens || 0) * i + (u.output_tokens || 0) * o + (u.cache_creation_input_tokens || 0) * w + (u.cache_read_input_tokens || 0) * r) / 1e6;
+  }
+  // Which feature an AI call belongs to: set around the call, "Razgovor s AI-jem" otherwise.
+  let usageTag = null;
+  async function tagged(tag, fn) { const prev = usageTag; usageTag = usageTag || tag; try { return await fn(); } finally { usageTag = prev; } }
+  function recordFeature(costUsd) {
+    const st = state.usageStats; st.features = st.features || {};
+    const f = st.features[usageTag || 'Razgovor s AI-jem'] = st.features[usageTag || 'Razgovor s AI-jem'] || { n: 0, usd: 0, free: 0 };
+    f.n++;
+    if (costUsd == null) f.free++; else f.usd += costUsd;
+    saveUsageStats();
+  }
+  // Typical size of each use (tokens) — measured from Jarvis's own requests: the fixed part (tool list + instructions)
+  // is ~9,000 tokens and goes through the cache; a turn with a tool is two requests.
+  const STABLE = 9000;
+  const COST_ROWS = [
+    { f: 'Razgovor s AI-jem (pitanje, savjet)', calls: [{ stable: true, in: 2500, out: 400 }], voice: 300, tag: 'Razgovor s AI-jem' },
+    { f: 'Razgovor s alatom (poruka, režije, pretraga, karta)', calls: [{ stable: true, in: 2500, out: 250 }, { stable: true, in: 3500, out: 300 }], voice: 250, tag: 'Razgovor s AI-jem' },
+    { f: 'Slika, račun, garancija, brojilo', calls: [{ in: 2200, out: 600 }], voice: 200, tag: 'Slike i računi' },
+    { f: 'PDF sažetak (~10 stranica)', calls: [{ in: 16000, out: 500 }], voice: 400, tag: 'PDF dokumenti' },
+    { f: 'Kviz (10 pitanja)', calls: [{ in: 1200, out: 2500 }], voice: 1500, tag: 'Kviz', note: 'glas samo ako je uključeno glasovno igranje' },
+    { f: 'Dvorski način (po rečenici)', calls: [{ in: 700, out: 200 }], voice: 150, tag: 'Načini rada' },
+    { f: 'Jutarnji brifing — AI dodatak (vijesti)', calls: [{ stable: true, in: 2500, out: 500 }], voice: 500, tag: 'Razgovor s AI-jem', note: 'lokalni pregled dana je besplatan' },
+  ];
+  const FREE_ROWS = ['Pametna kuća, klima, rasporedi, pravila, potrošnja uređaja', 'Računala: stanje, video, film, glasnoća, međuspremnik, buđenje', 'Popis za kupovinu (i zajednički), podsjetnici, datumi, troškovi, garancije (ručno)',
+    'Vrijeme, "dobro jutro", tjedni izvještaj, obavijesti', 'Vlastite naredbe, Spas od punice, veličina koda, kviz rezultati'];
+  // Cost of one use: first request in a conversation writes the cache, later ones (and the 2nd step of a tool turn) read it.
+  function useCost(model, row, warm) {
+    const [i, o, w, r] = priceOf(model);
+    return row.calls.reduce((sum, c, k) => sum + ((c.stable ? STABLE * ((warm || k > 0) ? r : w) : 0) + c.in * i + c.out * o) / 1e6, 0);
+  }
+  const usdTxt = v => v < 0.01 ? `${(v * 100).toLocaleString('hr-HR', { maximumFractionDigits: 2 })} ¢` : `${v.toLocaleString('hr-HR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+  function costTableHtml() {
+    const prov = state.forcedProvider && state.forcedProvider !== 'auto' ? state.forcedProvider : (providerActive('anthropic') ? 'anthropic' : providerActive('gemini') ? 'gemini' : 'anthropic');
+    const model = state.models.anthropic, label = (Object.values(CLAUDE_MODELS).find(([id]) => id === model) || [model, model])[1];
+    const feats = (state.usageStats && state.usageStats.features) || {};
+    const head = prov === 'gemini' ? `<div class="cost-note">Glavni model je <b>Gemini</b> — na besplatnoj razini AI ne troši ništa (procjene ispod vrijede kad radi Claude).</div>` : '';
+    const rows = COST_ROWS.map(r => {
+      const first = useCost(model, r, false), warm = useCost(model, r, true), meas = feats[r.f] || null;
+      return `<tr><td>${escapeHtml(r.f)}${r.note ? `<div class="cost-sub">${escapeHtml(r.note)}</div>` : ''}</td>`
+        + `<td>${usdTxt(first)}${Math.abs(warm - first) > 1e-6 ? `<div class="cost-sub">u razgovoru ${usdTxt(warm)}</div>` : ''}<div class="cost-sub">100× ≈ ${usdTxt(warm * 100)}</div></td>`
+        + `<td>≈ ${r.voice} zn.</td></tr>`;
+    }).join('');
+    const code = `<tr><td>Izmjena koda ("promijeni svoj kod")<div class="cost-sub">Claude na GitHubu, API ključ</div></td><td>≈ 0,30–3 $</td><td>—</td></tr>`;
+    const free = FREE_ROWS.map(f => `<tr class="cost-free"><td>${escapeHtml(f)}</td><td>besplatno</td><td>≈ 80 zn.</td></tr>`).join('');
+    const measured = Object.entries(feats).filter(([, v]) => v.n).sort((a, b) => b[1].usd - a[1].usd)
+      .map(([k, v]) => `<tr><td>${escapeHtml(k)}</td><td>${v.n}×</td><td>${v.usd ? usdTxt(v.usd) : v.free === v.n ? 'Gemini' : '—'}</td></tr>`).join('');
+    const el = state.usageStats && state.usageStats.elevenlabs ? state.usageStats.elevenlabs.characters || 0 : 0;
+    return head + `<div class="cost-note">Procjena za tvoj Claude model: <b>${escapeHtml(label)}</b> (ulaz ${priceOf(model)[0]} $ / izlaz ${priceOf(model)[1]} $ po 1M tokena). Glas = ElevenLabs znakovi iz pretplate (u tekstualnom načinu 0).</div>`
+      + `<table class="cost-table"><thead><tr><th>Funkcija</th><th>API po upotrebi</th><th>Glas</th></tr></thead><tbody>${rows}${code}${free}</tbody></table>`
+      + `<div class="cost-note" style="margin-top:10px;"><b>Izmjereno</b> (od zadnjeg poništavanja statistike, po stvarnim tokenima):</div>`
+      + (measured ? `<table class="cost-table"><thead><tr><th>Funkcija</th><th>Puta</th><th>Claude</th></tr></thead><tbody>${measured}<tr class="cost-total"><td>Ukupno</td><td></td><td>${usdTxt(Object.values(feats).reduce((a, v) => a + v.usd, 0))}</td></tr></tbody></table>` : '<div class="reminders-empty">Još nema mjerenja.</div>')
+      + `<div class="cost-note">ElevenLabs ukupno: ${el.toLocaleString('hr-HR')} znakova.</div>`;
+  }
+  function renderCostTableInSettings() { const el = $('costTable'); if (el) el.innerHTML = costTableHtml(); }
+  function matchCostIntent(t) {
+    const x = normText(t).replace(/[.!?]+$/, '').replace(/^jarvis\w*\s+/, '');
+    return /^(sto|koja funkcija|koje funkcije) (sve )?(koliko )?(kosta|trosi|trose|najvise trosi|najvise kosta)( kredit\w*| api\w*)?$|^tablic\w* (potrosnje|troskova|cijena)$|^(koliko|sto) (me )?(kosta|trosi) jarvis$|^potrosnja (po funkcijama|kredita|api\w*|api kredita)$|^koliko (sam )?(potrosio|potrosili) (api )?kredit\w*$/.test(x);
+  }
+  function showCostCard() {
+    return utilCard(null, 'ŠTO KOLIKO TROŠI', costTableHtml(), [], '💲');
   }
 
   // ---------- Shopping list ----------
@@ -7918,7 +8008,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     addMessage('user', userText);
     state.processing = true; setState('thinking'); updateMic();
     let out = null, err = null;
-    try { out = (await askModelOnce(COURT_SYSTEM, sentence)).replace(/^["“]|["”]$/g, ''); }
+    try { out = (await tagged('Načini rada', () => askModelOnce(COURT_SYSTEM, sentence))).replace(/^["“]|["”]$/g, ''); }
     catch (e) { err = e; }
     state.processing = false;
     if (err) { addMessage('error', 'Prijevod nije uspio: ' + err.message); setState('idle'); updateMic(); resumeWakeWordIfEnabled(); return; }
@@ -8085,7 +8175,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     try {
       const seen = quizSeen().slice(-25);
       const ask = `Napravi ${opts.count} pitanja${opts.topic ? ` na temu: ${opts.topic}` : ' iz opće kulture (miješane teme: povijest, zemljopis, znanost, sport, film, glazba, Hrvatska)'}.` + (seen.length ? `\nNe ponavljaj ova pitanja:\n- ${seen.join('\n- ')}` : '');
-      qs = parseQuizJson(await askModelOnce(QUIZ_SYSTEM, ask)).slice(0, opts.count);
+      qs = parseQuizJson(await tagged('Kviz', () => askModelOnce(QUIZ_SYSTEM, ask))).slice(0, opts.count);
     } catch (e) { err = e; }
     state.processing = false; setState('idle'); updateMic();
     if (!qs.length) {
@@ -9715,6 +9805,13 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     const clima = matchClimaIntent(t);
     if (clima) { voiceClima(t, clima, lang); return; }
     if (matchBriefingIntent(t)) { voiceBriefing(t, lang); return; }
+    if (matchCostIntent(t)) {
+      addMessage('user', t); showCostCard();
+      const m = (Object.values(CLAUDE_MODELS).find(([id]) => id === state.models.anthropic) || [0, state.models.anthropic])[1];
+      const ch = useCost(state.models.anthropic, COST_ROWS[0], true), tot = Object.values((state.usageStats.features) || {}).reduce((a, v) => a + v.usd, 0);
+      localReply(t, `Najviše troše razgovori s AI-jem i slike; pametna kuća, računala, popisi i vrijeme su besplatni. S modelom ${m} pitanje u razgovoru stoji otprilike ${usdTxt(ch).replace('¢', 'centi').replace('$', 'dolara')}. Izmjereno do sad: ${usdTxt(tot).replace('¢', 'centi').replace('$', 'dolara')}. Tablica je na kartici.`, lang, true);
+      return;
+    }
     const pushIt = matchPushIntent(t);
     if (pushIt) { voicePush(t, pushIt, lang); return; }
     const repIt = matchReportIntent(t);
@@ -10914,6 +11011,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (!res.ok) throw await httpError(res, 'Gemini');
     const data = await res.json();
     trackUsage('gemini', data.usageMetadata?.promptTokenCount, data.usageMetadata?.candidatesTokenCount);
+    recordFeature(null);
     const parts = data.candidates?.[0]?.content?.parts || [];
     return parts.map(p => p.text || '').join(' ').trim();
   }
@@ -11228,7 +11326,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     renderExpensesInSettings();
     renderUsageStats();
     renderIdeasInSettings();
-    renderCustomCmdsInSettings(); renderCodeJobsInSettings(); renderCodeSizeInSettings(); renderShopShareInSettings(); renderPushInSettings();
+    renderCustomCmdsInSettings(); renderCodeJobsInSettings(); renderCodeSizeInSettings(); renderShopShareInSettings(); renderPushInSettings(); renderCostTableInSettings();
     renderShoppingInSettings(); renderWarrantiesInSettings(); renderDatesInSettings();
     $('installAppBtn').style.display = deferredInstallPrompt ? '' : 'none';
     $('versionLabel').textContent = `Verzija ${JARVIS_VERSION}`;
