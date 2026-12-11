@@ -90,6 +90,6 @@ const card = () => [...d.querySelectorAll('.card-util')].filter(c => c.textConte
   const n = aiCalls; await type('kako spasiti biljku koja vene'); await sleep(300);
   pass(aiCalls === n + 1, 'Obično pitanje sa "spasiti" nije protokol');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 15.5', 'Verzija 15.5');
+  pass($('versionLabel').textContent === 'Verzija 15.6', 'Verzija 15.6');
   process.exit(0);
 })().catch(e => { console.error('TEST ERROR', e); process.exit(1); });

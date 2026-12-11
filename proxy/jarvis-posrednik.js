@@ -11,7 +11,7 @@
 const ALLOWED_ORIGINS = ['https://<korisnik>.github.io'];
 const TUYA_HOST = /^https:\/\/openapi(-[a-z]+)?\.tuya(eu|us|cn|in)\.com$/;
 const PASS = ['client_id', 'sign', 't', 'sign_method', 'access_token', 'nonce', 'content-type'];
-const VERSION = 8; // 8: pravila po vanjskoj temperaturi, obavijesti na mobitel (Web Push), tjedni izvještaj; 7: 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
+const VERSION = 9; // 9: pravila preko noći (npr. 22:00–07:00); 8: 8: pravila po vanjskoj temperaturi, obavijesti na mobitel (Web Push), tjedni izvještaj; 7: 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
 const MAX_FILE = 20 * 1024 * 1024; // KV value limit is 25 MiB
 
 // hOn (kao službena aplikacija; prema otvorenom projektu pyhOn)
@@ -709,14 +709,18 @@ async function runRules(env, now) {
   let changed = false;
   for (const r of rules) {
     const lp = localParts(now, r.tz);
-    if (r.loops[lp.day] !== '1' || lp.hm < r.from || lp.hm >= r.to || r.lastFired === lp.date) continue;
+    // A window like 22:00–07:00 runs over midnight; the part after midnight belongs to the evening it started on.
+    const night = r.from > r.to, late = night && lp.hm < r.to;
+    const inWin = night ? (lp.hm >= r.from || lp.hm < r.to) : (lp.hm >= r.from && lp.hm < r.to);
+    const startLp = late ? localParts(now - 86400000, r.tz) : lp;
+    if (!inWin || r.loops[startLp.day] !== '1' || r.lastFired === startLp.date) continue;
     const key = r.lat + ',' + r.lon;
     try {
       if (temps[key] === undefined) temps[key] = await outdoorTemp(r.lat, r.lon);
       const t = temps[key];
       if (!(r.op === '>' ? t > r.value : t < r.value)) continue;
       await runTimer(env, r.action);
-      r.lastFired = lp.date; changed = true;
+      r.lastFired = startLp.date; changed = true;
       log.push({ t: now, id: r.id, label: r.label || r.action.label, ok: true, msg: `${r.desc || r.action.desc || ''} — vani ${Math.round(t)} °C` });
       await notifyAll(env, { title: '🌡 Pravilo izvršeno', body: `${r.label || r.action.label}: ${r.desc || r.action.desc || ''} (vani ${Math.round(t)} °C)`, tag: 'rule-' + r.id });
     } catch (e) { log.push({ t: now, id: r.id, label: r.label || 'Pravilo', ok: false, msg: String(e.message || e) }); }

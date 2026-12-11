@@ -34,7 +34,7 @@ const zg = (y, mo, d, h, mi) => { const guess = Date.UTC(y, mo - 1, d, h, mi); c
 async function cron(ms) { const real = Date.now; Date.now = () => ms; try { await new Promise((res, rej) => w.scheduled({}, env, { waitUntil: p => p.then(res, rej) })); } finally { Date.now = real; } }
 
 let x = await jreq('GET', '/jarvis/ping');
-pass(x.result.version === 8, 'Ping: verzija 8');
+pass(x.result.version === 9, 'Ping: verzija 9');
 // ---- rules ----
 const rule = { id: 'rule_a', op: '>', value: 28, loops: '0111110', from: '14:00', to: '20:00', lat: 45.81, lon: 15.98, tz: 'Europe/Zagreb',
   action: { kind: 'tuya', base: 'https://openapi.tuyaeu.com', devId: 'dev1', commands: [{ code: 'switch_1', value: true }], label: 'Ventilator', desc: 'upali' } };
@@ -59,6 +59,22 @@ await cron(zg(2026, 12, 19, 15, 0)); // Saturday
 pass(tuyaCmds.length === 1, 'Radnim danima: subotom ništa');
 await cron(zg(2026, 12, 15, 14, 0));
 pass(tuyaCmds.length === 2, 'Sljedeći radni dan opet');
+// overnight window 22:00–07:00, below −1
+await jreq('POST', '/jarvis/rules', { ...rule, id: 'rule_n', op: '<', value: -1, loops: '1111111', from: '22:00', to: '07:00' });
+let nc = tuyaCmds.length;
+outTemp = -3; await cron(zg(2026, 12, 16, 21, 50));
+pass(tuyaCmds.length === nc, 'Noćno pravilo: prije 22 h ništa');
+outTemp = 0; await cron(zg(2026, 12, 16, 23, 0));
+pass(tuyaCmds.length === nc, 'Noćno pravilo: 0 °C nije ispod −1');
+outTemp = -2.5; await cron(zg(2026, 12, 17, 2, 30));
+pass(tuyaCmds.length === nc + 1, 'Noćno pravilo: u 2:30 je −2,5 °C → izvršeno (prozor preko ponoći)');
+await cron(zg(2026, 12, 17, 5, 0));
+pass(tuyaCmds.length === nc + 1, 'Noćno pravilo: iste noći ne ponavlja');
+await cron(zg(2026, 12, 17, 12, 0));
+pass(tuyaCmds.length === nc + 1, 'Noćno pravilo: danju ništa');
+await cron(zg(2026, 12, 17, 22, 10));
+pass(tuyaCmds.length === nc + 2, 'Noćno pravilo: sljedeće noći opet');
+await jreq('DELETE', '/jarvis/rules?id=rule_n');
 x = await jreq('DELETE', '/jarvis/rules?id=rule_a');
 pass(JSON.parse(kv.get('rules')).length === 0, 'Brisanje pravila');
 

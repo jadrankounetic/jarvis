@@ -5,6 +5,7 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').r
 const res = (o) => ({ ok: true, status: 200, json: async () => o, text: async () => JSON.stringify(o), clone() { return this; } });
 const pad = n => String(n).padStart(2, '0');
 const today = new Date(), iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+let toolNames = [], lastToolResult = '';
 const proxy = []; let rules = [], queue = null, subs = [], report = null, ai = 0, meteo = 0;
 async function fakeFetch(url, opts = {}) {
   const u = new URL(String(url));
@@ -17,7 +18,7 @@ async function fakeFetch(url, opts = {}) {
   if (u.host === 'proxy.example') {
     const b = opts.body ? JSON.parse(opts.body) : null; proxy.push({ m: opts.method || 'GET', p: u.pathname + u.search, b });
     const ok = r => res({ success: true, result: r });
-    if (u.pathname === '/jarvis/ping') return ok({ version: 8, kv: true, tuya: true, hon: true, shop: true });
+    if (u.pathname === '/jarvis/ping') return ok({ version: 9, kv: true, tuya: true, hon: true, shop: true });
     if (u.pathname === '/jarvis/rules') {
       if (opts.method === 'POST') { rules.push(b); return ok(b); }
       if (opts.method === 'DELETE') { const ids = u.searchParams.get('id').split(','); rules = rules.filter(r => !ids.includes(r.id)); return ok(true); }
@@ -33,13 +34,17 @@ async function fakeFetch(url, opts = {}) {
   }
   if (u.host.includes('tuya')) return res({ success: true, result: u.pathname === '/v1.0/token' ? { access_token: 't', expire_time: 7200 } : { devices: [], has_more: false } });
   ai++;
+  const gb = JSON.parse(opts.body), flat = JSON.stringify(gb.contents);
+  toolNames = (gb.tools || []).flatMap(t => t.functionDeclarations || []).map(f => f.name);
+  if (flat.includes('noćas') && !flat.includes('functionResponse')) return res({ candidates: [{ content: { parts: [{ functionCall: { name: 'temperature_rule', args: { condition: 'below', degrees: -1, action: 'upali klimu na 22', from: '22:00', to: '07:00' } } }] } }] });
+  if (flat.includes('functionResponse')) { lastToolResult = flat; return res({ candidates: [{ content: { parts: [{ text: 'Predložio sam pravilo, recite da.' }] } }] }); }
   return res({ candidates: [{ content: { parts: [{ text: 'U redu.' }] } }] });
 }
 const later = new Date(Date.now() + 2 * 3600000);
 const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.github.io/jarvis/',
   beforeParse(w) {
     const ls = { jarvis_gemini_key: 'g', jarvis_boot_sequence: 'false', jarvis_lang: 'hr-HR', jarvis_text_open: 'true', jarvis_tuya_id: 'tid', jarvis_tuya_secret: 'ts', jarvis_tuya_region: 'eu', jarvis_tuya_proxy: 'https://proxy.example',
-      jarvis_proxy_info: JSON.stringify({ version: 8, kv: true, tuya: true, hon: true }),
+      jarvis_proxy_info: JSON.stringify({ version: 9, kv: true, tuya: true, hon: true }),
       jarvis_tuya_devices: JSON.stringify([{ id: 'd2', name: 'Ventilator', online: true, category: 'cz', sw: [{ code: 'switch_1', on: false }] }]),
       jarvis_hon_devices: JSON.stringify([{ mac: 'ac-1', name: 'Klima', limits: { min: 16, max: 30, modes: ['0', '1', '2', '4', '6'] }, state: {} }]),
       jarvis_reminders: JSON.stringify([{ id: 'r1', message: 'nazovi zubara', fireAt: later.getTime() }]),
@@ -97,6 +102,16 @@ const cardBy = t => [...d.querySelectorAll('.card-util')].filter(c => c.querySel
   await waitFor(() => $('pwModal').dataset.open === 'true', 'pw');
   $('pwInput').value = '1234'; click($('pwConfirm')); await waitFor(() => lastA() === 'Pravilo je obrisano.', 'deleted');
   pass(rules.length === 1 && rules[0].action.kind === 'hon', 'Brisanje pravila (lozinka)');
+  // the same through the AI model, as the second half of a longer sentence, overnight
+  await type('spusti klimu na 20 ali ako noćas vani padne ispod minus jedan onda podigni na 22');
+  pass(toolNames.includes('temperature_rule') && cardBy('NOVO PRAVILO').textContent.includes('22:00–07:00 (preko noći)') && cardBy('NOVO PRAVILO').textContent.includes('ispod -1 °C') && lastToolResult.includes('NOT saved yet') && rules.length === 1, 'AI alat temperature_rule: kartica noćnog pravila (ispod −1, 22–07), još nije spremljeno');
+  await type('da');
+  const nr = rules[rules.length - 1];
+  pass(rules.length === 2 && nr.op === '<' && nr.value === -1 && nr.from === '22:00' && nr.to === '07:00' && nr.action.hon.temp === 22, '"da" sprema noćno pravilo (klima na 22)');
+  await type('ako je vani ispod 0, noću upali klimu na 23');
+  pass(lastA().includes('22:00–07:00'), 'Lokalno: "noću" → prozor 22–07');
+  await type('ne');
+  rules.pop();
   // push
   await type('uključi obavijesti');
   const pc = cardBy('OBAVIJESTI');
