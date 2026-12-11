@@ -18,7 +18,7 @@ async function fakeFetch(url, opts) {
   const contents = body.contents || [];
   const lastUser = [...contents].reverse().find(c => c.role === 'user');
   const user = lastUser ? lastUser.parts.map(p => p.text || '').join('') : '';
-  calls.push({ system, user });
+  calls.push({ system, user, tools: !!body.tools });
   const text = t => res({ candidates: [{ content: { parts: [{ text: t }] } }] });
   if (system.includes('pub-quiz')) return text(quizReply);
   if (system.includes('royal court')) return text('Your Majesty, I humbly take my leave to procure the royal bread.');
@@ -104,6 +104,7 @@ const lastUserBubble = () => { const m = [...d.querySelectorAll('.msg-user .msg-
   await say('prevedi na dvorski: idem u dućan po kruh');
   c = calls[calls.length - 1];
   pass(c.system.includes('royal court') && c.user === 'idem u dućan po kruh', 'Jednokratni prijevod: modelu ide samo rečenica');
+  pass(c.tools === false && calls.some(x => x.tools), 'Prijevod se šalje bez popisa alata (tisuće tokena manje)');
   pass(lastSpeak().startsWith('Your Majesty') && events[events.length - 1].lang === 'en-GB', 'Prijevod izgovoren britanskim engleskim');
   pass(mode() === 'normal', 'Jednokratni prijevod ne uključuje način');
   await say('dvorski način');
@@ -205,7 +206,7 @@ const lastUserBubble = () => { const m = [...d.querySelectorAll('.msg-user .msg-
 
   console.log('--- 11. Postavke ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 15.2', 'Verzija 15.2');
+  pass($('versionLabel').textContent === 'Verzija 15.3', 'Verzija 15.3');
   pass($('modeSelect').value === 'normal' && $('modeSelect').options.length === 4, 'Postavke: izbornik "Način rada" s 4 opcije');
   pass($('quizVoiceToggle').checked === false, 'Postavke: "Kviz s glasom" isključen');
   $('modeSelect').value = 'detektiv'; $('quizVoiceToggle').checked = true; click($('saveSettings')); await sleep(60);

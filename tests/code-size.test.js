@@ -45,7 +45,7 @@ const fmt = n => n.toLocaleString('hr-HR');
   const card = [...d.querySelectorAll('.card-util')].pop();
   pass(card.textContent.includes('VELIČINA KODA') && card.textContent.includes('Posrednik (Cloudflare)') && card.textContent.includes('Jarvis PC (računala)') && card.textContent.includes(fmt(total) + ' linija'),
     'Kartica: dijelovi sustava i ukupno');
-  pass(card.textContent.includes('v' + ver) && card.textContent.includes('v15.1') && card.textContent.includes(`(+${fmt(app - 11790)})`), 'Kartica: zadnje verzije s porastom');
+  pass(card.textContent.includes('v' + ver) && card.textContent.includes('v15.2') && card.textContent.includes(`(+${fmt(app - 11888)})`), 'Kartica: zadnje verzije s porastom');
   pass(JSON.parse(w.localStorage.getItem('jarvis_code_stats'))[ver] === app, 'Nova verzija zapamćena na uređaju');
   for (const q of ['kolika je veličina tvog koda', 'statistika koda', 'koliko linija ima jarvis']) {
     const n = d.querySelectorAll('.card-util').length;
