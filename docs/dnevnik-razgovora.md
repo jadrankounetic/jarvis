@@ -56,3 +56,7 @@ Repozitorij je javan: u dnevnik ne idu lozinke, ključevi, tokeni ni osobni poda
 **11:09 — Dnevnik spremati u tišini; kako napraviti Pages stranicu?**
 - Dogovor: dnevnik se sprema bez spominjanja u odgovorima.
 - Pages: Settings → Pages → Source "Deploy from a branch" → grana `main`, mapa `/ (root)` → Save; adresa `https://<korisnik>.github.io/<repozitorij>/`, gotovo za 1–2 min. Jarvis to već ima. Za novu stranicu koja koristi posrednika, njezinu adresu treba dodati u `ALLOWED_ORIGINS` u posredniku.
+
+**11:12 — Jarvisova stranica `https://jadrankounetic.github.io/jarvis/`.**
+- Stranica radi (naslov "J.A.R.V.I.S."). Broj verzije se ispisuje tek u postavkama (JavaScript), provjera: Postavke → "Verzija 15.7".
+- Dnevnik je javno dostupan i preko Pages adrese (`/jarvis/docs/dnevnik-razgovora.md`), ne samo na GitHubu.
