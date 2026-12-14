@@ -25,7 +25,7 @@ const SETTINGS = { description: 'x', protocolType: 'y',
   },
   ancillaryParameters: { programRules: { typology: 'fixed', fixedValue: 'x' }, remoteActionable: { typology: 'fixed', fixedValue: '1' } } };
 const STOP = { description: 'x', protocolType: 'y', parameters: { onOffStatus: { typology: 'fixed', fixedValue: '0', mandatory: 1 } } };
-let shadow = { onOffStatus: { parNewVal: '0' }, machMode: { parNewVal: '4' }, tempSel: { parNewVal: '21' }, tempIndoor: { parNewVal: '19.5' }, windSpeed: { parNewVal: '3' }, silentSleepStatus: { parNewVal: '0' } };
+let shadow = { onOffStatus: { parNewVal: '0' }, machMode: { parNewVal: '4' }, tempSel: { parNewVal: '21' }, tempIndoor: { parNewVal: '19.5' }, tempOutdoor: { parNewVal: '3' }, windSpeed: { parNewVal: '3' }, silentSleepStatus: { parNewVal: '0' } };
 const honLog = []; let sessions = 0, tokenOk = true, expireCognito = '';
 const tuyaLog = [];
 globalThis.fetch = async (url, init = {}) => {
@@ -68,11 +68,11 @@ pass(r.status === 403, 'Tuđa stranica: Forbidden');
 let x = await jreq('GET', '/jarvis/ping', null, 'krivo');
 pass(x.status === 401 && /Access Secret/.test(x.j.msg), 'Krivi potpis: 401 s jasnom porukom');
 x = await jreq('GET', '/jarvis/ping');
-pass(x.j.success && x.j.result.version === 9 && x.j.result.kv && x.j.result.tuya && x.j.result.hon && x.j.result.shop && x.cors === O, 'Ping: verzija 8, KV, Tuya i hOn tajne postoje');
+pass(x.j.success && x.j.result.version === 10 && x.j.result.kv && x.j.result.tuya && x.j.result.hon && x.j.result.shop && x.cors === O, 'Ping: verzija 10, KV, Tuya i hOn tajne postoje');
 // hOn devices
 x = await jreq('GET', '/jarvis/hon/devices');
 const ac = x.j.result && x.j.result.find(d => d.type === 'AC');
-pass(x.j.success && ac && ac.name === 'Klima dnevni' && ac.state.room === 19.5 && ac.state.temp === 21 && ac.state.mode === 4 && ac.state.on === false && ac.limits.min === 16 && ac.limits.max === 30, 'hOn: prijava, popis uređaja, stanje klime (soba 19,5 °C, zadano 21, grijanje, ugašena)');
+pass(x.j.success && ac && ac.name === 'Klima dnevni' && ac.state.room === 19.5 && ac.state.outdoor === 3 && ac.state.temp === 21 && ac.state.mode === 4 && ac.state.on === false && ac.limits.min === 16 && ac.limits.max === 30, 'hOn: prijava, popis uređaja, stanje klime (soba 19,5 °C, vani 3 °C, zadano 21, grijanje, ugašena)');
 const auth = honLog.find(l => l.path === '/ciam/authorize');
 pass(auth && auth.q.get('code_challenge') && auth.q.get('code_challenge').length === 43, 'Prijava s PKCE (code_challenge)');
 const rq = honLog.find(l => l.path === '/commands/v1/retrieve');

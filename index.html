@@ -1609,7 +1609,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.7';
+  const JARVIS_VERSION = '15.8';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -2048,7 +2048,7 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
     },
     {
       name: 'climate_status',
-      description: "Current state of the user's Haier air conditioner(s): on/off, mode, target temperature, room temperature.",
+      description: "Current state of the user's Haier air conditioner(s): on/off, mode, target temperature, room temperature, outdoor temperature measured by the outdoor unit (field outdoor, °C; null if not reported).",
       input_schema: { type: 'object', properties: {} }
     },
     {
@@ -9009,7 +9009,8 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (!s) return ac.error ? `nedostupna (${ac.error})` : 'stanje nepoznato';
     if (!s.online) return 'nije spojena na internet';
     const room = s.room != null ? `, u sobi ${String(s.room).replace('.', ',')} °C` : '';
-    return s.on ? `upaljena — ${HON_MODES[s.mode] || 'način ' + s.mode}, ${s.temp} °C${room}` : `ugašena${room}`;
+    const out = s.outdoor != null ? `, vani ${String(s.outdoor).replace('.', ',')} °C` : '';
+    return s.on ? `upaljena — ${HON_MODES[s.mode] || 'način ' + s.mode}, ${s.temp} °C${room}${out}` : `ugašena${room}${out}`;
   }
   function acPick(phrase) {
     const list = honDevices();
@@ -9021,6 +9022,9 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   function matchClimaIntent(t) {
     if (!proxyBase() || !tuyaConfigured()) return null;
     let x = normText(t).replace(/[.!?]+$/, '').trim();
+    // "kolika je vanjska temperatura na klimi", "koliko je vani prema klimi" — the outdoor unit's sensor (hOn tempOutdoor)
+    if (/^(kolika je |koja je |kakva je )?vanjsk\w* temperatur\w* (na |s |sa |prema |po |od )?klim\w*$|^(kolika je |koja je )?temperatura vani (na |s |sa |prema |po )klim\w*$|^koliko je (stupnjeva |toplo |hladno )?vani (na |s |sa |prema |po )klim\w*$|^(sto |koliko )?(pokazuje |mjeri )?klim\w* (pokazuje |mjeri )?(za )?vani$/.test(x))
+      return { action: 'status', outdoor: true };
     if (/^(kakvo je |koje je )?stanje klim\w*$|^(je li|jel|da li je) klim\w* (upaljen\w*|ukljucen\w*|ugasen\w*)$|^(kolika je|koja je|kakva je) temperatura (u sobi|u kuci|u stanu|unutra|doma)$|^koliko je (stupnjeva|toplo|hladno) (u sobi|u kuci|u stanu|unutra|doma)$/.test(x))
       return { action: 'status' };
     if (!/\bklim\w*/.test(x) || NOT_A_COMMAND.test(x)) return null; // "stavi filter klime na popis" is a shopping item
@@ -9076,6 +9080,11 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       let list = honDevices();
       if (!list.length || it.action === 'status') list = await honRefresh(false);
       if (!list.length) throw new Error('U hOn računu nema klime.');
+      if (it.action === 'status' && it.outdoor) {
+        const known = list.filter(ac => ac.state && ac.state.outdoor != null);
+        if (!known.length) return 'Klima ne javlja vanjsku temperaturu — ili je ne mjeri, ili na Cloudflareu treba zalijepiti noviji kod posrednika (v10). Za vremensku prognozu reci "koliko je stupnjeva vani".';
+        return known.map(ac => `Prema ${list.length > 1 ? 'klimi ' + ac.name : 'klimi'} vani je ${String(ac.state.outdoor).replace('.', ',')} °C.`).join(' ');
+      }
       if (it.action === 'status') return list.map(ac => `${acName(ac)}: ${acStateText(ac)}.`).join(' ');
       const ac = acPick(it.phrase);
       const p = honPayload(ac, it);

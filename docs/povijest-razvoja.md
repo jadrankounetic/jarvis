@@ -1,13 +1,13 @@
 # J.A.R.V.I.S. — povijest razvoja po verzijama
 
-Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.7**.
+Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.8**.
 
 ## Ukratko: što je Jarvis
 
 - Glasovni asistent na hrvatskom, sve u jednoj datoteci `index.html` (HTML + CSS + JavaScript, bez build koraka), objavljen na GitHub Pages; radi u pregledniku na mobitelu kao PWA.
 - Veličina (14. 12. 2026.): oko 13.800 linija koda — `index.html` ~12.000, posrednik (`proxy/jarvis-posrednik.js`) ~865, Jarvis PC (`pc/jarvis-pc.js`) ~715, plus `shop.html`, `rollback.html`, `sw.js`. Testova ~5.450 linija, 1071 provjera (jsdom, `node tests/run-all.js`).
 - AI modeli: Claude (zadano Opus 5.5 od v15.7), Gemini, OpenAI (Responses API), OpenRouter; ključevi i izbor modela su po uređaju.
-- Posrednik je Cloudflare Worker (verzija 9): Tuya proxy, raspored (KV + Cron svake minute), Haier hOn klima, računala (Jarvis PC), zajednički popis za kupovinu, izmjena koda preko GitHuba, pravila po vanjskoj temperaturi (Open-Meteo), Web Push obavijesti.
+- Posrednik je Cloudflare Worker (verzija 10): Tuya proxy, raspored (KV + Cron svake minute), Haier hOn klima, računala (Jarvis PC), zajednički popis za kupovinu, izmjena koda preko GitHuba, pravila po vanjskoj temperaturi (Open-Meteo), Web Push obavijesti.
 - Oblak: vlastita Firebase baza s prijavom (podaci po korisniku, sinkronizacija uređaja).
 
 ## Pravila za razvoj (iz `.github/jarvis-upute.md`)
@@ -16,7 +16,9 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - Za novu mogućnost dodati test; svi testovi moraju proći ("0 palo").
 - Bez ključeva, lozinki i osobnih podataka u kodu; potvrde "da/ne" i lozinka za brisanje ostaju; Jarvis ne šalje poruke ni ne zove bez potvrde.
 - Tekst za korisnika na hrvatskom; sažetak izmjene u `.jarvis-izmjena.md`.
-- Kod izravnog spremanja na `main` (izvan GitHub obrasca): prije izmjene kopija prethodne verzije u `backups/index_vX.Y_DATUM.html`, verzija (`JARVIS_VERSION` i "Verzija X" u testovima) podiže se ručno.
+- Kod izravnog spremanja na `main` (izvan GitHub obrasca) verzija (`JARVIS_VERSION` i "Verzija X" u testovima) podiže se ručno. Od 14. 12. 2026. bez posebne kopije u `backups/` (prethodne verzije su u povijesti GitHuba).
+- Korisnik je 14. 12. 2026. dao trajno dopuštenje: kad svi testovi prođu, nova verzija se sprema na GitHub (`main`) bez traženja potvrde.
+- Promjena posrednika (`proxy/`) zahtijeva da korisnik ručno zalijepi novi kod na Cloudflare; u kopiji za Cloudflare `ALLOWED_ORIGINS` mora sadržavati adresu Jarvisove stranice.
 - Dnevnik razgovora s Claudeom: `docs/dnevnik-razgovora.md` (javno, bez lozinki i ključeva).
 
 ## Povijest
@@ -79,6 +81,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.5** — "promijeni svoj kod" radi i izgovoreno, bez dvotočke.
 - **15.6** — pravila po temperaturi i preko AI-ja (alat `temperature_rule`) i preko noći (posrednik v9, npr. 22:00–07:00).
 - **15.7** (14. 12.) — zadani AI model Claude Opus 5.5 za sve upite: automatski odabir modela po zadanom isključen (spremljena postavka na uređaju ostaje); backup v15.6.
+- **15.8** (14. 12.) — vanjska temperatura s klime (senzor vanjske jedinice, hOn `tempOutdoor`): "kolika je vanjska temperatura na klimi", "koliko je vani prema klimi", u "stanje klime", na kartici i u alatu `climate_status`. Posrednik v10.
 
 ## Kako se klima upravlja (sažetak)
 

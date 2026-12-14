@@ -11,7 +11,7 @@
 const ALLOWED_ORIGINS = ['https://<korisnik>.github.io'];
 const TUYA_HOST = /^https:\/\/openapi(-[a-z]+)?\.tuya(eu|us|cn|in)\.com$/;
 const PASS = ['client_id', 'sign', 't', 'sign_method', 'access_token', 'nonce', 'content-type'];
-const VERSION = 9; // 9: pravila preko noći (npr. 22:00–07:00); 8: 8: pravila po vanjskoj temperaturi, obavijesti na mobitel (Web Push), tjedni izvještaj; 7: 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
+const VERSION = 10; // 10: vanjska temperatura s klime (hOn tempOutdoor); 9: pravila preko noći (npr. 22:00–07:00); 8: 8: pravila po vanjskoj temperaturi, obavijesti na mobitel (Web Push), tjedni izvještaj; 7: 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
 const MAX_FILE = 20 * 1024 * 1024; // KV value limit is 25 MiB
 
 // hOn (kao službena aplikacija; prema otvorenom projektu pyhOn)
@@ -319,7 +319,7 @@ function acState(ctx) {
   const p = (ctx.shadow || {}).parameters || {};
   const v = k => (p[k] && p[k].parNewVal !== undefined ? p[k].parNewVal : null);
   const num = k => (v(k) === null || v(k) === '' ? null : Number(v(k)));
-  return { online: ((ctx.lastConnEvent || {}).category || '') !== 'DISCONNECTED', on: v('onOffStatus') === '1', mode: num('machMode'), temp: num('tempSel'), room: num('tempIndoor'), fan: num('windSpeed') };
+  return { online: ((ctx.lastConnEvent || {}).category || '') !== 'DISCONNECTED', on: v('onOffStatus') === '1', mode: num('machMode'), temp: num('tempSel'), room: num('tempIndoor'), outdoor: num('tempOutdoor'), fan: num('windSpeed') };
 }
 async function honDevices(env, refresh) {
   const apps = await honAppliances(env, refresh);
