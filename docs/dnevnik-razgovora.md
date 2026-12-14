@@ -46,3 +46,9 @@ Repozitorij je javan: u dnevnik ne idu lozinke, ključevi, tokeni ni osobni poda
 **11:03 — Spremaj to i na GitHub.**
 - Upozorenje: repozitorij je javan, dnevnik može pročitati svatko. Korisnik je potvrdio da želi javno.
 - Napravljena mapa `docs/` s `dnevnik-razgovora.md` i `povijest-razvoja.md`; nadopunjuju se zajedno s dnevnikom u projektu.
+
+**11:05 — Kako repozitorij učiniti privatnim i ima li troškova?**
+- Postupak: GitHub → repozitorij jarvis → Settings → General → Danger Zone → Change visibility → Make private.
+- Troškovi: na besplatnom planu GitHub Pages radi samo za javne repozitorije — privatni repozitorij ugasio bi Jarvisovu stranicu. Za Pages s privatnim repozitorijem treba GitHub Pro (plaća se mjesečno); i tada je sama stranica javna, privatan je samo kod.
+- GitHub Actions (obrazac "promijeni svoj kod") besplatan je za javne repozitorije; za privatne 2.000 minuta mjesečno na Free, 3.000 na Pro.
+- Besplatna alternativa: Jarvis ostaje javan, a dnevnik i pregled razvoja idu u zaseban privatni repozitorij.
