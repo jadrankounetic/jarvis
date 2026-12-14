@@ -52,3 +52,7 @@ Repozitorij je javan: u dnevnik ne idu lozinke, ključevi, tokeni ni osobni poda
 - Troškovi: na besplatnom planu GitHub Pages radi samo za javne repozitorije — privatni repozitorij ugasio bi Jarvisovu stranicu. Za Pages s privatnim repozitorijem treba GitHub Pro (plaća se mjesečno); i tada je sama stranica javna, privatan je samo kod.
 - GitHub Actions (obrazac "promijeni svoj kod") besplatan je za javne repozitorije; za privatne 2.000 minuta mjesečno na Free, 3.000 na Pro.
 - Besplatna alternativa: Jarvis ostaje javan, a dnevnik i pregled razvoja idu u zaseban privatni repozitorij.
+
+**11:09 — Dnevnik spremati u tišini; kako napraviti Pages stranicu?**
+- Dogovor: dnevnik se sprema bez spominjanja u odgovorima.
+- Pages: Settings → Pages → Source "Deploy from a branch" → grana `main`, mapa `/ (root)` → Save; adresa `https://<korisnik>.github.io/<repozitorij>/`, gotovo za 1–2 min. Jarvis to već ima. Za novu stranicu koja koristi posrednika, njezinu adresu treba dodati u `ALLOWED_ORIGINS` u posredniku.
