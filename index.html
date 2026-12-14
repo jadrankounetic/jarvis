@@ -1609,7 +1609,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.9';
+  const JARVIS_VERSION = '15.9.1';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -5995,10 +5995,21 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
     const when = m.slice(1).find(Boolean) || '';
     return { day: /sutra/.test(when) ? 1 : 0, rain: /padati|pasti/.test(x) };
   }
+  // Outdoor temperature from the AC's outdoor-unit sensor (hOn); null if no AC reports it.
+  async function acOutdoorNow() {
+    try {
+      if (!honReady()) return null;
+      const list = await honRefresh(false);
+      const ac = (list || []).find(a => a.state && a.state.outdoor != null);
+      return ac ? Number(ac.state.outdoor) : null;
+    } catch { return null; }
+  }
   async function voiceWeather(userText, it, lang) {
     await smartBusy(userText, async () => {
       if (it.home) { const c = await homeCoords(true); return `Zapamtio sam ovo mjesto kao dom (${c.lat.toFixed(2)}, ${c.lon.toFixed(2)}) — za vrijeme i pravila po vanjskoj temperaturi.`; }
       const w = await fetchWeather(await homeCoords());
+      const acT = await acOutdoorNow();
+      if (acT != null && isFinite(acT)) w.now.temp = acT;
       weatherCard(w);
       const day = w.days[it.day];
       if (it.rain) return `${it.day ? 'Sutra' : 'Danas'} je šansa za oborine ${day.rain ?? 0} posto${day.rain >= 50 ? ' — ponesi kišobran.' : '.'}`;
@@ -6021,6 +6032,8 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
       if (!home) throw new Error('no home');
       const w = await fetchWeather(home, 1);
       const d0 = w.days[0];
+      const acT = await acOutdoorNow();
+      if (acT != null && isFinite(acT)) w.now.temp = acT;
       lines.push(`Vani je ${deg(w.now.temp)}, ${WMO[w.now.code] || ''}; ${dayWeatherText(d0, 'danas').replace(/^danas /, 'danas ')}.`);
       rows.push(utilRow('⛅ Vrijeme', `${deg(w.now.temp)} · ${WMO[d0.code] || ''} · ${deg(d0.min)}–${deg(d0.max)}${d0.rain >= 30 ? ` · kiša ${d0.rain} %` : ''}`));
     } catch { rows.push(utilRow('⛅ Vrijeme', 'nije dostupno')); }
