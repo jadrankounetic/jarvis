@@ -1609,7 +1609,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.8';
+  const JARVIS_VERSION = '15.9';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -1996,7 +1996,7 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
     },
     {
       name: 'temperature_rule',
-      description: "Propose an automatic rule that runs on the user's server even when Jarvis is closed: IF the OUTDOOR temperature (weather service for the home location, not a sensor) is above/below a value inside a daily time window, THEN do one action with the AC or a Smart Life switch, at most once a day. Shows a card; the rule is saved only after the user says 'da'. Use for any 'ako vani bude hladnije/toplije od X, onda …' request, also when it is part of a longer sentence (do the immediate part with the other tools first).",
+      description: "Propose an automatic rule that runs on the user's server even when Jarvis is closed: IF the OUTDOOR temperature (measured by the air conditioner's outdoor unit; the weather forecast for the home location only if no AC reports it) is above/below a value inside a daily time window, THEN do one action with the AC or a Smart Life switch, at most once a day. Shows a card; the rule is saved only after the user says 'da'. Use for any 'ako vani bude hladnije/toplije od X, onda …' request, also when it is part of a longer sentence (do the immediate part with the other tools first).",
       input_schema: { type: 'object', properties: {
         condition: { type: 'string', enum: ['above', 'below'] },
         degrees: { type: 'number', description: 'Outdoor temperature threshold in °C (may be negative).' },
@@ -6119,7 +6119,7 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
   }
   // Card + "da"/"ne": nothing is saved before the user's own yes.
   function offerRule(rule) {
-    utilCard(null, 'NOVO PRAVILO', utilRow('Uvjet', `vani ${rule.op === '>' ? 'iznad' : 'ispod'} ${rule.value} °C (prognoza za tvoju lokaciju)`) + utilRow('Radnja', `${rule.action.label} — ${rule.action.desc}`)
+    utilCard(null, 'NOVO PRAVILO', utilRow('Uvjet', `vani ${rule.op === '>' ? 'iznad' : 'ispod'} ${rule.value} °C (s vanjske jedinice klime; prognoza samo ako je klima ne javlja)`) + utilRow('Radnja', `${rule.action.label} — ${rule.action.desc}`)
       + utilRow('Kada', `${LOOP_TEXT[rule.loops] || 'odabrani dani'}, ${rule.from}–${rule.to}${rule.from > rule.to ? ' (preko noći)' : ''}, najviše jednom dnevno`) + utilRow('Provjera', 'posrednik svakih 10 minuta, i kad je Jarvis zatvoren'), [], '🌡');
     setPendingConfirm(async (lg, tx) => {
       try { await jarvisApi('POST', '/jarvis/rules', rule); saveRules([...loadRules(), rule]); localReply(tx, 'Pravilo je spremljeno.', lg); }
@@ -10596,7 +10596,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
             const rule = await prepareRule({ op: i.condition === 'above' ? '>' : '<', value: Number(i.degrees), loops: { weekdays: '0111110', weekend: '1000001' }[i.days] || '1111111',
               from: hm.test(i.from || '') ? i.from : '08:00', to: hm.test(i.to || '') ? i.to : '22:00', phrase: String(i.action || '') });
             offerRule(rule);
-            return `Rule card shown, NOT saved yet: ${ruleText(rule)}. Tell the user to say "da" to save it or "ne" to cancel. Mention that the outdoor temperature comes from the weather forecast for their location.`;
+            return `Rule card shown, NOT saved yet: ${ruleText(rule)}. Tell the user to say "da" to save it or "ne" to cancel. Mention that the outdoor temperature is read from the air conditioner's outdoor unit (the forecast only if the AC does not report it).`;
           } catch (e) { return 'Could not prepare the rule: ' + e.message; }
         case 'smart_home_energy':
           try {

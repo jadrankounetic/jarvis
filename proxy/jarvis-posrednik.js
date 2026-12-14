@@ -11,7 +11,7 @@
 const ALLOWED_ORIGINS = ['https://<korisnik>.github.io'];
 const TUYA_HOST = /^https:\/\/openapi(-[a-z]+)?\.tuya(eu|us|cn|in)\.com$/;
 const PASS = ['client_id', 'sign', 't', 'sign_method', 'access_token', 'nonce', 'content-type'];
-const VERSION = 10; // 10: vanjska temperatura s klime (hOn tempOutdoor); 9: pravila preko noći (npr. 22:00–07:00); 8: 8: pravila po vanjskoj temperaturi, obavijesti na mobitel (Web Push), tjedni izvještaj; 7: 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
+const VERSION = 11; // 11: pravila čitaju vanjsku temperaturu s klime (prognoza samo ako klima ne javlja); 10: vanjska temperatura s klime (hOn tempOutdoor); 9: pravila preko noći (npr. 22:00–07:00); 8: 8: pravila po vanjskoj temperaturi, obavijesti na mobitel (Web Push), tjedni izvještaj; 7: 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
 const MAX_FILE = 20 * 1024 * 1024; // KV value limit is 25 MiB
 
 // hOn (kao službena aplikacija; prema otvorenom projektu pyhOn)
@@ -679,7 +679,8 @@ async function shopPublic(request, env, url) {
 
 // ---------- Pravila po vanjskoj temperaturi ----------
 // { id, op: '>'|'<', value, loops: '1111111' (Sunday first), from: 'HH:mm', to: 'HH:mm', lat, lon, tz, action: { kind, … like a timer } }
-// Checked every 10 minutes inside the window; acts at most once a day (lastFired). Weather: Open-Meteo, no key.
+// Checked every 10 minutes inside the window; acts at most once a day (lastFired).
+// Temperature: the AC's outdoor unit (hOn tempOutdoor); the Open-Meteo forecast only if no AC reports it.
 function ruleClean(r) {
   const hm = /^([01]\d|2[0-3]):[0-5]\d$/;
   if (!r.id || !/^[\w-]{1,40}$/.test(r.id)) throw new Error('pravilo bez oznake');
@@ -700,12 +701,23 @@ async function outdoorTemp(lat, lon) {
   if (typeof t !== 'number') throw new Error('vanjska temperatura nije dostupna');
   return t;
 }
+async function acOutdoor(env) { // first AC that reports an outdoor temperature, else null
+  if (!env.HON_EMAIL || !env.HON_PASSWORD) return null;
+  try {
+    for (const a of (await honAppliances(env, false)).filter(x => x.type === 'AC')) {
+      const t = acState(await honContext(env, a.mac)).outdoor;
+      if (typeof t === 'number' && isFinite(t)) return { t, src: 'klima' };
+    }
+  } catch {}
+  return null;
+}
 async function runRules(env, now) {
   const lpNow = localParts(now, 'Europe/Zagreb');
   if (Number(lpNow.hm.slice(3)) % 10 !== 0) return []; // every 10 minutes
   const rules = await kvGet(env, 'rules', []);
   if (!rules.length) return [];
   const temps = {}, log = [];
+  let ac;
   let changed = false;
   for (const r of rules) {
     const lp = localParts(now, r.tz);
@@ -716,13 +728,14 @@ async function runRules(env, now) {
     if (!inWin || r.loops[startLp.day] !== '1' || r.lastFired === startLp.date) continue;
     const key = r.lat + ',' + r.lon;
     try {
-      if (temps[key] === undefined) temps[key] = await outdoorTemp(r.lat, r.lon);
-      const t = temps[key];
+      if (ac === undefined) ac = await acOutdoor(env);
+      if (!ac && temps[key] === undefined) temps[key] = await outdoorTemp(r.lat, r.lon);
+      const t = ac ? ac.t : temps[key], src = ac ? 'klima' : 'prognoza';
       if (!(r.op === '>' ? t > r.value : t < r.value)) continue;
       await runTimer(env, r.action);
       r.lastFired = startLp.date; changed = true;
-      log.push({ t: now, id: r.id, label: r.label || r.action.label, ok: true, msg: `${r.desc || r.action.desc || ''} — vani ${Math.round(t)} °C` });
-      await notifyAll(env, { title: '🌡 Pravilo izvršeno', body: `${r.label || r.action.label}: ${r.desc || r.action.desc || ''} (vani ${Math.round(t)} °C)`, tag: 'rule-' + r.id });
+      log.push({ t: now, id: r.id, label: r.label || r.action.label, ok: true, msg: `${r.desc || r.action.desc || ''} — vani ${Math.round(t)} °C (${src})` });
+      await notifyAll(env, { title: '🌡 Pravilo izvršeno', body: `${r.label || r.action.label}: ${r.desc || r.action.desc || ''} (vani ${Math.round(t)} °C, ${src})`, tag: 'rule-' + r.id });
     } catch (e) { log.push({ t: now, id: r.id, label: r.label || 'Pravilo', ok: false, msg: String(e.message || e) }); }
   }
   if (changed) await env.JARVIS_KV.put('rules', JSON.stringify(rules));

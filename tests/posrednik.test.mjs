@@ -27,7 +27,7 @@ const SETTINGS = { description: 'x', protocolType: 'y',
 const STOP = { description: 'x', protocolType: 'y', parameters: { onOffStatus: { typology: 'fixed', fixedValue: '0', mandatory: 1 } } };
 let shadow = { onOffStatus: { parNewVal: '0' }, machMode: { parNewVal: '4' }, tempSel: { parNewVal: '21' }, tempIndoor: { parNewVal: '19.5' }, tempOutdoor: { parNewVal: '3' }, windSpeed: { parNewVal: '3' }, silentSleepStatus: { parNewVal: '0' } };
 const honLog = []; let sessions = 0, tokenOk = true, expireCognito = '';
-const tuyaLog = [];
+const tuyaLog = []; let meteoCalls = 0;
 globalThis.fetch = async (url, init = {}) => {
   url = String(url); const u = new URL(url); const h = init.headers || {};
   const R = (o, s = 200) => new Response(JSON.stringify(o), { status: s });
@@ -51,6 +51,7 @@ globalThis.fetch = async (url, init = {}) => {
     if (u.pathname === '/commands/v1/send') { const b = JSON.parse(init.body); for (const [k, v] of Object.entries(b.parameters)) shadow[k] = { parNewVal: v }; return R({ payload: { resultCode: '0' } }); }
     return R({}, 404);
   }
+  if (u.host === 'api.open-meteo.com') { meteoCalls++; return R({ current: { temperature_2m: 20 } }); }
   if (/tuyaeu\.com$/.test(u.host)) { tuyaLog.push({ path: u.pathname + u.search, h, body: init.body }); if (u.pathname === '/v1.0/token') return R({ success: true, result: { access_token: 'tk' } }); return R({ success: true, result: true }); }
   throw new Error('unexpected ' + url);
 };
@@ -68,7 +69,7 @@ pass(r.status === 403, 'Tuđa stranica: Forbidden');
 let x = await jreq('GET', '/jarvis/ping', null, 'krivo');
 pass(x.status === 401 && /Access Secret/.test(x.j.msg), 'Krivi potpis: 401 s jasnom porukom');
 x = await jreq('GET', '/jarvis/ping');
-pass(x.j.success && x.j.result.version === 10 && x.j.result.kv && x.j.result.tuya && x.j.result.hon && x.j.result.shop && x.cors === O, 'Ping: verzija 10, KV, Tuya i hOn tajne postoje');
+pass(x.j.success && x.j.result.version === 11 && x.j.result.kv && x.j.result.tuya && x.j.result.hon && x.j.result.shop && x.cors === O, 'Ping: verzija 11, KV, Tuya i hOn tajne postoje');
 // hOn devices
 x = await jreq('GET', '/jarvis/hon/devices');
 const ac = x.j.result && x.j.result.find(d => d.type === 'AC');
@@ -135,6 +136,26 @@ x = await jreq('DELETE', '/jarvis/timers?id=t3');
 pass(JSON.parse(kvStore.get('timers')).length === 0, 'Brisanje timera');
 x = await jreq('GET', '/jarvis/ping');
 pass(x.j.result.cron > 0, 'Ping javlja kad je Cron zadnji put radio');
+// Pravila (v11): vanjska temperatura s klime (hOn tempOutdoor), prognoza samo kad je klima ne javlja
+const rk = { id: 'rk', op: '<', value: 5, loops: '1111111', from: '00:00', to: '23:59', lat: 45.8, lon: 15.9, tz: 'Europe/Zagreb',
+  action: { kind: 'tuya', base: 'https://openapi.tuyaeu.com', devId: 'grij', commands: [{ code: 'switch_1', value: true }], label: 'Grijalica', desc: 'upali' } };
+x = await jreq('POST', '/jarvis/rules', rk);
+const ruleNow = Math.floor(Date.now() / 600000) * 600000 + 600000; // a whole 10 minutes (rules run every 10 min)
+let tuyaBefore = tuyaLog.filter(l => l.path.includes('/grij/')).length;
+Date.now = () => ruleNow;
+await w.scheduled({}, env, { waitUntil: p => ctx.p = p }); await ctx.p;
+Date.now = fakeNow;
+let rlog = JSON.parse(kvStore.get('log') || '[]').find(l => l.id === 'rk');
+pass(x.j.success && tuyaLog.filter(l => l.path.includes('/grij/')).length === tuyaBefore + 1 && rlog && rlog.ok && /vani 3 °C \(klima\)/.test(rlog.msg) && meteoCalls === 0,
+  'Pravilo: klima javlja 3 °C (prognoza bi bila 20 °C) → izvršeno po klimi, prognoza se ne pita');
+delete shadow.tempOutdoor;
+x = await jreq('POST', '/jarvis/rules', { ...rk, id: 'rk2', value: 25 });
+Date.now = () => ruleNow + 600000;
+await w.scheduled({}, env, { waitUntil: p => ctx.p = p }); await ctx.p;
+Date.now = fakeNow;
+rlog = JSON.parse(kvStore.get('log') || '[]').find(l => l.id === 'rk2');
+pass(rlog && rlog.ok && /vani 20 °C \(prognoza\)/.test(rlog.msg) && meteoCalls === 1, 'Klima ne javlja vanjsku temperaturu → pravilo koristi prognozu');
+await jreq('DELETE', '/jarvis/rules?id=rk,rk2');
 // Tuya passthrough still works
 r = await w.fetch(new Request(P + '/v1.0/token?grant_type=1', { headers: { Origin: O, client_id: 'a', sign: 'S', t: '1', sign_method: 'HMAC-SHA256', 'X-Tuya-Base': 'https://openapi.tuyaeu.com' } }), env);
 pass(r.status === 200 && (await r.json()).success, 'Stari Tuya prolaz i dalje radi');
