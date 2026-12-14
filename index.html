@@ -926,7 +926,7 @@
         <div class="toggle-desc">Ovisno o tipu upita bira najbolji provider</div>
       </div>
       <label class="toggle">
-        <input type="checkbox" id="autoRoutingToggle" checked>
+        <input type="checkbox" id="autoRoutingToggle">
         <span class="toggle-slider"></span>
       </label>
     </div>
@@ -1609,7 +1609,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.6';
+  const JARVIS_VERSION = '15.7';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -3052,7 +3052,9 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
       openai: localStorage.getItem('jarvis_openai_model') || 'gpt-6-luna',
       openrouterCustom: localStorage.getItem('jarvis_openrouter_custom') || '',
     },
-    autoRouting: localStorage.getItem('jarvis_auto_routing') !== 'false',
+    // Default: auto-routing off → every request goes to the forced provider (Claude Opus 5.5).
+    // A saved choice ('true'/'false') is kept as it is.
+    autoRouting: localStorage.getItem('jarvis_auto_routing') === 'true',
     forcedProvider: localStorage.getItem('jarvis_forced_provider') || 'anthropic',
     // TTS
     elevenKey: localStorage.getItem('jarvis_eleven_key') || '',

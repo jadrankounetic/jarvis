@@ -17,7 +17,7 @@ const speech = [], spoken = [];
 class FakeSR { start() { setTimeout(() => { this.onstart && this.onstart(); if (speech.length) { const r = [{ transcript: speech.shift() }]; r.isFinal = true; this.onresult && this.onresult({ resultIndex: 0, results: [r] }); } this.onend && this.onend(); }, 5); } stop() {} }
 const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.github.io/jarvis/',
   beforeParse(w) {
-    for (const [k, v] of Object.entries({ jarvis_anthropic_key: 'A-KEY', jarvis_gemini_key: 'G-KEY', jarvis_openai_key: 'O-KEY', jarvis_boot_sequence: 'false', jarvis_lang: 'hr-HR' })) w.localStorage.setItem(k, v);
+    for (const [k, v] of Object.entries({ jarvis_anthropic_key: 'A-KEY', jarvis_gemini_key: 'G-KEY', jarvis_openai_key: 'O-KEY', jarvis_boot_sequence: 'false', jarvis_lang: 'hr-HR', jarvis_auto_routing: 'true' })) w.localStorage.setItem(k, v);
     w.fetch = fakeFetch; w.webkitSpeechRecognition = FakeSR;
     w.SpeechSynthesisUtterance = function (t) { this.text = t; };
     w.speechSynthesis = { getVoices: () => [], cancel() {}, speak(u) { spoken.push(u.text); setTimeout(() => u.onend && u.onend(), 5); } };
@@ -113,6 +113,6 @@ const callsSince = n => calls.slice(n).map(c => c.p);
   pass(w.localStorage.getItem('jarvis_forced_provider') === 'openai' && enabled().openai === true && w.localStorage.getItem('jarvis_auto_routing') === 'false', '"koristi samo ChatGPT" → OpenAI uključen i forsiran');
   pass(['A-KEY', 'G-KEY', 'O-KEY'].every((k, i) => w.localStorage.getItem(['jarvis_anthropic_key', 'jarvis_gemini_key', 'jarvis_openai_key'][i]) === k), 'Nijedan ključ nije izgubljen');
   click($('settingsBtn')); await sleep(30);
-  pass($('versionLabel').textContent === 'Verzija 15.6', 'Verzija 15.6');
+  pass($('versionLabel').textContent === 'Verzija 15.7', 'Verzija 15.7');
   process.exit(0);
 })().catch(e => { console.error('TEST ERROR', e); process.exit(1); });
