@@ -60,3 +60,5 @@ Repozitorij je javan: u dnevnik ne idu lozinke, ključevi, tokeni ni osobni poda
 **11:12 — Jarvisova stranica `https://jadrankounetic.github.io/jarvis/`.**
 - Stranica radi (naslov "J.A.R.V.I.S."). Broj verzije se ispisuje tek u postavkama (JavaScript), provjera: Postavke → "Verzija 15.7".
 - Dnevnik je javno dostupan i preko Pages adrese (`/jarvis/docs/dnevnik-razgovora.md`), ne samo na GitHubu.
+
+**11:13 — Dnevnik se u ovom razgovoru uopće ne spominje, samo se sprema.**
