@@ -5,7 +5,7 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').r
 const res = (o) => ({ ok: true, status: 200, json: async () => o, text: async () => JSON.stringify(o), clone() { return this; } });
 const pad = n => String(n).padStart(2, '0');
 const today = new Date(), iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-let toolNames = [], lastToolResult = '';
+let toolNames = [], lastToolResult = '', acOut = null;
 const proxy = []; let rules = [], queue = null, subs = [], report = null, ai = 0, meteo = 0;
 async function fakeFetch(url, opts = {}) {
   const u = new URL(String(url));
@@ -19,6 +19,7 @@ async function fakeFetch(url, opts = {}) {
     const b = opts.body ? JSON.parse(opts.body) : null; proxy.push({ m: opts.method || 'GET', p: u.pathname + u.search, b });
     const ok = r => res({ success: true, result: r });
     if (u.pathname === '/jarvis/ping') return ok({ version: 9, kv: true, tuya: true, hon: true, shop: true });
+    if (u.pathname === '/jarvis/hon/devices') return ok([{ mac: 'ac-1', type: 'AC', name: 'Klima', limits: { min: 16, max: 30, modes: ['0'] }, state: { online: true, on: false, outdoor: acOut } }]);
     if (u.pathname === '/jarvis/rules') {
       if (opts.method === 'POST') { rules.push(b); return ok(b); }
       if (opts.method === 'DELETE') { const ids = u.searchParams.get('id').split(','); rules = rules.filter(r => !ids.includes(r.id)); return ok(true); }
@@ -79,6 +80,13 @@ const cardBy = t => [...d.querySelectorAll('.card-util')].filter(c => c.querySel
   await type('hoće li sutra padati kiša');
   pass(lastA() === 'Sutra je šansa za oborine 10 posto.', '"hoće li sutra padati kiša"');
   pass(ai === 0, 'Vrijeme bez AI modela');
+  // weather: outdoor temperature from the AC sensor
+  acOut = 7.6;
+  await type('koliko je stupnjeva vani');
+  pass(lastA().startsWith('Vani je 8°,') && ai === 0, 'Vani: temperatura sa senzora klime (ne prognoze)');
+  acOut = null;
+  await type('koliko je stupnjeva vani');
+  pass(lastA().startsWith('Vani je 4°,'), 'Klima ne javlja: prognoza');
   // briefing
   await type('Dobro jutro, Jarvis!');
   const b = lastA(), bc = cardBy('PREGLED DANA');
