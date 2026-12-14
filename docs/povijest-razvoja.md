@@ -1,0 +1,85 @@
+# J.A.R.V.I.S. — povijest razvoja po verzijama
+
+Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.7**.
+
+## Ukratko: što je Jarvis
+
+- Glasovni asistent na hrvatskom, sve u jednoj datoteci `index.html` (HTML + CSS + JavaScript, bez build koraka), objavljen na GitHub Pages; radi u pregledniku na mobitelu kao PWA.
+- Veličina (14. 12. 2026.): oko 13.800 linija koda — `index.html` ~12.000, posrednik (`proxy/jarvis-posrednik.js`) ~865, Jarvis PC (`pc/jarvis-pc.js`) ~715, plus `shop.html`, `rollback.html`, `sw.js`. Testova ~5.450 linija, 1071 provjera (jsdom, `node tests/run-all.js`).
+- AI modeli: Claude (zadano Opus 5.5 od v15.7), Gemini, OpenAI (Responses API), OpenRouter; ključevi i izbor modela su po uređaju.
+- Posrednik je Cloudflare Worker (verzija 9): Tuya proxy, raspored (KV + Cron svake minute), Haier hOn klima, računala (Jarvis PC), zajednički popis za kupovinu, izmjena koda preko GitHuba, pravila po vanjskoj temperaturi (Open-Meteo), Web Push obavijesti.
+- Oblak: vlastita Firebase baza s prijavom (podaci po korisniku, sinkronizacija uređaja).
+
+## Pravila za razvoj (iz `.github/jarvis-upute.md`)
+
+- Mijenjati samo `index.html` i testove `tests/*.test.js|mjs` (kad se radi preko Jarvisove naredbe "promijeni svoj kod"); najmanja izmjena; ne čitati cijeli `index.html` (koristiti pretragu).
+- Za novu mogućnost dodati test; svi testovi moraju proći ("0 palo").
+- Bez ključeva, lozinki i osobnih podataka u kodu; potvrde "da/ne" i lozinka za brisanje ostaju; Jarvis ne šalje poruke ni ne zove bez potvrde.
+- Tekst za korisnika na hrvatskom; sažetak izmjene u `.jarvis-izmjena.md`.
+- Kod izravnog spremanja na `main` (izvan GitHub obrasca): prije izmjene kopija prethodne verzije u `backups/index_vX.Y_DATUM.html`, verzija (`JARVIS_VERSION` i "Verzija X" u testovima) podiže se ručno.
+- Dnevnik razgovora s Claudeom: `docs/dnevnik-razgovora.md` (javno, bez lozinki i ključeva).
+
+## Povijest
+
+### Početak (svibanj – rujan 2026.)
+- 5. 5. – 27. 9.: datoteke učitavane ručno ("Add files via upload"), bez opisa izmjena.
+
+### Verzija 8 (listopad 2026.)
+- **8.4** (6. 10.) — prvi backup i prvi automatski testovi (113 provjera).
+- **8.5** — bilježnica ideja ("Jarvis, nova ideja: …"), "Jarvis," ispred naredbi, broj verzije u postavkama.
+- **8.6** — teme boja, postavke glasom, Jarvis ne glumi promjene koje ne može napraviti.
+- **8.7** — popis za kupovinu, garancije, važni datumi, "Podijeli s Jarvisom" (PWA).
+- **8.8** — uključivanje/isključivanje AI modela (ključevi ostaju), OpenAI preko Responses API.
+- **8.9** — uklonjen Groq; WhatsApp s međunarodnim brojem, izravno i automatsko otvaranje.
+
+### Verzija 9 (listopad – studeni 2026.)
+- **9.0** (19. 10.) — rute: polazak s GPS-a ili izgovoreni, usputna stajališta, kartica rute i navigacija u Google Kartama; kartica ideja.
+- **9.1** — slika iz galerije (tipka 🖼): opis, čitanje dokumenta, garancija, očitanje brojila.
+- **9.2** (9. 11.) — obračunska i kontrolna očitanja, izračun HEP Kućanstvo Plavi identičan aplikaciji za režije.
+
+### Verzija 10 (studeni – prosinac 2026.)
+- **10.0** (16. 11.) — Oblak: prijava e-mailom, privatna Firebase baza, sinkronizacija uređaja.
+- **10.1** — puna povijest režija, potrošnja i trošak između dva datuma.
+- **10.2** — ruta od trenutne lokacije, "gdje sam", izvoz razgovora, slika kontaktu.
+- **10.3** — izbor AI modela vrijedi samo za uređaj (ne sinkronizira se).
+- **10.4** — prazne postavke s drugog uređaja ne brišu prave; automatski popravak.
+- **10.5 – 10.6** — stanja brojila i kontrolna očitanja kao u (novoj) aplikaciji za režije.
+- **10.7 – 10.8** (20. 11.) — načini rada (sarkastični butler, detektiv, dvorski engleski) i kviz protiv Jarvisa, na ekranu i dodirom.
+- **10.9** (4. 12.) — upit tekstom uz glas (tihi odgovor).
+
+### Verzija 11 — pametna kuća (7. 12. 2026.)
+- **11.0** — Smart Life / Tuya prekidači glasom, tekstom, karticom i AI alatima.
+- **11.1 – 11.2** — naredbe s vremenom: odbrojavanje, Tuya cloud timer, rezervni timeri.
+
+### Verzija 12 — posrednik i klima (8. 12. 2026.)
+- **12.0** — posrednik v2 na Cloudflareu: raspored radi i kad je Jarvis zatvoren; Haier hOn klima.
+- **12.1** — posrednik v3: štednja upisa u besplatni KV; Test veze pokazuje rad Crona.
+
+### Verzija 13 — računala i "spas od punice" (8. – 9. 12. 2026.)
+- **13.0** — program Jarvis PC (Windows 7/10/11) preko posrednika v4: stanje, gašenje, zvuk, glazba, programi, datoteke u oba smjera, slika ekrana, daljinski pristup.
+- **13.1** — Jarvis PC 2 za Windows 11 (prave mape, OneDrive, oštriji ekran, daljinski pristup kroz aplikacije).
+- **13.2** — slanje slika na računalo glasom, više odjednom.
+- **13.3** — poruke, popisi i podsjetnici koji spominju klimu ili računalo više nisu naredbe uređajima.
+- **13.4** — brisanje ideja po broju i rezultata kviza (uz lozinku); posrednik v5 (datoteke čekaju 24 h).
+- **13.5 – 13.9** — protokol "spas od punice": tiho aktiviranje, lažni dolazni poziv, zvono i uz ugašen ekran, vlastiti razlozi u postavkama.
+
+### Verzija 14 (9. – 10. 12. 2026.)
+- **14.0** — vlastite naredbe ("kad kažem X, …") i izmjena vlastitog koda preko GitHuba ("promijeni svoj kod: …" → GitHub workflow, testovi, pull request, odobrenje lozinkom, `rollback.html`); posrednik v6.
+- **14.1** — video na računalu: datoteke, YouTube, poveznica s mobitela (Jarvis PC 3).
+- **14.2** — "koliko linija koda imaš", glasnoća u postocima (Jarvis PC 4), izbor playera.
+- **14.3** — videi zadano u MPC-HC-u.
+- **14.4** — daljinski za film, međuspremnik računala, račun s fotografije, zajednički popis za kupovinu (`shop.html`, posrednik v7), potrošnja Tuya uređaja u eurima (Jarvis PC 5).
+
+### Verzija 15 (11. – 14. 12. 2026.)
+- **15.0** — buđenje računala (Wake-on-LAN, Jarvis PC 6), vrijeme i "dobro jutro" bez AI-ja, pravila po vanjskoj temperaturi, obavijesti na mobitel (Web Push, posrednik v8), tjedni izvještaj nedjeljom u 18 h.
+- **15.1** — predmemorija (prompt caching) za Claude; modeli Haiku 5.5, Sonnet 5.5, Fable 5.2.
+- **15.2** — tablica "Što koliko troši" (procjena i stvarno mjerenje po funkciji).
+- **15.3** — jednokratna pitanja modelu (prijevod, kviz) bez popisa ~60 alata.
+- **15.4** — štednja API kredita i glasa: sitnice bez AI-ja, kraći kontekst, Haiku za prijevod i kviz, pamćenje ElevenLabs fraza.
+- **15.5** — "promijeni svoj kod" radi i izgovoreno, bez dvotočke.
+- **15.6** — pravila po temperaturi i preko AI-ja (alat `temperature_rule`) i preko noći (posrednik v9, npr. 22:00–07:00).
+- **15.7** (14. 12.) — zadani AI model Claude Opus 5.5 za sve upite: automatski odabir modela po zadanom isključen (spremljena postavka na uređaju ostaje); backup v15.6.
+
+## Kako se klima upravlja (sažetak)
+
+Haier klima preko oblaka hOn. Jarvis (preglednik) → potpisani zahtjev posredniku na Cloudflareu (tajne `HON_EMAIL`, `HON_PASSWORD`) → hOn API → klima. Uobičajene naredbe ("upali klimu na 22", "stanje klime") prepoznaju se lokalno bez AI-ja; ostalo ide AI modelu s alatima `climate_control` i `climate_status`. Raspored i pravila po vanjskoj temperaturi izvršava posrednik i kad je Jarvis zatvoren.
