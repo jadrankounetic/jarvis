@@ -1,6 +1,6 @@
 # J.A.R.V.I.S. — povijest razvoja po verzijama
 
-Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.9**.
+Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.10**.
 
 ## Ukratko: što je Jarvis
 
@@ -83,6 +83,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.7** (14. 12.) — zadani AI model Claude Opus 5.5 za sve upite: automatski odabir modela po zadanom isključen (spremljena postavka na uređaju ostaje); backup v15.6.
 - **15.8** (14. 12.) — vanjska temperatura s klime (senzor vanjske jedinice, hOn `tempOutdoor`): "kolika je vanjska temperatura na klimi", "koliko je vani prema klimi", u "stanje klime", na kartici i u alatu `climate_status`. Posrednik v10.
 - **15.9** (14. 12.) — pravila po vanjskoj temperaturi čitaju temperaturu s vanjske jedinice klime; prognoza (Open-Meteo) samo ako klima ne javlja. Zapis i obavijest navode izvor (klima/prognoza). Posrednik v11. Napomena: "promijeni svoj kod" iz Jarvisa javio je GitHub 403 — token na Cloudflareu (GITHUB_TOKEN) nema potrebna dopuštenja.
+- **15.10** (15. 12.) — sigurnost: kartica s poveznicom prima samo obične web-adrese, prikaz mijenja i navodnike, sadržaj s weba i podijeljeni sadržaj označeni su modelu kao nepouzdani, a nakon njih radnje na uređajima i pamćenju čekaju "potvrdi". Test `tests/security.test.js`.
 
 ## Kako se klima upravlja (sažetak)
 
