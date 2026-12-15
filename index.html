@@ -1609,7 +1609,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.11';
+  const JARVIS_VERSION = '15.11.1';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -1935,7 +1935,8 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
         properties: {
           action: { type: 'string', enum: ['add', 'remove', 'bought', 'list', 'clear', 'send'] },
           items: { type: 'array', items: { type: 'string' }, description: 'Item names, each with optional quantity, e.g. "2 kg brašna".' },
-          contact_name: { type: 'string', description: 'For send: saved contact name.' }
+          contact_name: { type: 'string', description: 'For send: saved contact name.' },
+          store: { type: 'string', description: 'For add: shop the items should be bought in, e.g. "Konzum", "Lidl", "ljekarna". Omit if the user named no shop. The list is shown grouped by shop.' }
         },
         required: ['action']
       }
@@ -6384,12 +6385,25 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
       .map(x => x.replace(/^\s*(?:[-•*·]|\d+[.)])\s+/, '').replace(/[.!?]+$/, '').trim())
       .filter(x => x && x.length < 80);
   }
-  function addShoppingItems(texts) {
-    const list = loadList(SHOP); const added = [], dup = [];
+  // Dućan stavke (npr. "Konzum"); prazno = bez dućana.
+  function cleanStore(s) { s = String(s || '').replace(/[.!?,;:]+$/, '').trim().slice(0, 40); return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; }
+  function groupByStore(items) {
+    const groups = [];
+    for (const i of items) {
+      const k = (i.store || '').toLowerCase();
+      let g = groups.find(x => x.key === k);
+      if (!g) { g = { key: k, store: i.store || '', items: [] }; groups.push(g); }
+      g.items.push(i);
+    }
+    return groups.some(g => g.key) ? groups.sort((a, b) => (a.key ? 0 : 1) - (b.key ? 0 : 1)) : groups;
+  }
+  function addShoppingItems(texts, store) {
+    const list = loadList(SHOP); const added = [], dup = []; store = cleanStore(store);
     for (const raw of texts) {
       const ex = list.find(i => sameItem(i.text, raw));
-      if (ex) { if (ex.done) { ex.done = false; added.push(ex.text); } else dup.push(ex.text); continue; }
-      list.push({ id: newId('shop'), text: raw, done: false, addedAt: Date.now() }); added.push(raw);
+      if (ex) { if (store) ex.store = store; if (ex.done) { ex.done = false; added.push(ex.text); } else dup.push(ex.text); continue; }
+      const it = { id: newId('shop'), text: raw, done: false, addedAt: Date.now() }; if (store) it.store = store;
+      list.push(it); added.push(raw);
     }
     saveList(SHOP, list); refreshShoppingViews();
     return { added, dup };
@@ -6410,8 +6424,11 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
   function shoppingListHtml() {
     const list = loadList(SHOP);
     if (!list.length) return '<div class="reminders-empty">Popis je prazan.</div>';
-    return list.map(i => `<div class="reminder-item shop-item" data-id="${i.id}" role="button" style="cursor:pointer;${i.done ? 'opacity:.5;' : ''}">
-        <div>${i.done ? '✓ <s>' + escapeHtml(i.text) + '</s>' : '☐ ' + escapeHtml(i.text)}</div></div>`).join('');
+    const row = i => `<div class="reminder-item shop-item" data-id="${i.id}" role="button" style="cursor:pointer;${i.done ? 'opacity:.5;' : ''}">
+        <div>${i.done ? '✓ <s>' + escapeHtml(i.text) + '</s>' : '☐ ' + escapeHtml(i.text)}</div></div>`;
+    const groups = groupByStore(list);
+    if (!groups.some(g => g.key)) return list.map(row).join('');
+    return groups.map(g => `<div class="shop-store" style="font-weight:600;margin:8px 0 2px;">🏬 ${escapeHtml(g.store || 'Ostalo')}</div>` + g.items.map(row).join('')).join('');
   }
   function wireShopItems(root) { root.querySelectorAll('.shop-item').forEach(el => el.addEventListener('click', () => toggleShopItem(el.dataset.id))); }
   function renderShoppingInSettings() { const el = $('shoppingList'); if (!el) return; el.innerHTML = shoppingListHtml(); wireShopItems(el); }
@@ -6422,14 +6439,20 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
   function refreshShoppingViews() { renderShoppingInSettings(); if (shoppingCard && shoppingCard.isConnected) showShoppingCard(); }
   function shoppingSpoken() {
     const open = loadList(SHOP).filter(i => !i.done);
-    return open.length ? `Na popisu imaš ${open.length} ${stavkeWord(open.length)}: ${open.map(i => i.text).join(', ')}.` : 'Popis za kupovinu je prazan.';
+    if (!open.length) return 'Popis za kupovinu je prazan.';
+    const groups = groupByStore(open);
+    if (!groups.some(g => g.key)) return `Na popisu imaš ${open.length} ${stavkeWord(open.length)}: ${open.map(i => i.text).join(', ')}.`;
+    return `Na popisu imaš ${open.length} ${stavkeWord(open.length)}. ` + groups.map(g => `${g.store || 'Ostalo'}: ${g.items.map(i => i.text).join(', ')}.`).join(' ');
   }
   function prepareShoppingSend(name, channel) {
     const c = findContactByName(name);
     if (!c) return { error: `Nemam spremljen kontakt "${name}". Dodaj ga u Settings → Contacts.` };
     const open = loadList(SHOP).filter(i => !i.done);
     if (!open.length) return { error: 'Popis je prazan, nemam što poslati.' };
-    const text = 'Popis za kupovinu:\n' + open.map(i => '• ' + i.text).join('\n');
+    const groups = groupByStore(open);
+    const text = 'Popis za kupovinu:\n' + (groups.some(g => g.key)
+      ? groups.map(g => (g.store || 'Ostalo') + ':\n' + g.items.map(i => '• ' + i.text).join('\n')).join('\n')
+      : open.map(i => '• ' + i.text).join('\n'));
     const url = buildMessageUrl(c.phone, text, channel === 'sms' ? 'sms' : 'whatsapp');
     renderLinkCard({ url, title: `${channel === 'sms' ? 'SMS' : 'WhatsApp'}: ${c.name}`, description: `Popis za kupovinu (${open.length})` }, true);
     return { contact: c, count: open.length, url, channel: channel === 'sms' ? 'sms' : 'whatsapp' };
@@ -6445,7 +6468,7 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
   async function shoppingTool(input) {
     const items = (input.items || []).map(String).map(s => s.trim()).filter(Boolean);
     switch (input.action) {
-      case 'add': { const r = addShoppingItems(items); showShoppingCard(); return `Added: ${r.added.join(', ') || 'nothing'}${r.dup.length ? '; already on the list: ' + r.dup.join(', ') : ''}.`; }
+      case 'add': { const r = addShoppingItems(items, input.store); showShoppingCard(); return `Added: ${r.added.join(', ') || 'nothing'}${r.dup.length ? '; already on the list: ' + r.dup.join(', ') : ''}.`; }
       case 'remove': { const r = removeShoppingItems(items); showShoppingCard(); return r.length ? `Removed: ${r.join(', ')}.` : 'None of those items were on the list.'; }
       case 'bought': { const r = markBought(items); showShoppingCard(); return r.length ? `Marked as bought: ${r.join(', ')}.` : 'None of those items were on the list.'; }
       case 'list': showShoppingCard(); return shoppingSpoken();
@@ -6697,6 +6720,13 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (m) {
       const r = removeShoppingItems(splitItems(m[2])); showShoppingCard();
       localReply(t, r.length ? `Maknuo sam: ${r.join(', ')}.` : 'Toga nema na popisu.', lang);
+      return true;
+    }
+    m = /^(dodaj|stavi|upiši|upisi|zapiši|zapisi)\s+(.+?)\s+(na|u)\s+(popis|listu)\s+(?:za\s+kupovinu\s+)?(?:za|u|iz)\s+(.+)$/.exec(x);
+    if (m && !/^kupovin/.test(m[5])) {
+      const store = cleanStore(m[5]);
+      const r = addShoppingItems(splitItems(m[2]), store); showShoppingCard();
+      localReply(t, (r.added.length ? `Dodao sam za ${store}: ${r.added.join(', ')}.` : '') + (r.dup.length ? ` Već na popisu: ${r.dup.join(', ')}.` : ''), lang);
       return true;
     }
     m = /^(dodaj|stavi|upiši|upisi|zapiši|zapisi)\s+(.+?)\s+(na|u)\s+(popis|listu)(\s+za\s+kupovinu)?$/.exec(x)
