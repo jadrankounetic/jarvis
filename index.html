@@ -1609,7 +1609,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.11';
+  const JARVIS_VERSION = '15.11.1';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -6384,12 +6384,15 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
       .map(x => x.replace(/^\s*(?:[-•*·]|\d+[.)])\s+/, '').replace(/[.!?]+$/, '').trim())
       .filter(x => x && x.length < 80);
   }
-  function addShoppingItems(texts) {
+  function cleanStore(s) { return String(s || '').replace(/^(popis|listu|lista)\s+/i, '').replace(/^(za|u|iz|od)\s+/i, '').replace(/[.!?]+$/, '').trim().slice(0, 40).replace(/^./, c => c.toUpperCase()); }
+  const sameStore = (a, b) => normText(a || '') === normText(b || '');
+  function addShoppingItems(texts, store) {
+    store = cleanStore(store);
     const list = loadList(SHOP); const added = [], dup = [];
     for (const raw of texts) {
-      const ex = list.find(i => sameItem(i.text, raw));
+      const ex = list.find(i => sameStore(i.store, store) && sameItem(i.text, raw));
       if (ex) { if (ex.done) { ex.done = false; added.push(ex.text); } else dup.push(ex.text); continue; }
-      list.push({ id: newId('shop'), text: raw, done: false, addedAt: Date.now() }); added.push(raw);
+      list.push({ id: newId('shop'), text: raw, done: false, addedAt: Date.now(), ...(store ? { store } : {}) }); added.push(raw);
     }
     saveList(SHOP, list); refreshShoppingViews();
     return { added, dup };
@@ -6410,8 +6413,15 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
   function shoppingListHtml() {
     const list = loadList(SHOP);
     if (!list.length) return '<div class="reminders-empty">Popis je prazan.</div>';
-    return list.map(i => `<div class="reminder-item shop-item" data-id="${i.id}" role="button" style="cursor:pointer;${i.done ? 'opacity:.5;' : ''}">
-        <div>${i.done ? '✓ <s>' + escapeHtml(i.text) + '</s>' : '☐ ' + escapeHtml(i.text)}</div></div>`).join('');
+    const row = i => `<div class="reminder-item shop-item" data-id="${i.id}" role="button" style="cursor:pointer;${i.done ? 'opacity:.5;' : ''}">
+        <div>${i.done ? '✓ <s>' + escapeHtml(i.text) + '</s>' : '☐ ' + escapeHtml(i.text)}</div></div>`;
+    const stores = [...new Set(list.map(i => i.store || ''))].sort((a, b) => (a ? 1 : 0) - (b ? 1 : 0));
+    if (stores.length === 1 && !stores[0]) return list.map(row).join('');
+    return stores.map(st => `<div style="font-weight:600;margin:6px 0 2px;">🏬 ${escapeHtml(st || 'Općenito')}</div>` + list.filter(i => (i.store || '') === st).map(row).join('')).join('');
+  }
+  function shoppingStoreSpoken(store) {
+    const open = loadList(SHOP).filter(i => !i.done && sameStore(i.store, store));
+    return open.length ? `Za ${store} imaš ${open.length} ${stavkeWord(open.length)}: ${open.map(i => i.text).join(', ')}.` : `Popis za ${store} je prazan.`;
   }
   function wireShopItems(root) { root.querySelectorAll('.shop-item').forEach(el => el.addEventListener('click', () => toggleShopItem(el.dataset.id))); }
   function renderShoppingInSettings() { const el = $('shoppingList'); if (!el) return; el.innerHTML = shoppingListHtml(); wireShopItems(el); }
@@ -6699,6 +6709,16 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       localReply(t, r.length ? `Maknuo sam: ${r.join(', ')}.` : 'Toga nema na popisu.', lang);
       return true;
     }
+    // Lists per store: "dodaj mlijeko na popis za Konzum", "što imam na popisu za dm"
+    m = /^(dodaj|stavi|upiši|upisi|zapiši|zapisi)\s+(.+?)\s+(na|u)\s+(popis|listu)\s+(?:za\s+|u\s+|iz\s+|od\s+)(?!kupovinu$)(.+)$/.exec(x);
+    if (m && cleanStore(m[5])) {
+      const r = addShoppingItems(splitItems(m[2]), m[5]); showShoppingCard();
+      localReply(t, (r.added.length ? `Dodao sam na popis za ${cleanStore(m[5])}: ${r.added.join(', ')}.` : '') + (r.dup.length ? ` Već na popisu: ${r.dup.join(', ')}.` : ''), lang);
+      return true;
+    }
+    m = /^(?:što|sto|šta|sta)\s+(?:imam|ima|imamo|je)\s+na\s+(?:popisu|listi)\s+(?:za|u|iz|od)\s+(?!kupovinu$)(.+)$/.exec(x)
+      || /^(?:pročitaj|procitaj|pokaži|pokazi|reci)\s+(?:mi\s+)?(?:popis|listu)\s+(?:za|u|iz|od)\s+(?!kupovinu$)(.+)$/.exec(x);
+    if (m && cleanStore(m[1])) { showShoppingCard(); localReply(t, shoppingStoreSpoken(cleanStore(m[1])), lang); return true; }
     m = /^(dodaj|stavi|upiši|upisi|zapiši|zapisi)\s+(.+?)\s+(na|u)\s+(popis|listu)(\s+za\s+kupovinu)?$/.exec(x)
       || /^(na\s+popis|na\s+listu)\s+(dodaj|stavi)\s+(.+)$/.exec(x)
       || /^(treba|trebamo|trebam)\s+(nam\s+|mi\s+)?(kupiti\s+|još\s+|jos\s+)(.+)$/.exec(x);
