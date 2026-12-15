@@ -1609,7 +1609,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.10';
+  const JARVIS_VERSION = '15.11';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -6256,6 +6256,7 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
     if (proxyBase() && i && i.version < 8) out.push({ level: 'warn', text: `Posrednik je verzije ${i.version} — najnovija je 8 (obavijesti, pravila, izvještaj).` });
     if (!pushOn()) out.push({ level: 'info', text: 'Obavijesti na mobitel su isključene — reci "uključi obavijesti".' });
     for (const p of loadPcs()) if (p.agent && p.agent < 6) out.push({ level: 'info', text: `Na računalu ${p.name} je Jarvis PC ${p.agent} — za buđenje i tjedni izvještaj treba verzija 6.` });
+    for (const p of loadPcs()) if (p.agent && p.agent >= 6 && p.agent < 7) out.push({ level: 'info', text: `Na računalu ${p.name} je Jarvis PC ${p.agent} — verzija 7 je sigurnosna nadogradnja (sam otvara samo bezopasne datoteke).` });
     return out;
   }
   async function voiceReport(userText, it, lang) {

@@ -78,7 +78,7 @@ async function cmd(type, args) {
 }
 // 2. status
 let s = await cmd('status');
-pass(s.done && s.ok && s.data.cpu >= 0 && s.data.memTotal > 0 && s.data.agent === 6, 'Stanje: procesor, memorija, verzija programa');
+pass(s.done && s.ok && s.data.cpu >= 0 && s.data.memTotal > 0 && s.data.agent === 7, 'Stanje: procesor, memorija, verzija programa');
 // 3. power / media / open
 s = await cmd('power', { action: 'shutdown' });
 pass(s.ok && JSON.stringify(spawned.pop()).includes('"shutdown.exe","/s","/t","30"'), 'Ugasi: shutdown /s /t 30 (30 s upozorenja)');
@@ -238,6 +238,28 @@ r = await (await jarvis('POST', '/jarvis/pc/upload?pc=Staro', Buffer.from('druga
 await agent.tick(cfg);
 s = (await jj('GET', '/jarvis/pc/result?id=' + r.result.cmdId)).result;
 pass(s.data.path.endsWith('Slika 1 (1).jpg'), 'Isto ime: ne prepisuje, dodaje (1)');
+// Jarvis PC 7: sam otvara samo bezopasne vrste datoteka, nikad programe ni skripte
+spawned.length = 0;
+r = await (await jarvis('POST', '/jarvis/pc/upload?pc=Staro&open=1', Buffer.from('MZ zlo'), { 'x-file-name': encodeURIComponent('racun.pdf.exe') })).json();
+await agent.tick(cfg);
+s = (await jj('GET', '/jarvis/pc/result?id=' + r.result.cmdId)).result;
+pass(s.ok && s.data.opened === false && /ne otvaram/.test(s.data.note) && spawned.length === 0 && s.data.path.endsWith('racun.pdf.exe'), 'Poslani program (.exe) se sprema, ali se NE otvara');
+for (const bad of ['skripta.bat', 'precac.lnk', 'makro.docm', 'stranica.html', 'arhiva.zip', 'trik.jpg.vbs', 'razmak.exe ']) {
+  r = await (await jarvis('POST', '/jarvis/pc/upload?pc=Staro&open=1', Buffer.from('x'), { 'x-file-name': encodeURIComponent(bad) })).json();
+  await agent.tick(cfg);
+}
+pass(spawned.length === 0, 'Skripte, prečaci, makro dokumenti, web-stranice i arhive se ne otvaraju');
+r = await (await jarvis('POST', '/jarvis/pc/upload?pc=Staro&open=1', Buffer.from('slika'), { 'x-file-name': encodeURIComponent('Ljeto.JPG') })).json();
+await agent.tick(cfg);
+s = (await jj('GET', '/jarvis/pc/result?id=' + r.result.cmdId)).result;
+pass(s.ok && s.data.opened === true && spawned.length === 1 && spawned[0][0] === 'explorer.exe' && spawned[0][1].endsWith('Ljeto.JPG'), 'Slika se i dalje otvara');
+spawned.length = 0;
+writeFileSync(join(home, 'Downloads', 'instalacija.exe'), 'MZ');
+s = await cmd('open', { target: join(home, 'Downloads', 'instalacija.exe') });
+pass(!s.ok && /ne otvaram/.test(s.error) && spawned.length === 0, 'Naredba "otvori" ne pokreće program iz dopuštene mape');
+s = await cmd('open', { target: join(home, 'Documents', 'popis.txt') });
+pass(s.ok && spawned.length === 1, 'Naredba "otvori" i dalje otvara tekstualnu datoteku');
+spawned.length = 0;
 // 6. security & housekeeping
 { const seen = (await jj('GET', '/jarvis/pc/seen')).result; pass(seen.Staro > Date.now() - 600000, 'Računalo se javlja posredniku (zadnje javljanje za tjedni izvještaj)'); }
 const bad = await fetch(PROXY + '/agent/poll?since=0', { headers: { 'x-pc-name': 'Staro', 'x-pc-t': String(Date.now()), 'x-pc-sign': 'X' } });

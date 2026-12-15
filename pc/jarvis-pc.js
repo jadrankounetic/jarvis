@@ -14,7 +14,7 @@ const cp = require('child_process');
 const net = require('net');
 const dgram = require('dgram');
 
-const VERSION = 6; // 6: buđenje drugog računala (Wake-on-LAN), javljanje posredniku; 5: 5: daljinski za film (MPC-HC), međuspremnik; 4: 4: točna glasnoća u postocima, izbor playera za video; 3: 3: videozapisi (datoteke, YouTube, poveznice s mobitela) preko cijelog ekrana; 2: 2: prave mape iz registra (OneDrive na Windowsu 11), oštra slika ekrana uz povećanje prikaza, disk bez wmic
+const VERSION = 7; // 7: sam otvara samo bezopasne vrste datoteka (slike, video, glazba, PDF, tekst, dokumenti), nikad programe ni skripte; 6: buđenje drugog računala (Wake-on-LAN), javljanje posredniku; 5: 5: daljinski za film (MPC-HC), međuspremnik; 4: 4: točna glasnoća u postocima, izbor playera za video; 3: 3: videozapisi (datoteke, YouTube, poveznice s mobitela) preko cijelog ekrana; 2: 2: prave mape iz registra (OneDrive na Windowsu 11), oštra slika ekrana uz povećanje prikaza, disk bez wmic
 let IS_WIN = process.platform === 'win32';
 const DIR = process.pkg ? path.dirname(process.execPath) : __dirname;
 const CFG_FILE = path.join(DIR, 'jarvis-pc.json');
@@ -271,6 +271,10 @@ async function media(action, steps) {
   if (!map[action]) throw new Error('nepoznata radnja ' + action);
   await sendKeys(map[action], action === 'up' || action === 'down' ? (steps || 5) : 1); // one key = 2 %
 }
+// Files Jarvis PC may open by itself: things that are shown or played. Programs, scripts, shortcuts, installers,
+// archives, web pages and documents with macros are never opened on a command — they would run code.
+const SAFE_OPEN = /\.(jpe?g|png|gif|bmp|webp|heic|tiff?|mp4|mkv|avi|mov|wmv|m4v|webm|mpg|mpeg|ts|flv|mp3|wma|wav|flac|m4a|aac|ogg|m3u|pdf|txt|csv|docx|xlsx|pptx|odt|ods|odp|srt)$/i;
+function safeToOpen(file) { return SAFE_OPEN.test(String(file || '').replace(/[ .]+$/, '')); }
 async function open(target) {
   const t = String(target || '').trim();
   if (!t) throw new Error('što otvoriti?');
@@ -280,8 +284,12 @@ async function open(target) {
   const key = progs[n] ? n : PROGRAM_ALIASES[n] && progs[PROGRAM_ALIASES[n]] ? PROGRAM_ALIASES[n] : Object.keys(progs).find(function (k) { return k.indexOf(n) === 0 || n.indexOf(k) === 0; });
   if (key) { await exec(progs[key], []); return { opened: key, kind: 'program' }; }
   const folder = resolveFolder(t);
-  if (folder) { await exec('explorer.exe', [folder]); return { opened: folder, kind: 'folder' }; }
-  if (insideRoots(t) && fs.existsSync(t)) { await exec('explorer.exe', [path.resolve(t)]); return { opened: path.resolve(t), kind: 'file' }; }
+  const hit = folder || (insideRoots(t) && fs.existsSync(t) ? path.resolve(t) : '');
+  if (hit) { // a path inside the allowed folders: a folder, or a file of a harmless kind
+    const isDir = fs.statSync(hit).isDirectory();
+    if (!isDir && !safeToOpen(hit)) throw new Error('tu vrstu datoteke ne otvaram sam (programi i skripte) — otvori je ručno na računalu');
+    await exec('explorer.exe', [hit]); return { opened: hit, kind: isDir ? 'folder' : 'file' };
+  }
   const e = new Error('ne znam otvoriti "' + t + '". Programi koje znam: ' + Object.keys(progs).join(', ')); throw e;
 }
 // ---------- video ----------
@@ -499,7 +507,7 @@ async function playMusic(what) {
   const cfg = loadCfg();
   let src = what ? resolveFolder(what) : (cfg.music || resolveFolder('glazba'));
   if (!src) throw new Error('ne nalazim mapu s glazbom');
-  if (fs.statSync(src).isFile()) { await exec('explorer.exe', [src]); return { playing: src }; }
+  if (fs.statSync(src).isFile()) { if (!AUDIO.test(src) && !/\.m3u$/i.test(src)) throw new Error('to nije glazbena datoteka'); await exec('explorer.exe', [src]); return { playing: src }; }
   const files = walk(src, function (f) { return AUDIO.test(f); }, 500, 6);
   if (!files.length) throw new Error('u mapi ' + src + ' nema glazbe');
   for (let i = files.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const x = files[i]; files[i] = files[j]; files[j] = x; }
@@ -568,8 +576,14 @@ async function saveFile(cfg, args) {
   let full = path.join(dir, name), i = 1;
   while (fs.existsSync(full)) { const ext = path.extname(name); full = path.join(dir, path.basename(name, ext) + ' (' + (i++) + ')' + ext); }
   fs.writeFileSync(full, r.buf);
-  if (args.open && IS_WIN) await exec('explorer.exe', [full]);
-  return { path: full, size: r.buf.length };
+  // Mark it as "from the internet" so Windows warns before running it (real Windows only: NTFS stream).
+  if (process.platform === 'win32') { try { fs.writeFileSync(full + ':Zone.Identifier', '[ZoneTransfer]\r\nZoneId=3\r\n'); } catch (e) { /* not NTFS */ } }
+  const out = { path: full, size: r.buf.length };
+  if (args.open && IS_WIN) {
+    if (safeToOpen(full)) { await exec('explorer.exe', [full]); out.opened = true; }
+    else { out.opened = false; out.note = 'Spremljeno, ali ovu vrstu datoteke ne otvaram sam (programi i skripte).'; }
+  }
+  return out;
 }
 async function screenshot(cfg) {
   if (!IS_WIN) throw new Error('samo na Windowsu');
