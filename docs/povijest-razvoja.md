@@ -1,6 +1,6 @@
 # J.A.R.V.I.S. — povijest razvoja po verzijama
 
-Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.12**.
+Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.13**.
 
 ## Ukratko: što je Jarvis
 
@@ -86,6 +86,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.10** (15. 12.) — sigurnost: kartica s poveznicom prima samo obične web-adrese, prikaz mijenja i navodnike, sadržaj s weba i podijeljeni sadržaj označeni su modelu kao nepouzdani, a nakon njih radnje na uređajima i pamćenju čekaju "potvrdi". Test `tests/security.test.js`.
 - **15.11** (15. 12.) — Jarvis PC 7: sam otvara samo bezopasne vrste datoteka (slike, video, glazba, PDF, tekst, dokumenti), nikad programe, skripte, prečace ni arhive; poslane datoteke dobivaju oznaku "s interneta". Jarvis javlja računala koja još imaju stariji Jarvis PC. Napomena: `jarvis-pc.exe` se gradi izvan repozitorija i mora se ručno zamijeniti na računalima.
 - **15.12** (18. 12.) — nakon "upali/ugasi klimu" Jarvis kaže samo "Klima je upaljena/ugašena", bez imena klime; ime izgovara samo kad su dvije ili više klima.
+- **15.13** (18. 12.) — popis za kupovinu po dućanima (košarice): "stavi u košaricu za Pevec čavle i ljepilo", "što imam u košarici za Pevec", "makni … iz košarice za …", "isprazni košaricu za …"; kartica i poslani popis složeni po dućanima; alat `shopping_list` ima polje `store`. Stavka nosi polje `store`; zajednički popis (`shop.html`, posrednik) dućane još ne prikazuje. Test `tests/shop-stores.test.js`.
 
 ## Kako se klima upravlja (sažetak)
 

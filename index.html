@@ -1609,7 +1609,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.12';
+  const JARVIS_VERSION = '15.13';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -1649,7 +1649,7 @@ Tools available:
 - get_utility_prices — questions about current utility prices or fixed fees.
 - update_utility_price — the user wants to change a utility price or fee. Needs confirmation, like readings.
 - delete_last_meter_reading — the user wants to delete the latest meter reading (they enter a password on screen).
-- shopping_list — the shopping list (popis za kupovinu): add, remove, mark bought, read, clear, send to a contact.
+- shopping_list — the shopping list (popis za kupovinu): add, remove, mark bought, read, clear, send to a contact. When the user names a shop ("u košaricu za Pevec", "za Lidl", "popis za Konzum"), pass it as store — each shop has its own basket.
 - save_warranty / get_warranties — product warranties (garancije): save dictated details, list them, answer "until when is X under warranty".
 - save_important_date / get_important_dates — birthdays, name days, anniversaries. When the user asks for a gift idea, give one concrete suggestion.
 - change_setting — the user wants to change your theme/colours, tone, Claude model, thinking speed, provider, auto-routing, wake word, continuous conversation, boot animation, morning briefing or voice.
@@ -1929,13 +1929,14 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
     },
     {
       name: 'shopping_list',
-      description: 'Manage the shopping list. add/remove/bought take item names; list reads it; clear asks the user to confirm; send prepares a WhatsApp/SMS message with the list for a saved contact (the user taps to send).',
+      description: 'Manage the shopping list. add/remove/bought take item names; list reads it; clear asks the user to confirm; send prepares a WhatsApp/SMS message with the list for a saved contact (the user taps to send). Items can be kept per shop ("košarica za Pevec"): pass store to work with that shop\'s basket only; without store, add puts items on the general list and the other actions cover everything.',
       input_schema: {
         type: 'object',
         properties: {
           action: { type: 'string', enum: ['add', 'remove', 'bought', 'list', 'clear', 'send'] },
           items: { type: 'array', items: { type: 'string' }, description: 'Item names, each with optional quantity, e.g. "2 kg brašna".' },
-          contact_name: { type: 'string', description: 'For send: saved contact name.' }
+          contact_name: { type: 'string', description: 'For send: saved contact name.' },
+          store: { type: 'string', description: 'Shop name when the user names one, e.g. "Pevec", "Lidl". Only the name, no "za".' }
         },
         required: ['action']
       }
@@ -6384,25 +6385,39 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
       .map(x => x.replace(/^\s*(?:[-•*·]|\d+[.)])\s+/, '').replace(/[.!?]+$/, '').trim())
       .filter(x => x && x.length < 80);
   }
-  function addShoppingItems(texts) {
+  // Baskets per shop: an item may carry store ("Pevec"); items without it are the general list.
+  function shopStores() { const out = []; for (const i of loadList(SHOP)) if (i.store && !out.includes(i.store)) out.push(i.store); return out; }
+  function shopStoreName(raw) { // the spelling already in use, else the name with capital letters
+    const clean = String(raw || '').replace(/[.!?,]+$/, '').replace(/^\s*za\s+/i, '').trim();
+    const n = normText(clean);
+    if (!n) return '';
+    return shopStores().find(st => normText(st) === n) || clean.split(/\s+/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ').slice(0, 40);
+  }
+  const inStore = (i, store) => store == null || (i.store || '') === store;
+  function addShoppingItems(texts, store) {
+    store = shopStoreName(store);
     const list = loadList(SHOP); const added = [], dup = [];
     for (const raw of texts) {
-      const ex = list.find(i => sameItem(i.text, raw));
+      const ex = list.find(i => (i.store || '') === store && sameItem(i.text, raw));
       if (ex) { if (ex.done) { ex.done = false; added.push(ex.text); } else dup.push(ex.text); continue; }
-      list.push({ id: newId('shop'), text: raw, done: false, addedAt: Date.now() }); added.push(raw);
+      const item = { id: newId('shop'), text: raw, done: false, addedAt: Date.now() };
+      if (store) item.store = store;
+      list.push(item); added.push(raw);
     }
     saveList(SHOP, list); refreshShoppingViews();
-    return { added, dup };
+    return { added, dup, store };
   }
-  function removeShoppingItems(texts) {
+  function removeShoppingItems(texts, store) {
+    store = store ? shopStoreName(store) : null;
     const removed = [];
-    const keep = loadList(SHOP).filter(i => { const hit = texts.some(q => sameItem(i.text, q)); if (hit) removed.push(i.text); return !hit; });
+    const keep = loadList(SHOP).filter(i => { const hit = inStore(i, store) && texts.some(q => sameItem(i.text, q)); if (hit) removed.push(i.text); return !hit; });
     saveList(SHOP, keep); refreshShoppingViews();
     return removed;
   }
-  function markBought(texts) {
+  function markBought(texts, store) {
+    store = store ? shopStoreName(store) : null;
     const list = loadList(SHOP); const hits = [];
-    list.forEach(i => { if (!i.done && texts.some(q => sameItem(i.text, q))) { i.done = true; hits.push(i.text); } });
+    list.forEach(i => { if (!i.done && inStore(i, store) && texts.some(q => sameItem(i.text, q))) { i.done = true; hits.push(i.text); } });
     saveList(SHOP, list); refreshShoppingViews();
     return hits;
   }
@@ -6410,8 +6425,15 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
   function shoppingListHtml() {
     const list = loadList(SHOP);
     if (!list.length) return '<div class="reminders-empty">Popis je prazan.</div>';
-    return list.map(i => `<div class="reminder-item shop-item" data-id="${i.id}" role="button" style="cursor:pointer;${i.done ? 'opacity:.5;' : ''}">
-        <div>${i.done ? '✓ <s>' + escapeHtml(i.text) + '</s>' : '☐ ' + escapeHtml(i.text)}</div></div>`).join('');
+    const row = i => `<div class="reminder-item shop-item" data-id="${escapeHtml(i.id)}" role="button" style="cursor:pointer;${i.done ? 'opacity:.5;' : ''}">
+        <div>${i.done ? '✓ <s>' + escapeHtml(i.text) + '</s>' : '☐ ' + escapeHtml(i.text)}</div></div>`;
+    const stores = shopStores();
+    if (!stores.length) return list.map(row).join('');
+    // one section per shop; the general list (no shop) comes first
+    const head = (name, items) => `<div class="shop-store" style="margin:10px 0 4px;font-weight:600;letter-spacing:.04em;">${escapeHtml(name)} <span style="opacity:.6;font-weight:400;">(${items.filter(i => !i.done).length})</span></div>`;
+    const general = list.filter(i => !i.store);
+    return (general.length ? head('Bez dućana', general) + general.map(row).join('') : '')
+      + stores.map(st => { const items = list.filter(i => i.store === st); return head(st, items) + items.map(row).join(''); }).join('');
   }
   function wireShopItems(root) { root.querySelectorAll('.shop-item').forEach(el => el.addEventListener('click', () => toggleShopItem(el.dataset.id))); }
   function renderShoppingInSettings() { const el = $('shoppingList'); if (!el) return; el.innerHTML = shoppingListHtml(); wireShopItems(el); }
@@ -6420,38 +6442,59 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
     wireShopItems(shoppingCard);
   }
   function refreshShoppingViews() { renderShoppingInSettings(); if (shoppingCard && shoppingCard.isConnected) showShoppingCard(); }
-  function shoppingSpoken() {
-    const open = loadList(SHOP).filter(i => !i.done);
-    return open.length ? `Na popisu imaš ${open.length} ${stavkeWord(open.length)}: ${open.map(i => i.text).join(', ')}.` : 'Popis za kupovinu je prazan.';
+  function shoppingSpoken(store) {
+    const all = loadList(SHOP).filter(i => !i.done);
+    if (store) {
+      store = shopStoreName(store);
+      const open = all.filter(i => i.store === store);
+      return open.length ? `U košarici za ${store} imaš ${open.length} ${stavkeWord(open.length)}: ${open.map(i => i.text).join(', ')}.` : `Košarica za ${store} je prazna.`;
+    }
+    if (!all.length) return 'Popis za kupovinu je prazan.';
+    const stores = shopStores().filter(st => all.some(i => i.store === st));
+    if (!stores.length) return `Na popisu imaš ${all.length} ${stavkeWord(all.length)}: ${all.map(i => i.text).join(', ')}.`;
+    const general = all.filter(i => !i.store);
+    return `Na popisu imaš ${all.length} ${stavkeWord(all.length)}.` + (general.length ? ` Bez dućana: ${general.map(i => i.text).join(', ')}.` : '')
+      + stores.map(st => ` ${st}: ${all.filter(i => i.store === st).map(i => i.text).join(', ')}.`).join('');
   }
-  function prepareShoppingSend(name, channel) {
+  function shoppingText(store) { // the list as a message; one basket, or everything grouped by shop
+    const all = loadList(SHOP).filter(i => !i.done);
+    const lines = items => items.map(i => '• ' + i.text).join('\n');
+    if (store) { const open = all.filter(i => i.store === store); return { count: open.length, text: `Popis za kupovinu — ${store}:\n` + lines(open) }; }
+    const stores = shopStores().filter(st => all.some(i => i.store === st));
+    if (!stores.length) return { count: all.length, text: 'Popis za kupovinu:\n' + lines(all) };
+    const general = all.filter(i => !i.store);
+    return { count: all.length, text: 'Popis za kupovinu:' + (general.length ? '\n' + lines(general) : '') + stores.map(st => `\n\n${st}:\n` + lines(all.filter(i => i.store === st))).join('') };
+  }
+  function prepareShoppingSend(name, channel, store) {
     const c = findContactByName(name);
     if (!c) return { error: `Nemam spremljen kontakt "${name}". Dodaj ga u Settings → Contacts.` };
-    const open = loadList(SHOP).filter(i => !i.done);
-    if (!open.length) return { error: 'Popis je prazan, nemam što poslati.' };
-    const text = 'Popis za kupovinu:\n' + open.map(i => '• ' + i.text).join('\n');
+    store = store ? shopStoreName(store) : '';
+    const { count, text } = shoppingText(store);
+    if (!count) return { error: store ? `Košarica za ${store} je prazna, nemam što poslati.` : 'Popis je prazan, nemam što poslati.' };
     const url = buildMessageUrl(c.phone, text, channel === 'sms' ? 'sms' : 'whatsapp');
-    renderLinkCard({ url, title: `${channel === 'sms' ? 'SMS' : 'WhatsApp'}: ${c.name}`, description: `Popis za kupovinu (${open.length})` }, true);
-    return { contact: c, count: open.length, url, channel: channel === 'sms' ? 'sms' : 'whatsapp' };
+    renderLinkCard({ url, title: `${channel === 'sms' ? 'SMS' : 'WhatsApp'}: ${c.name}`, description: `Popis za kupovinu${store ? ' — ' + store : ''} (${count})` }, true);
+    return { contact: c, count, url, channel: channel === 'sms' ? 'sms' : 'whatsapp', store };
   }
-  function askClearShopping() {
-    const n = loadList(SHOP).length;
-    if (!n) return 'Popis je već prazan.';
+  function askClearShopping(store) {
+    store = store ? shopStoreName(store) : '';
+    const n = loadList(SHOP).filter(i => !store || i.store === store).length;
+    if (!n) return store ? `Košarica za ${store} je već prazna.` : 'Popis je već prazan.';
     setPendingConfirm(
-      async (l, t) => { saveList(SHOP, []); refreshShoppingViews(); await localReply(t || 'Potvrdi.', 'Popis za kupovinu je obrisan.', l); },
-      async (l, t) => { await localReply(t || 'Odustani.', 'U redu, popis ostaje.', l); });
-    return `Obrisati cijeli popis, ${n} ${stavkeWord(n)}? Reci potvrdi ili odustani.`;
+      async (l, t) => { saveList(SHOP, store ? loadList(SHOP).filter(i => i.store !== store) : []); refreshShoppingViews(); await localReply(t || 'Potvrdi.', store ? `Košarica za ${store} je obrisana.` : 'Popis za kupovinu je obrisan.', l); },
+      async (l, t) => { await localReply(t || 'Odustani.', store ? 'U redu, košarica ostaje.' : 'U redu, popis ostaje.', l); });
+    return store ? `Obrisati košaricu za ${store}, ${n} ${stavkeWord(n)}? Reci potvrdi ili odustani.` : `Obrisati cijeli popis, ${n} ${stavkeWord(n)}? Reci potvrdi ili odustani.`;
   }
   async function shoppingTool(input) {
     const items = (input.items || []).map(String).map(s => s.trim()).filter(Boolean);
+    const store = String(input.store || '').trim();
     switch (input.action) {
-      case 'add': { const r = addShoppingItems(items); showShoppingCard(); return `Added: ${r.added.join(', ') || 'nothing'}${r.dup.length ? '; already on the list: ' + r.dup.join(', ') : ''}.`; }
-      case 'remove': { const r = removeShoppingItems(items); showShoppingCard(); return r.length ? `Removed: ${r.join(', ')}.` : 'None of those items were on the list.'; }
-      case 'bought': { const r = markBought(items); showShoppingCard(); return r.length ? `Marked as bought: ${r.join(', ')}.` : 'None of those items were on the list.'; }
-      case 'list': showShoppingCard(); return shoppingSpoken();
-      case 'clear': return askClearShopping() + ' (Nothing deleted yet; the user must say "potvrdi".)';
+      case 'add': { const r = addShoppingItems(items, store); showShoppingCard(); return `Added${r.store ? ' to the basket for ' + r.store : ''}: ${r.added.join(', ') || 'nothing'}${r.dup.length ? '; already there: ' + r.dup.join(', ') : ''}.`; }
+      case 'remove': { const r = removeShoppingItems(items, store); showShoppingCard(); return r.length ? `Removed: ${r.join(', ')}.` : 'None of those items were on the list.'; }
+      case 'bought': { const r = markBought(items, store); showShoppingCard(); return r.length ? `Marked as bought: ${r.join(', ')}.` : 'None of those items were on the list.'; }
+      case 'list': showShoppingCard(); return shoppingSpoken(store);
+      case 'clear': return askClearShopping(store) + ' (Nothing deleted yet; the user must say "potvrdi".)';
       case 'send': {
-        const r = prepareShoppingSend(input.contact_name || '');
+        const r = prepareShoppingSend(input.contact_name || '', 'whatsapp', store);
         if (r.error) return r.error;
         pendingAfterReply = () => openExternal(r.url);
         return `WhatsApp with the list for ${r.contact.name} opens right after you finish speaking; the user presses send. Say only one short sentence.`;
@@ -6678,6 +6721,38 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       const rows = warrantyRows(loadList(WAR)).filter(r => r.days >= 0);
       localReply(t, rows.length ? `Imaš ${rows.length} ${plural(rows.length, 'važeću garanciju', 'važeće garancije', 'važećih garancija')}. Prva istječe ${rows[0].w.product}, ${fmtDateHr(rows[0].exp)}.` : 'Nemaš važećih garancija.', lang);
       return true;
+    }
+    // Baskets per shop: "stavi u košaricu za Pevec čavle i ljepilo", "dodaj čavle u košaricu za Pevec",
+    // "što imam u košarici za Pevec", "isprazni košaricu za Pevec", "makni čavle iz košarice za Pevec"
+    {
+      const KOS = '(?:košaric\\w*|kosaric\\w*)', ADD = '(?:dodaj|stavi|upiši|upisi|zapiši|zapisi)';
+      const known = shopStores().map(st => st.toLowerCase()).sort((a, b) => b.length - a.length);
+      let bm = new RegExp(`^${ADD}\\s+(.+?)\\s+(?:u|na)\\s+${KOS}\\s+za\\s+(.+)$`).exec(x);
+      if (bm) {
+        const r = addShoppingItems(splitItems(bm[1]), bm[2]); showShoppingCard();
+        localReply(t, (r.added.length ? `Dodao sam u košaricu za ${r.store}: ${r.added.join(', ')}.` : '') + (r.dup.length ? ` Već u košarici: ${r.dup.join(', ')}.` : ''), lang);
+        return true;
+      }
+      bm = new RegExp(`^${ADD}\\s+(?:u|na)\\s+${KOS}\\s+za\\s+(.+)$`).exec(x);
+      if (bm) { // shop first, then the items: a known shop name may have several words, a new one is one word
+        const rest = bm[1], hit = known.find(k => rest === k || rest.startsWith(k + ' '));
+        const store = hit || rest.split(/\s+/)[0], what = rest.slice(store.length).trim();
+        if (what) {
+          const r = addShoppingItems(splitItems(what), store); showShoppingCard();
+          localReply(t, (r.added.length ? `Dodao sam u košaricu za ${r.store}: ${r.added.join(', ')}.` : '') + (r.dup.length ? ` Već u košarici: ${r.dup.join(', ')}.` : ''), lang);
+          return true;
+        }
+      }
+      bm = new RegExp(`^(?:što|sto|šta|sta)\\s+(?:imam|ima|imamo|je)\\s+u\\s+${KOS}\\s+za\\s+(.+)$|^(?:pokaži|pokazi|pročitaj|procitaj|reci)\\s+(?:mi\\s+)?${KOS}\\s+za\\s+(.+)$`).exec(x);
+      if (bm) { showShoppingCard(); localReply(t, shoppingSpoken(bm[1] || bm[2]), lang); return true; }
+      bm = new RegExp(`^(?:očisti|ocisti|isprazni|obriši|obrisi|izbriši|izbrisi)\\s+${KOS}\\s+za\\s+(.+)$`).exec(x);
+      if (bm) { localReply(t, askClearShopping(bm[1]), lang); return true; }
+      bm = new RegExp(`^(?:makni|ukloni|obriši|obrisi|izbriši|izbrisi|briši|brisi|skini)\\s+(.+?)\\s+(?:s|sa|iz)\\s+${KOS}\\s+za\\s+(.+)$`).exec(x);
+      if (bm) {
+        const r = removeShoppingItems(splitItems(bm[1]), bm[2]); showShoppingCard();
+        localReply(t, r.length ? `Maknuo sam iz košarice za ${shopStoreName(bm[2])}: ${r.join(', ')}.` : 'Toga nema u toj košarici.', lang);
+        return true;
+      }
     }
     // Shopping list
     m = /^(pošalji|posalji)\s+(mi\s+)?(popis|listu)(\s+za\s+kupovinu)?\s+(.+?)(\s+(sms\w*|porukom|na whatsapp|whatsapp\w*|preko whatsappa))?$/.exec(x);
