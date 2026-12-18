@@ -1609,7 +1609,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.11';
+  const JARVIS_VERSION = '15.12';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -8689,7 +8689,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     let when; try { when = toolWhen(input); } catch (e) { return 'NOT done: ' + e.message; }
     if (when) return 'Done: ' + (await scheduleHon(ac, p, when)).text;
     const st = await honApply(p);
-    return `Done: ${acName(ac)} ${p.on ? `on, ${HON_MODES[st.mode]}, ${st.temp} °C` : 'off'}.`;
+    return `Done: ${honDevices().length > 1 ? acName(ac) : 'the air conditioner (say just "klima", not its name or model)'} ${p.on ? `on, ${HON_MODES[st.mode]}, ${st.temp} °C` : 'off'}.`;
   }
   async function toolSmartHome(name, input) {
     if (!tuyaConfigured()) return 'Smart Life is not set up. Tell the user to enter the Tuya Access ID and Access Secret in Settings → Pametna kuća.';
@@ -9018,6 +9018,8 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     return list;
   }
   function acName(ac) { return /klim/i.test(ac.name) ? ac.name : `Klima ${ac.name}`; }
+  // Spoken after "upali/ugasi klimu": just "Klima" when there is only one; the name only when it tells two apart.
+  function acSpoken(ac) { return honDevices().length > 1 ? acName(ac) : 'Klima'; }
   function acStateText(ac) {
     const s = ac.state;
     if (!s) return ac.error ? `nedostupna (${ac.error})` : 'stanje nepoznato';
@@ -9104,7 +9106,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       const p = honPayload(ac, it);
       if (it.when) return (await scheduleHon(ac, p, it.when)).text;
       const st = await honApply(p);
-      return p.on ? `${acName(ac)} je upaljena — ${HON_MODES[st.mode] || 'način ' + st.mode}, ${st.temp} °C.` : `${acName(ac)} je ugašena.`;
+      return p.on ? `${acSpoken(ac)} je upaljena — ${HON_MODES[st.mode] || 'način ' + st.mode}, ${st.temp} °C.` : `${acSpoken(ac)} je ugašena.`;
     }, lang);
   }
   // A timer for the AC: on the proxy (runs even when Jarvis is closed), else Jarvis keeps it while open.

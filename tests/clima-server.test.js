@@ -18,6 +18,7 @@ let cloudTimers = [], timerSeq = 0, timerForbid = false, v1Forbid = false, lastD
 const tuyaLog = [];
 // --- fake posrednik v2 ---
 let srvVersion = 5, oldWorker = false, honSecrets = true, srvTimers = [], honCalls = [], badSigns = 0;
+let secondAc = false;
 let ac = { mac: 'aa-bb', type: 'AC', name: 'Klima dnevni', model: 'AS71PEPHRA', limits: { min: 16, max: 30, modes: ['0', '1', '2', '4', '6'] }, state: { online: true, on: false, mode: 4, temp: 21, room: 19.5, fan: 3 } };
 function worker(url, opts) {
   const u = new URL(url), method = opts.method || 'GET', body = opts.body || '';
@@ -32,7 +33,7 @@ function worker(url, opts) {
     if (method === 'DELETE') { const ids = u.searchParams.get('id').split(','); srvTimers = srvTimers.filter(t => !ids.includes(t.id)); return res({ success: true, result: true }); }
     return res({ success: true, result: { timers: srvTimers, log: [{ t: Date.now() - 60000, label: 'Svjetlo kuhinja', ok: true, msg: '' }] } });
   }
-  if (u.pathname === '/jarvis/hon/devices') return res({ success: true, result: [JSON.parse(JSON.stringify(ac)), { mac: 'wm', type: 'WM', name: 'Perilica' }] });
+  if (u.pathname === '/jarvis/hon/devices') return res({ success: true, result: [JSON.parse(JSON.stringify(ac)), ...(secondAc ? [{ ...JSON.parse(JSON.stringify(ac)), mac: 'cc-dd', name: 'Klima spavaća' }] : []), { mac: 'wm', type: 'WM', name: 'Perilica' }] });
   if (u.pathname === '/jarvis/hon/set') {
     honCalls.push(b);
     if (b.temp != null && (b.temp < 16 || b.temp > 30)) return res({ success: false, msg: 'tempSel: vrijednost nije dopuštena' });
@@ -155,7 +156,7 @@ const lastHon = () => honCalls[honCalls.length - 1];
   pass(lastSpeak() === 'Klima dnevni: ugašena, u sobi 19,5 °C, vani 4,5 °C.', '"stanje klime" uključuje i vanjsku temperaturu');
   delete ac.state.outdoor;
   await say('upali klimu na grijanje 23');
-  pass(JSON.stringify(lastHon()) === '{"mac":"aa-bb","on":true,"mode":4,"temp":23}' && lastSpeak() === 'Klima dnevni je upaljena — grijanje, 23 °C.', '"upali klimu na grijanje 23" → grijanje 23 °C');
+  pass(JSON.stringify(lastHon()) === '{"mac":"aa-bb","on":true,"mode":4,"temp":23}' && lastSpeak() === 'Klima je upaljena — grijanje, 23 °C.', '"upali klimu na grijanje 23" → grijanje 23 °C');
   await say('klima na 22');
   pass(lastHon().temp === 22 && lastHon().on === true && lastHon().mode === undefined, '"klima na 22" → samo temperatura');
   await say('prebaci klimu na hlađenje');
@@ -165,12 +166,19 @@ const lastHon = () => honCalls[honCalls.length - 1];
   await say('postavi klimu na 22,5 stupnja');
   pass(lastHon().temp === 22.5, '"22,5 stupnja" → 22.5');
   await say('ugasi klimu');
-  pass(lastHon().on === false && lastSpeak() === 'Klima dnevni je ugašena.', '"ugasi klimu"');
+  pass(lastHon().on === false && lastSpeak() === 'Klima je ugašena.', '"ugasi klimu"');
   let n = honCalls.length;
   await say('upali klimu na 40');
   pass(honCalls.length === n && lastSpeak().includes('od 16 do 30'), 'Temperatura izvan raspona: poruka bez slanja');
   await say('je li klima upaljena');
   pass(lastSpeak().startsWith('Klima dnevni: ugašena'), '"je li klima upaljena"');
+  // two ACs: the name is spoken again, because it tells them apart
+  secondAc = true;
+  await say('stanje klime');
+  await say('ugasi klimu dnevni');
+  pass(lastSpeak() === 'Klima dnevni je ugašena.', 'Dvije klime: ime se izgovara da se zna koja je');
+  secondAc = false;
+  await say('stanje klime');
 
   console.log('--- 2. Raspored na posredniku ---');
   await say('upali klimu sutra u 7 na grijanje 22');
@@ -220,7 +228,7 @@ const lastHon = () => honCalls[honCalls.length - 1];
 
   console.log('--- 5. Postavke i stari posrednik ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 15.11', 'Verzija 15.11');
+  pass($('versionLabel').textContent === 'Verzija 15.12', 'Verzija 15.12');
   click($('tuyaTestBtn')); await waitFor(() => /klima/.test($('tuyaStatus').textContent), 'test');
   pass($('tuyaStatus').textContent.includes('Posrednik v5: raspored ✓ (Cron radi, zadnja oznaka prije 4 min)') && $('tuyaStatus').textContent.includes('klima ✓ Klima dnevni'), 'Test veze: posrednik v5, raspored ✓ (Cron prije 4 min), klima ✓');
   srvVersion = 2;
