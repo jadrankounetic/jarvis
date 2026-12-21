@@ -1,13 +1,13 @@
 # J.A.R.V.I.S. — povijest razvoja po verzijama
 
-Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.13**.
+Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.14**.
 
 ## Ukratko: što je Jarvis
 
 - Glasovni asistent na hrvatskom, sve u jednoj datoteci `index.html` (HTML + CSS + JavaScript, bez build koraka), objavljen na GitHub Pages; radi u pregledniku na mobitelu kao PWA.
 - Veličina (14. 12. 2026.): oko 13.800 linija koda — `index.html` ~12.000, posrednik (`proxy/jarvis-posrednik.js`) ~865, Jarvis PC (`pc/jarvis-pc.js`) ~715, plus `shop.html`, `rollback.html`, `sw.js`. Testova ~5.450 linija, 1071 provjera (jsdom, `node tests/run-all.js`).
 - AI modeli: Claude (zadano Opus 5.5 od v15.7), Gemini, OpenAI (Responses API), OpenRouter; ključevi i izbor modela su po uređaju.
-- Posrednik je Cloudflare Worker (verzija 11): Tuya proxy, raspored (KV + Cron svake minute), Haier hOn klima, računala (Jarvis PC), zajednički popis za kupovinu, izmjena koda preko GitHuba, pravila po vanjskoj temperaturi (Open-Meteo), Web Push obavijesti.
+- Posrednik je Cloudflare Worker (verzija 12): Tuya proxy, raspored (KV + Cron svake minute), Haier hOn klima, računala (Jarvis PC), zajednički popis za kupovinu, izmjena koda preko GitHuba, pravila po vanjskoj temperaturi (Open-Meteo), Web Push obavijesti.
 - Oblak: vlastita Firebase baza s prijavom (podaci po korisniku, sinkronizacija uređaja).
 
 ## Pravila za razvoj (iz `.github/jarvis-upute.md`)
@@ -87,6 +87,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.11** (15. 12.) — Jarvis PC 7: sam otvara samo bezopasne vrste datoteka (slike, video, glazba, PDF, tekst, dokumenti), nikad programe, skripte, prečace ni arhive; poslane datoteke dobivaju oznaku "s interneta". Jarvis javlja računala koja još imaju stariji Jarvis PC. Napomena: `jarvis-pc.exe` se gradi izvan repozitorija i mora se ručno zamijeniti na računalima.
 - **15.12** (18. 12.) — nakon "upali/ugasi klimu" Jarvis kaže samo "Klima je upaljena/ugašena", bez imena klime; ime izgovara samo kad su dvije ili više klima.
 - **15.13** (18. 12.) — popis za kupovinu po dućanima (košarice): "stavi u košaricu za Pevec čavle i ljepilo", "što imam u košarici za Pevec", "makni … iz košarice za …", "isprazni košaricu za …"; kartica i poslani popis složeni po dućanima; alat `shopping_list` ima polje `store`. Stavka nosi polje `store`; zajednički popis (`shop.html`, posrednik) dućane još ne prikazuje. Test `tests/shop-stores.test.js`.
+- **15.14** (21. 12.) — dvije lozinke. Jednostavna (1234, na uređaju): popis za kupovinu, podsjetnici, troškovi, pravila, raspored i slična sitna brisanja. Jaka (tajna `JARVIS_PASSWORD` na Cloudflareu, posrednik v12, pauza 15 min nakon 5 pogrešnih pokušaja, ne sprema se na uređaju): odobrenje i vraćanje izmjene koda, dodavanje i uklanjanje računala (to provjerava i sam posrednik), te brisanje svega, backup, cijelo pamćenje, kontakti, garancije, ideje i vlastite naredbe. Dok tajna nije postavljena, vrijedi jednostavna. Testovi `tests/strong-password.test.js`, `posrednik-code.test.mjs`.
 
 ## Kako se klima upravlja (sažetak)
 

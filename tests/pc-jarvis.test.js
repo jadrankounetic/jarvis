@@ -215,12 +215,18 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   await sleep(3800);
   console.log('--- 1. Dodavanje računala ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 15.13', 'Verzija 15.13');
+  pass($('versionLabel').textContent === 'Verzija 15.14', 'Verzija 15.14');
   pass($('pcList').textContent.includes('Još nema povezanih računala'), 'Postavke: još nema računala');
   $('pcNameInput').value = 'Staro'; click($('addPcBtn'));
+  // adding a computer asks for a password (the simple one here: this fake proxy has no strong password set)
+  await waitFor(() => $('pwModal').dataset.open === 'true', 'password for pairing');
+  $('pwInput').value = '1234'; click($('pwConfirm'));
   await waitFor(() => $('pcStatus').textContent.includes('ABCD-EF23'), 'pair');
   pass($('pcStatus').textContent.includes('ABCD-EF23') && $('pcStatus').textContent.includes('jarvis-pc.exe'), 'Kod za povezivanje i uputa');
-  $('pcNameInput').value = 'Radno'; click($('addPcBtn')); await waitFor(() => JSON.parse(w.localStorage.getItem('jarvis_pcs')).length === 2, 'pair2');
+  $('pcNameInput').value = 'Radno'; click($('addPcBtn'));
+  await waitFor(() => $('pwModal').dataset.open === 'true', 'password for pairing 2');
+  $('pwInput').value = '1234'; click($('pwConfirm'));
+  await waitFor(() => JSON.parse(w.localStorage.getItem('jarvis_pcs')).length === 2, 'pair2');
   pass(d.querySelectorAll('#pcList .pc-set').length === 2, 'Dva računala na popisu');
   const sel = d.querySelector('#pcList .pc-rd[data-i="0"]'); sel.value = 'rustdesk'; sel.dispatchEvent(new w.Event('change'));
   pass(JSON.parse(w.localStorage.getItem('jarvis_pcs'))[0].rd === 'rustdesk', 'Daljinski ekran: RustDesk odabran za Staro');

@@ -28,7 +28,7 @@
 <div id="msg"></div>
 <script>
 (() => {
-  const PASSWORD = '1234';
+  const SIMPLE = '1234'; // only until the strong password (Cloudflare secret JARVIS_PASSWORD) is set; then the proxy checks it
   const STATE = { queued: 'čeka GitHub', running: 'u izradi', failed: 'nije uspjela', ready: 'čeka odobrenje', merged: 'odobrena i objavljena', rejected: 'odbijena', rolled_back: 'već vraćena' };
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -40,10 +40,11 @@
     const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
     return hex(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(msg))).toUpperCase();
   }
-  async function api(method, path, body) {
+  async function api(method, path, body, pw) {
     const b = body ? JSON.stringify(body) : '', t = String(Date.now());
     const headers = { 'x-jarvis-t': t, 'x-jarvis-sign': await hmac(secret, [t, method, path, await sha(b)].join('\n')) };
     if (b) headers['Content-Type'] = 'application/json';
+    if (pw) headers['x-jarvis-pw'] = encodeURIComponent(pw);
     const r = await fetch(base + path, { method, headers, body: b || undefined });
     const j = await r.json();
     if (!j || !j.success) throw new Error((j && j.msg) || 'posrednik je odbio zahtjev');
@@ -61,11 +62,13 @@
     } catch (e) { $('list').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
   }
   async function rollback(btn) {
-    const pw = prompt('Lozinka za vraćanje:');
+    let strong = false;
+    try { const info = await api('GET', '/jarvis/ping'); strong = !!(info && info.version >= 12 && info.admin); } catch (e) { say('✕ ' + e.message, 'err'); return; }
+    const pw = prompt(strong ? 'Jaka lozinka:' : 'Lozinka za vraćanje:');
     if (pw === null) return;
-    if (pw !== PASSWORD) { say('Pogrešna lozinka.', 'err'); return; }
+    if (!strong && pw !== SIMPLE) { say('Pogrešna lozinka.', 'err'); return; }
     btn.disabled = true; say('Vraćam…');
-    try { await api('POST', '/jarvis/code/rollback', { id: btn.dataset.id }); say('✓ Vraćeno. Za minutu-dvije otvori Jarvisa ponovno.', 'ok'); load(); }
+    try { await api('POST', '/jarvis/code/rollback', { id: btn.dataset.id }, strong ? pw : ''); say('✓ Vraćeno. Za minutu-dvije otvori Jarvisa ponovno.', 'ok'); load(); }
     catch (e) { btn.disabled = false; say('✕ ' + e.message, 'err'); }
   }
   load();

@@ -7,11 +7,12 @@
 //    poveznicom smije samo čitati i mijenjati taj popis (/shop?t=…) — ništa drugo.
 // 5) Izmjena koda: pokreće GitHub provjeru izmjene, odobrava je, odbija ili vraća prethodnu verziju (/jarvis/code/*).
 // Potrebno na Cloudflareu: KV veza JARVIS_KV, tajne TUYA_ID, TUYA_SECRET, HON_EMAIL, HON_PASSWORD, Cron "* * * * *".
+// Jaka lozinka: tajna JARVIS_PASSWORD (barem 10 znakova) — traži se za odobrenje i vraćanje koda te dodavanje i uklanjanje računala.
 // Za izmjenu koda još: tajne GITHUB_TOKEN (fine-grained, samo Jarvisov repozitorij) i GITHUB_REPO ("vlasnik/repozitorij").
 const ALLOWED_ORIGINS = ['https://<korisnik>.github.io'];
 const TUYA_HOST = /^https:\/\/openapi(-[a-z]+)?\.tuya(eu|us|cn|in)\.com$/;
 const PASS = ['client_id', 'sign', 't', 'sign_method', 'access_token', 'nonce', 'content-type'];
-const VERSION = 11; // 11: pravila čitaju vanjsku temperaturu s klime (prognoza samo ako klima ne javlja); 10: vanjska temperatura s klime (hOn tempOutdoor); 9: pravila preko noći (npr. 22:00–07:00); 8: 8: pravila po vanjskoj temperaturi, obavijesti na mobitel (Web Push), tjedni izvještaj; 7: 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
+const VERSION = 12; // 12: jaka lozinka (tajna JARVIS_PASSWORD) za odobrenje i vraćanje koda te dodavanje i uklanjanje računala, s blokadom nakon 5 pogrešnih pokušaja; 11: pravila čitaju vanjsku temperaturu s klime (prognoza samo ako klima ne javlja); 10: vanjska temperatura s klime (hOn tempOutdoor); 9: pravila preko noći (npr. 22:00–07:00); 8: 8: pravila po vanjskoj temperaturi, obavijesti na mobitel (Web Push), tjedni izvještaj; 7: 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
 const MAX_FILE = 20 * 1024 * 1024; // KV value limit is 25 MiB
 
 // hOn (kao službena aplikacija; prema otvorenom projektu pyhOn)
@@ -40,7 +41,7 @@ export default {
     const cors = {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': PASS.join(', ') + ', x-tuya-base, x-jarvis-t, x-jarvis-sign, x-file-name, x-file-type',
+      'Access-Control-Allow-Headers': PASS.join(', ') + ', x-tuya-base, x-jarvis-t, x-jarvis-sign, x-jarvis-pw, x-file-name, x-file-type',
       'Access-Control-Expose-Headers': 'x-file-name, x-file-type',
       'Access-Control-Max-Age': '86400',
       'Vary': 'Origin',
@@ -59,6 +60,8 @@ export default {
         if (url.pathname === '/jarvis/pc/upload') return json(await pcUpload(env, url, raw, request), 200, cors);
         if (url.pathname === '/jarvis/pc/file') return await fileResponse(env, url.searchParams.get('id'), cors);
         const text = new TextDecoder().decode(raw);
+        // Sensitive actions also need the strong password — a secret that lives only here, never in the browser.
+        if (ADMIN_PATHS.some(([m, path]) => m === request.method && path === url.pathname)) await adminCheck(env, request.headers.get('x-jarvis-pw'));
         return json(await jarvisRoute(request.method, url, text ? JSON.parse(text) : null, env, request.headers.get('Origin') || ''), 200, cors);
       } catch (e) {
         return json({ success: false, msg: String(e && e.message || e) }, 200, cors);
@@ -79,6 +82,28 @@ export default {
   },
 };
 
+// The strong password: secret JARVIS_PASSWORD on Cloudflare. Whoever steals the Access Secret from a browser can sign
+// requests, but cannot approve code, roll it back, or add and remove computers without this password.
+// Five wrong tries in 15 minutes pause all tries for 15 minutes. Until the secret is set, v12 behaves like v11.
+const ADMIN_PATHS = [['POST', '/jarvis/auth/check'], ['POST', '/jarvis/code/approve'], ['POST', '/jarvis/code/rollback'], ['POST', '/jarvis/pc/pair'], ['DELETE', '/jarvis/pc']];
+const ADMIN_TRIES = 5, ADMIN_PAUSE = 15 * 60000;
+async function adminCheck(env, header) {
+  if (!env.JARVIS_PASSWORD) return;
+  let pw = ''; try { pw = decodeURIComponent(header || ''); } catch { pw = ''; }
+  if (!pw) throw new Error('za ovu radnju treba jaka lozinka'); // not a try: an older Jarvis that sends none must not trigger the pause
+  const now = Date.now(), st = env.JARVIS_KV ? await kvGet(env, 'auth_fail', null) : null;
+  if (st && st.until > now) throw new Error(`previše pogrešnih pokušaja — pokušaj ponovno za ${Math.ceil((st.until - now) / 60000)} min`);
+  const a = await sha256('jarvis-pw\n' + pw), b = await sha256('jarvis-pw\n' + env.JARVIS_PASSWORD);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < a.length && i < b.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  if (pw && diff === 0) { if (st && env.JARVIS_KV) await env.JARVIS_KV.delete('auth_fail'); return; }
+  if (env.JARVIS_KV) {
+    const n = (st && now - st.at < ADMIN_PAUSE ? st.n : 0) + 1;
+    await env.JARVIS_KV.put('auth_fail', JSON.stringify({ n, at: now, until: n >= ADMIN_TRIES ? now + ADMIN_PAUSE : 0 }));
+  }
+  throw new Error('pogrešna jaka lozinka');
+}
+
 // Only Jarvis may use /jarvis/*: it signs each request with the Tuya Access Secret both sides know.
 async function checkJarvis(request, env, url, body) {
   if (!env.TUYA_SECRET) return 'TUYA_SECRET nije postavljen na Cloudflareu';
@@ -92,6 +117,7 @@ async function jarvisRoute(method, url, body, env, reqOrigin) {
   const p = url.pathname;
   if (p === '/jarvis/ping') {
     return { success: true, result: { version: VERSION, kv: !!env.JARVIS_KV, tuya: !!(env.TUYA_ID && env.TUYA_SECRET), hon: !!(env.HON_EMAIL && env.HON_PASSWORD), shop: !!env.JARVIS_KV, code: !!(env.GITHUB_TOKEN && env.GITHUB_REPO),
+      admin: !!env.JARVIS_PASSWORD, adminShort: !!env.JARVIS_PASSWORD && String(env.JARVIS_PASSWORD).length < 10,
       cron: env.JARVIS_KV ? Number(await env.JARVIS_KV.get('cron_at')) || 0 : 0 } };
   }
   if (p === '/jarvis/timers') {
@@ -127,6 +153,7 @@ async function jarvisRoute(method, url, body, env, reqOrigin) {
       return { success: true, result: true };
     }
   }
+  if (p === '/jarvis/auth/check' && method === 'POST') return { success: true, result: { ok: true, set: !!env.JARVIS_PASSWORD } }; // adminCheck already passed
   if (p.startsWith('/jarvis/shop')) return { success: true, result: await shopJarvis(method, url, body, env) };
   if (p.startsWith('/jarvis/code/')) return { success: true, result: await codeRoute(method, url, body, env) };
   if (p.startsWith('/jarvis/pc')) return { success: true, result: await pcRoute(method, url, body, env) };

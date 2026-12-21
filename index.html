@@ -1591,7 +1591,7 @@
 
 <div class="pw-backdrop" id="pwModal">
   <div class="pw-modal">
-    <div class="pw-title">⚠ Potvrda brisanja</div>
+    <div class="pw-title" id="pwTitle">⚠ Potvrda brisanja</div>
     <div class="pw-message" id="pwMessage"></div>
     <input type="password" id="pwInput" inputmode="numeric" autocomplete="off" placeholder="Lozinka">
     <div class="pw-error" id="pwError"></div>
@@ -1609,7 +1609,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.13';
+  const JARVIS_VERSION = '15.14';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -3846,7 +3846,7 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
         <button data-id="${c.id}" class="reminder-delete" type="button">×</button>
       </div>`).join('');
     container.querySelectorAll('.reminder-delete').forEach(btn => {
-      btn.addEventListener('click', async () => { if (await requirePassword('Obrisati ovaj kontakt?')) removeContact(btn.dataset.id); });
+      btn.addEventListener('click', async () => { if (await requireStrongPassword('Obrisati ovaj kontakt?')) removeContact(btn.dataset.id); });
     });
   }
   function findContactByName(name) {
@@ -5336,7 +5336,7 @@ Rules:
     addMessage('user', userText);
     if (!c) { await localReply(userText, `Nemam naredbu "${it.name}".`, lang, true); return; }
     setState('idle'); updateMic();
-    if (!(await requirePassword(`Obrisati vlastitu naredbu "${c.trigger}"?`))) { await localReply(userText, 'U redu, ništa nisam obrisao.', lang, true); return; }
+    if (!(await requireStrongPassword(`Obrisati vlastitu naredbu "${c.trigger}"?`))) { await localReply(userText, 'U redu, ništa nisam obrisao.', lang, true); return; }
     saveCustomCmds(loadCustomCmds().filter(x => x.id !== c.id));
     await localReply(userText, `Naredba "${c.trigger}" je obrisana.`, lang, true);
   }
@@ -5348,7 +5348,7 @@ Rules:
       : '<div class="reminders-empty">Još nema vlastitih naredbi.</div>';
     el.querySelectorAll('.reminder-delete').forEach(b => b.addEventListener('click', async () => {
       const c = loadCustomCmds().find(x => x.id === b.dataset.id); if (!c) return;
-      if (await requirePassword(`Obrisati vlastitu naredbu "${c.trigger}"?`)) saveCustomCmds(loadCustomCmds().filter(x => x.id !== c.id));
+      if (await requireStrongPassword(`Obrisati vlastitu naredbu "${c.trigger}"?`)) saveCustomCmds(loadCustomCmds().filter(x => x.id !== c.id));
     }));
   }
 
@@ -5458,9 +5458,10 @@ Rules:
     const j = codeJobs().find(x => x.id === id) || { id, text: '' };
     const q = { approve: `Odobriti izmjenu "${j.text}"? Nova verzija odmah ide na stranicu.`, reject: `Odbiti izmjenu "${j.text}"?`,
       rollback: `Vratiti stanje od prije izmjene "${j.text}"?` }[action];
-    if (action !== 'reject' && !(await requirePassword(q))) return;
+    const auth = action === 'reject' ? { pw: '' } : await requireStrongPassword(q);
+    if (!auth) return;
     try {
-      const r = await jarvisApi('POST', '/jarvis/code/' + action, { id });
+      const r = await jarvisApi('POST', '/jarvis/code/' + action, { id }, auth.pw);
       codeSaveJob(r); renderCodeCard(r);
       const s = { approve: 'Izmjena je odobrena. Nova verzija bit će na stranici za minutu-dvije — onda osvježi Jarvisa.', reject: 'Izmjena je odbijena, kod ostaje kakav je.',
         rollback: 'Vraćeno je stanje od prije te izmjene. Za minutu-dvije osvježi Jarvisa.' }[action];
@@ -6600,7 +6601,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
         <div class="reminder-time">${warrantyStatus(x)}</div></div><button data-id="${x.w.id}" class="reminder-delete" type="button" aria-label="Obriši garanciju">×</button></div>`).join('')
       : '<div class="reminders-empty">Nema spremljenih garancija.</div>';
     el.querySelectorAll('.reminder-delete').forEach(b => b.addEventListener('click', async () => {
-      if (await requirePassword('Obrisati ovu garanciju?')) { saveList(WAR, loadList(WAR).filter(w => w.id !== b.dataset.id)); renderWarrantiesInSettings(); }
+      if (await requireStrongPassword('Obrisati ovu garanciju?')) { saveList(WAR, loadList(WAR).filter(w => w.id !== b.dataset.id)); renderWarrantiesInSettings(); }
     }));
   }
 
@@ -7238,7 +7239,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
           <button data-id="${i.id}" class="reminder-delete" type="button" aria-label="Obriši ideju">×</button></div>`).join('')
       : '<div class="reminders-empty">Još nema ideja. Reci "Jarvis, nova ideja: …".</div>';
     el.querySelectorAll('.reminder-delete').forEach(btn => btn.addEventListener('click', async () => {
-      if (await requirePassword('Obrisati ovu ideju?')) removeIdea(btn.dataset.id);
+      if (await requireStrongPassword('Obrisati ovu ideju?')) removeIdea(btn.dataset.id);
     }));
     refreshIdeasCard();
   }
@@ -7262,7 +7263,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     ], '💡');
     card.classList.add('card-ideas');
     card.querySelectorAll('.idea-del').forEach(btn => btn.addEventListener('click', async () => {
-      if (await requirePassword('Obrisati ovu ideju?')) removeIdea(btn.dataset.id);
+      if (await requireStrongPassword('Obrisati ovu ideju?')) removeIdea(btn.dataset.id);
     }));
     ideasCard = card;
     return card;
@@ -9061,7 +9062,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   const HON_MODES = { 0: 'automatski', 1: 'hlađenje', 2: 'sušenje', 3: 'sušenje', 4: 'grijanje', 5: 'ventilator', 6: 'ventilator' };
   let serverLog = [];
   function proxyBase() { const c = tuyaCfg(); return c.proxy ? c.proxy.replace(/\/+$/, '') : ''; }
-  async function jarvisApi(method, path, body) {
+  async function jarvisApi(method, path, body, pw) {
     const c = tuyaCfg(), base = proxyBase();
     if (!base) throw new Error('Posrednik (proxy) nije upisan u Settings → Pametna kuća.');
     if (!c.secret) throw new Error('Tuya Access Secret nije upisan — njime Jarvis potpisuje zahtjeve posredniku.');
@@ -9069,6 +9070,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     const t = String(Date.now());
     const headers = { 'x-jarvis-t': t, 'x-jarvis-sign': await tuyaHmac(c.secret, [t, method, path, await tuyaSha256(bodyStr)].join('\n')) };
     if (bodyStr) headers['Content-Type'] = 'application/json';
+    if (pw) headers['x-jarvis-pw'] = encodeURIComponent(pw); // the strong password, for the few actions the proxy guards
     let r;
     try { r = await fetch(base + path, { method, headers, body: bodyStr || undefined }); }
     catch (e) { throw new Error(`Posrednik se ne javlja (${e.message}).`); }
@@ -9685,8 +9687,9 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     box.querySelectorAll('.pc-rdid').forEach(inp => inp.addEventListener('change', () => { const l = loadPcs(); l[+inp.dataset.i].rdId = inp.value.trim(); savePcs(l); }));
     box.querySelectorAll('.pc-del').forEach(b => b.addEventListener('click', async () => {
       const l = loadPcs(), p = l[+b.dataset.i];
-      if (!(await requirePassword(`Ukloniti računalo ${p.name}? Jarvis PC na njemu više neće primati naredbe.`))) return;
-      try { await jarvisApi('DELETE', '/jarvis/pc?name=' + encodeURIComponent(p.name)); } catch (e) { $('pcStatus').textContent = '✕ ' + e.message; }
+      const auth = await requireStrongPassword(`Ukloniti računalo ${p.name}? Jarvis PC na njemu više neće primati naredbe.`);
+      if (!auth) return;
+      try { await jarvisApi('DELETE', '/jarvis/pc?name=' + encodeURIComponent(p.name), null, auth.pw); } catch (e) { $('pcStatus').textContent = '✕ ' + e.message; return; }
       savePcs(l.filter(x => x.name !== p.name)); renderPcSettings();
     }));
   }
@@ -9699,7 +9702,9 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     try {
       const info = await refreshServerInfo();
       if (info.version < 4) throw new Error('na Cloudflareu je posrednik v' + info.version + ' — zalijepi noviji kod (v4).');
-      const { code } = await jarvisApi('POST', '/jarvis/pc/pair', { name });
+      const auth = await requireStrongPassword(`Dodati računalo ${name}? Ono će izvršavati Jarvisove naredbe.`);
+      if (!auth) { st.textContent = ''; return; }
+      const { code } = await jarvisApi('POST', '/jarvis/pc/pair', { name }, auth.pw);
       const l = loadPcs().filter(p => p.name !== name); l.push({ name, rd: 'none' }); savePcs(l); renderPcSettings();
       $('pcNameInput').value = '';
       st.style.color = 'var(--gold)';
@@ -9749,7 +9754,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     const question = `Obrisati ${picked.length} ${plural(picked.length, 'ideju', 'ideje', 'ideja')}?\n${preview}`;
     addMessage('assistant', `${question}\nUpiši lozinku za potvrdu.`);
     setState('idle'); updateMic(); // not listening while the password box is open
-    if (!(await requirePassword(question))) return say('U redu, ništa nisam obrisao.');
+    if (!(await requireStrongPassword(question))) return say('U redu, ništa nisam obrisao.');
     const ids = new Set(picked.map(p => p.idea.id));
     saveIdeas(loadIdeas().filter(i => !ids.has(i.id)));
     renderIdeasInSettings();
@@ -11688,21 +11693,39 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   // ==================================================================
   // PASSWORD CONFIRMATION FOR DESTRUCTIVE ACTIONS
   // ==================================================================
-  // Guards against accidental taps. NOT real security: the code is public,
-  // so anyone reading it can see the password.
+  // Two passwords.
+  // Simple (below): guards against accidental taps on everyday deletions. NOT real security — the code is public.
+  // Strong: for actions that matter for security. It is a secret on Cloudflare (JARVIS_PASSWORD); the proxy
+  // checks it and pauses after wrong tries. It is never stored in Jarvis — you type it each time.
   const DELETE_PASSWORD = '1234';
-  let pwResolver = null;
+  let pwResolver = null, pwStrong = false;
 
-  function requirePassword(message) {
+  function openPasswordModal(message, strong, note) {
     return new Promise((resolve) => {
       if (pwResolver) { const prev = pwResolver; pwResolver = null; prev(false); }
-      pwResolver = resolve;
-      $('pwMessage').textContent = message;
+      pwResolver = resolve; pwStrong = !!strong;
+      $('pwTitle').textContent = strong ? '🔒 Jaka lozinka' : '⚠ Potvrda brisanja';
+      $('pwMessage').textContent = message + (note ? '\n\n' + note : '');
+      $('pwMessage').style.whiteSpace = 'pre-line';
       $('pwInput').value = '';
+      $('pwInput').setAttribute('inputmode', strong ? 'text' : 'numeric');
+      $('pwInput').placeholder = strong ? 'Jaka lozinka' : 'Lozinka';
       $('pwError').textContent = '';
       $('pwModal').dataset.open = 'true';
       setTimeout(() => { try { $('pwInput').focus(); } catch {} }, 50);
     });
+  }
+  function requirePassword(message) { return openPasswordModal(message, false); }
+  function strongReady() { const i = serverInfo(); return !!(i && i.version >= 12 && i.admin && proxyBase()); }
+  // Resolves to false (cancelled) or { pw } — pw is passed on to the proxy for the actions it guards itself.
+  // Until the strong password is set up on Cloudflare, the simple one stands in and the dialog says so.
+  async function requireStrongPassword(message) {
+    if (!strongReady()) {
+      const ok = await openPasswordModal(message, false, 'Jaka lozinka još nije postavljena (Cloudflare: tajna JARVIS_PASSWORD, posrednik v12) — do tada vrijedi jednostavna.');
+      return ok ? { pw: '' } : false;
+    }
+    const pw = await openPasswordModal(message, true);
+    return pw ? { pw } : false;
   }
   function closePasswordModal(result) {
     $('pwModal').dataset.open = 'false';
@@ -11710,7 +11733,17 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     const r = pwResolver; pwResolver = null;
     if (r) r(result);
   }
-  function submitPassword() {
+  let pwBusy = false;
+  async function submitPassword() {
+    if (pwStrong) { // checked by the proxy, not here
+      const pw = $('pwInput').value;
+      if (!pw || pwBusy) return;
+      pwBusy = true; $('pwError').textContent = 'Provjeravam…';
+      try { await jarvisApi('POST', '/jarvis/auth/check', null, pw); closePasswordModal(pw); }
+      catch (e) { $('pwError').textContent = /pogrešna/.test(e.message) ? 'Pogrešna lozinka.' : e.message.charAt(0).toUpperCase() + e.message.slice(1) + '.'; $('pwInput').value = ''; $('pwInput').focus(); }
+      finally { pwBusy = false; }
+      return;
+    }
     if ($('pwInput').value === DELETE_PASSWORD) {
       closePasswordModal(true);
     } else {
@@ -11721,7 +11754,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   }
 
   async function resetAll() {
-    if (!(await requirePassword('Obrisati SVE: API ključeve, razgovor, pamćenje, kontakte, troškove i postavke? Ovo se ne može poništiti.'))) return;
+    if (!(await requireStrongPassword('Obrisati SVE: API ključeve, razgovor, pamćenje, kontakte, troškove i postavke? Ovo se ne može poništiti.'))) return;
     stopWakeWordListening();
     releaseWakeLock();
     const keysToRemove = [
@@ -11895,7 +11928,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   $('connectGoogleBtn').addEventListener('click', connectGoogleCalendar);
   $('resetMemoriesBtn').addEventListener('click', async () => {
     if (!state.memories.length) return;
-    if (!(await requirePassword('Obrisati SVE što Jarvis pamti o tebi? Ovo se ne može poništiti.'))) return;
+    if (!(await requireStrongPassword('Obrisati SVE što Jarvis pamti o tebi? Ovo se ne može poništiti.'))) return;
     resetAllMemories();
   });
   $('addContactBtn').addEventListener('click', () => {
@@ -11942,7 +11975,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   });
   $('clearIdeasBtn').addEventListener('click', async () => {
     if (!loadIdeas().length) return;
-    if (!(await requirePassword('Obrisati sve ideje?'))) return;
+    if (!(await requireStrongPassword('Obrisati sve ideje?'))) return;
     saveIdeas([]); renderIdeasInSettings();
   });
   $('importContactsBtn').addEventListener('click', async () => {
@@ -11967,7 +12000,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     const input = e.target;
     const file = input.files && input.files[0];
     input.value = ''; // allow re-selecting the same file later
-    if (file && await requirePassword('Vratiti backup? Trenutni razgovor, pamćenje, protokoli, kontakti, troškovi i podsjetnici bit će zamijenjeni.')) {
+    if (file && await requireStrongPassword('Vratiti backup? Trenutni razgovor, pamćenje, protokoli, kontakti, troškovi i podsjetnici bit će zamijenjeni.')) {
       importBackupFile(file);
     }
   });
@@ -12023,6 +12056,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
             catch (e) { extra += ' · klima ✕ ' + e.message; }
           } else extra += ' · klima: nema hOn tajni';
           extra += info.code ? ' · izmjena koda ✓' : (info.version >= 6 ? ' · izmjena koda: nema GitHub tajni' : '');
+          extra += info.version < 12 ? ' · jaka lozinka: treba posrednik v12' : info.admin ? (info.adminShort ? ' · jaka lozinka ⚠ kraća od 10 znakova' : ' · jaka lozinka ✓') : ' · jaka lozinka ✕ nije postavljena (tajna JARVIS_PASSWORD)';
         } catch (e) { extra = ' · ' + e.message; }
         st.textContent += extra;
       }

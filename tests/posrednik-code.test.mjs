@@ -52,7 +52,7 @@ async function jreq(method, path, body, secret = 'tsecret') {
   return { status: r.status, j: await r.json() };
 }
 let x = await jreq('GET', '/jarvis/ping');
-pass(x.j.result.version === 11 && x.j.result.code === true, 'Ping: v11, izmjena koda postavljena');
+pass(x.j.result.version === 12 && x.j.result.code === true, 'Ping: v12, izmjena koda postavljena');
 x = await jreq('POST', '/jarvis/code/request', { text: 'dodaj sat' }, 'krivo');
 pass(x.status === 401 && !dispatched, 'Bez Jarvisovog potpisa nema izmjene koda');
 x = await jreq('POST', '/jarvis/code/request', { text: 'dodaj sat na ekran' });
@@ -103,3 +103,40 @@ const env2 = { ...env, GITHUB_TOKEN: '' };
 const t2 = String(Date.now()), s2 = createHmac('sha256', 'tsecret').update([t2, 'GET', '/jarvis/code/list', createHash('sha256').update('').digest('hex')].join('\n')).digest('hex').toUpperCase();
 const r2 = await (await w.fetch(new Request(P + '/jarvis/code/list', { headers: { Origin: O, 'x-jarvis-t': t2, 'x-jarvis-sign': s2 } }), env2)).json();
 pass(!r2.success && /GITHUB_TOKEN/.test(r2.msg), 'Bez GitHub tajni: jasna poruka');
+
+// ---- v12: jaka lozinka (tajna JARVIS_PASSWORD) ----
+const kv3 = new Map();
+const env3 = { ...env, JARVIS_PASSWORD: 'Dugacka-Lozinka-2026', JARVIS_KV: { get: async k => kv3.get(k) ?? null, put: async (k, v) => { kv3.set(k, v); }, delete: async k => { kv3.delete(k); } } };
+async function areq(method, path, body, pw, e = env3) {
+  const t = String(Date.now()), b = body ? JSON.stringify(body) : '';
+  const sign = createHmac('sha256', 'tsecret').update([t, method, path, createHash('sha256').update(b).digest('hex')].join('\n')).digest('hex').toUpperCase();
+  const headers = { Origin: O, 'x-jarvis-t': t, 'x-jarvis-sign': sign, 'Content-Type': 'application/json' };
+  if (pw != null) headers['x-jarvis-pw'] = encodeURIComponent(pw);
+  return (await w.fetch(new Request(P + path, { method, body: b || undefined, headers }), e)).json();
+}
+let a = await areq('GET', '/jarvis/ping');
+pass(a.result.admin === true && a.result.adminShort === false, 'Ping javlja da je jaka lozinka postavljena');
+a = await areq('POST', '/jarvis/code/approve', { id: 'x1' });
+pass(!a.success && /treba jaka lozinka/.test(a.msg) && !kv3.has('auth_fail'), 'Odobrenje bez jake lozinke: odbijeno (i ne broji se kao pokušaj)');
+a = await areq('POST', '/jarvis/pc/pair', { name: 'Radno' });
+pass(!a.success && /jaka lozinka/.test(a.msg) && !kv3.has('pc:Radno'), 'Dodavanje računala bez jake lozinke: odbijeno');
+a = await areq('DELETE', '/jarvis/pc?name=Radno');
+pass(!a.success && /jaka lozinka/.test(a.msg), 'Uklanjanje računala bez jake lozinke: odbijeno');
+a = await areq('POST', '/jarvis/code/rollback', { id: 'x1' }, '1234');
+pass(!a.success && a.msg === 'pogrešna jaka lozinka', 'Vraćanje s pogrešnom lozinkom: odbijeno');
+a = await areq('POST', '/jarvis/auth/check', null, 'Dugacka-Lozinka-2026');
+pass(a.success && a.result.ok === true && !kv3.has('auth_fail'), 'Točna lozinka prolazi i briše brojač pogrešaka');
+a = await areq('POST', '/jarvis/pc/pair', { name: 'Radno' }, 'Dugacka-Lozinka-2026');
+pass(a.success && /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(a.result.code), 'Dodavanje računala s točnom lozinkom radi');
+a = await areq('GET', '/jarvis/code/list');
+pass(a.success, 'Obične radnje (popis izmjena) ne traže jaku lozinku');
+for (let i = 0; i < 5; i++) a = await areq('POST', '/jarvis/auth/check', null, 'kriva' + i);
+a = await areq('POST', '/jarvis/auth/check', null, 'Dugacka-Lozinka-2026');
+pass(!a.success && /previše pogrešnih pokušaja/.test(a.msg), 'Nakon 5 pogrešnih pokušaja i točna lozinka čeka 15 minuta');
+const st3 = JSON.parse(kv3.get('auth_fail')); kv3.set('auth_fail', JSON.stringify({ ...st3, until: Date.now() - 1000, at: Date.now() - 16 * 60000 }));
+a = await areq('POST', '/jarvis/auth/check', null, 'Dugacka-Lozinka-2026');
+pass(a.success, 'Nakon isteka pauze točna lozinka opet radi');
+a = await areq('GET', '/jarvis/ping', null, null, { ...env3, JARVIS_PASSWORD: 'kratka' });
+pass(a.result.adminShort === true, 'Ping upozorava na lozinku kraću od 10 znakova');
+a = await areq('POST', '/jarvis/pc/pair', { name: 'Staro' }, null, { ...env3, JARVIS_PASSWORD: '' });
+pass(a.success, 'Dok tajna nije postavljena, posrednik radi kao prije');
