@@ -1,6 +1,6 @@
 # J.A.R.V.I.S. — povijest razvoja po verzijama
 
-Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.14**.
+Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.15**.
 
 ## Ukratko: što je Jarvis
 
@@ -88,6 +88,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.12** (18. 12.) — nakon "upali/ugasi klimu" Jarvis kaže samo "Klima je upaljena/ugašena", bez imena klime; ime izgovara samo kad su dvije ili više klima.
 - **15.13** (18. 12.) — popis za kupovinu po dućanima (košarice): "stavi u košaricu za Pevec čavle i ljepilo", "što imam u košarici za Pevec", "makni … iz košarice za …", "isprazni košaricu za …"; kartica i poslani popis složeni po dućanima; alat `shopping_list` ima polje `store`. Stavka nosi polje `store`; zajednički popis (`shop.html`, posrednik) dućane još ne prikazuje. Test `tests/shop-stores.test.js`.
 - **15.14** (21. 12.) — dvije lozinke. Jednostavna (1234, na uređaju): popis za kupovinu, podsjetnici, troškovi, pravila, raspored i slična sitna brisanja. Jaka (tajna `JARVIS_PASSWORD` na Cloudflareu, posrednik v12, pauza 15 min nakon 5 pogrešnih pokušaja, ne sprema se na uređaju): odobrenje i vraćanje izmjene koda, dodavanje i uklanjanje računala (to provjerava i sam posrednik), te brisanje svega, backup, cijelo pamćenje, kontakti, garancije, ideje i vlastite naredbe. Dok tajna nije postavljena, vrijedi jednostavna. Testovi `tests/strong-password.test.js`, `posrednik-code.test.mjs`.
+- **15.15** (21. 12.) — Google: uz kalendar i Gmail (samo čitanje, `gmail.readonly`) i Google zadaci. Naredbe bez AI-ja: "imam li nove pošte", "pročitaj poštu", "koji su mi zadaci", "dodaj zadatak: …"; alati `get_emails`, `read_email`, `google_tasks`. Pregled dana ("dobro jutro") uključuje kalendar, nepročitanu poštu i zadatke za danas dok je Google povezan. Kad veza istekne (oko sat vremena, ključ se ne sprema), Jarvis pokaže gumb "Poveži Google". Pošta je označena kao nepouzdan sadržaj (zaštita "potvrdi"). U Google Cloud projektu trebaju biti uključeni Gmail API i Google Tasks API. Test `tests/google.test.js`. Plan (ideje iz OpenJarvisa): još dubinsko istraživanje i nadzor po rasporedu.
 
 ## Kako se klima upravlja (sažetak)
 
