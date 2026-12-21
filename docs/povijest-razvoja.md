@@ -1,13 +1,13 @@
 # J.A.R.V.I.S. — povijest razvoja po verzijama
 
-Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.15**.
+Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.16**.
 
 ## Ukratko: što je Jarvis
 
 - Glasovni asistent na hrvatskom, sve u jednoj datoteci `index.html` (HTML + CSS + JavaScript, bez build koraka), objavljen na GitHub Pages; radi u pregledniku na mobitelu kao PWA.
 - Veličina (14. 12. 2026.): oko 13.800 linija koda — `index.html` ~12.000, posrednik (`proxy/jarvis-posrednik.js`) ~865, Jarvis PC (`pc/jarvis-pc.js`) ~715, plus `shop.html`, `rollback.html`, `sw.js`. Testova ~5.450 linija, 1071 provjera (jsdom, `node tests/run-all.js`).
 - AI modeli: Claude (zadano Opus 5.5 od v15.7), Gemini, OpenAI (Responses API), OpenRouter; ključevi i izbor modela su po uređaju.
-- Posrednik je Cloudflare Worker (verzija 12): Tuya proxy, raspored (KV + Cron svake minute), Haier hOn klima, računala (Jarvis PC), zajednički popis za kupovinu, izmjena koda preko GitHuba, pravila po vanjskoj temperaturi (Open-Meteo), Web Push obavijesti.
+- Posrednik je Cloudflare Worker (verzija 13): Tuya proxy, raspored (KV + Cron svake minute), Haier hOn klima, računala (Jarvis PC), zajednički popis za kupovinu, izmjena koda preko GitHuba, pravila po vanjskoj temperaturi (Open-Meteo), Web Push obavijesti.
 - Oblak: vlastita Firebase baza s prijavom (podaci po korisniku, sinkronizacija uređaja).
 
 ## Pravila za razvoj (iz `.github/jarvis-upute.md`)
@@ -89,6 +89,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.13** (18. 12.) — popis za kupovinu po dućanima (košarice): "stavi u košaricu za Pevec čavle i ljepilo", "što imam u košarici za Pevec", "makni … iz košarice za …", "isprazni košaricu za …"; kartica i poslani popis složeni po dućanima; alat `shopping_list` ima polje `store`. Stavka nosi polje `store`; zajednički popis (`shop.html`, posrednik) dućane još ne prikazuje. Test `tests/shop-stores.test.js`.
 - **15.14** (21. 12.) — dvije lozinke. Jednostavna (1234, na uređaju): popis za kupovinu, podsjetnici, troškovi, pravila, raspored i slična sitna brisanja. Jaka (tajna `JARVIS_PASSWORD` na Cloudflareu, posrednik v12, pauza 15 min nakon 5 pogrešnih pokušaja, ne sprema se na uređaju): odobrenje i vraćanje izmjene koda, dodavanje i uklanjanje računala (to provjerava i sam posrednik), te brisanje svega, backup, cijelo pamćenje, kontakti, garancije, ideje i vlastite naredbe. Dok tajna nije postavljena, vrijedi jednostavna. Testovi `tests/strong-password.test.js`, `posrednik-code.test.mjs`.
 - **15.15** (21. 12.) — Google: uz kalendar i Gmail (samo čitanje, `gmail.readonly`) i Google zadaci. Naredbe bez AI-ja: "imam li nove pošte", "pročitaj poštu", "koji su mi zadaci", "dodaj zadatak: …"; alati `get_emails`, `read_email`, `google_tasks`. Pregled dana ("dobro jutro") uključuje kalendar, nepročitanu poštu i zadatke za danas dok je Google povezan. Kad veza istekne (oko sat vremena, ključ se ne sprema), Jarvis pokaže gumb "Poveži Google". Pošta je označena kao nepouzdan sadržaj (zaštita "potvrdi"). U Google Cloud projektu trebaju biti uključeni Gmail API i Google Tasks API. Test `tests/google.test.js`. Plan (ideje iz OpenJarvisa): još dubinsko istraživanje i nadzor po rasporedu.
+- **15.16** (21. 12.) — AI agent u pozadini (posrednik v13): trajni zadaci koje posrednik provjerava po rasporedu modelom Claude Haiku 5.5, i kad je Jarvis zatvoren. Tajne na Cloudflareu: `ANTHROPIC_API_KEY`, za web `TAVILY_API_KEY`. Agent smije čitati web i stanje kuće, javiti na mobitel i upravljati samo uređajima navedenim u zadatku. Ograničenja u kodu posrednika: 20 provjera dnevno ukupno, zadatak najčešće jednom na sat, najviše 10 zadataka, 2 paljenja/gašenja i 1 obavijest po provjeri, bez upravljanja u provjeri koja je čitala web; o svakom upravljanju stiže obavijest. Novi zadatak traži "da" i jaku lozinku; brisanje jednostavnu. Naredbe: "neka agent …", "pokaži agente"; alat `background_agent`. Testovi `tests/agent.test.js`, `tests/posrednik-ai.test.mjs`. Još nije isprobano na pravom Cloudflareu. Preostalo iz plana: dubinsko istraživanje.
 
 ## Kako se klima upravlja (sažetak)
 

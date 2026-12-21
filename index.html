@@ -1609,7 +1609,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.15';
+  const JARVIS_VERSION = '15.16';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -1659,6 +1659,7 @@ Tools available:
 - save_idea — save an idea for a future upgrade (after the user agrees, or when they ask you to note an idea).
 - save_contact — the user wants to save someone's phone number as a contact. It is not saved until the user confirms.
 - make_phone_call — the user asks you to call someone (nazovi, pozovi). It only opens the dialer with the number filled in; the user presses call. Never claim the call has started.
+- background_agent — a standing task for the background AI agent, which runs on the user's server on a schedule even when Jarvis is closed and can judge, read the home's state, search the web, notify the phone and switch listed devices ("svako jutro provjeri…", "prati…", "javi mi kad…", "neka agent…"). Use it when the task needs judgement, comparison with last time, or the web. A plain fixed time ("ugasi u 23") stays a timer; a plain outdoor-temperature condition stays temperature_rule.
 - temperature_rule — "ako vani bude ispod/iznad X stupnjeva, onda …" (also at night, also as the second half of a longer request). Never say conditional actions are impossible — propose the rule.
 - smart_home_energy — how much power/electricity a Smart Life device uses, what it costs, which device uses the most.
 - open_utilities_app — the user wants to see or open režije (table, entry form, charts, prices) on screen.
@@ -2029,6 +2030,21 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
       name: 'smart_home_devices',
       description: "List the user's Smart Life / Tuya smart-home devices with online state and on/off switches (refreshed from the cloud).",
       input_schema: { type: 'object', properties: {} }
+    },
+    {
+      name: 'background_agent',
+      description: "Standing tasks for the background AI agent (runs on the user's server on a schedule, also when Jarvis is closed). create proposes a task — the user confirms with \"da\" and a password; list shows tasks and their last results; run checks one now; delete removes one. A check costs API credits: at most 20 checks a day in total, a task at most hourly. In a check that searches the web the agent cannot switch devices, so do not combine use_web with control_devices.",
+      input_schema: { type: 'object', properties: {
+        action: { type: 'string', enum: ['create', 'list', 'run', 'delete'] },
+        task: { type: 'string', description: 'For create: the full instruction for the agent in Croatian, self-contained, with the condition and what to do (notify, switch what to what).' },
+        every_hours: { type: 'number', description: 'For create: check every N hours (1-168). Use this OR daily_time.' },
+        daily_time: { type: 'string', description: 'For create: check once a day at HH:MM (24 h).' },
+        use_web: { type: 'boolean', description: 'The task needs web search (prices, news, pages).' },
+        use_home: { type: 'boolean', description: 'The task needs the state of the home: air conditioner, room/outdoor temperature, listed devices.' },
+        watch_devices: { type: 'array', items: { type: 'string' }, description: 'Names of smart-home devices the agent should be able to read.' },
+        control_devices: { type: 'array', items: { type: 'string' }, description: 'Names of devices (or "klima") the agent may switch. Only when the user explicitly wants the agent to switch them.' },
+        number: { type: 'integer', description: 'For run/delete: the task number from the list (1 = first).' }
+      }, required: ['action'] }
     },
     {
       name: 'temperature_rule',
@@ -6134,6 +6150,121 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
     }, lang);
   }
 
+  // ---------- AI agent u pozadini (posrednik v13) ----------
+  // Standing tasks the proxy checks on a schedule with a small model, also when Jarvis is closed. Jarvis only
+  // proposes, shows and deletes them; the limits (20 checks a day, listed devices only, no switching after
+  // reading the web) are enforced on the proxy.
+  let agentsCard = null;
+  function agentReady() { const i = serverInfo(); return !!(i && i.version >= 13 && i.ai && i.kv && proxyBase()); }
+  function agentNotReady() {
+    const i = serverInfo();
+    return !proxyBase() ? 'Agent radi na posredniku — prvo ga podesi u Settings → Pametna kuća.'
+      : !i || i.version < 13 ? 'Za agenta na Cloudflare treba zalijepiti noviji kod posrednika (v13).'
+      : 'Agentu na Cloudflareu treba tajna ANTHROPIC_API_KEY (i TAVILY_API_KEY za pretragu weba).';
+  }
+  function agentWhen(t) {
+    if (t.time) return `${LOOP_TEXT[t.loops] || 'odabranim danima'} u ${t.time}`;
+    const h = t.every / 60;
+    return h === 1 ? 'svakih sat vremena' : h === 24 ? 'jednom dnevno' : h % 24 === 0 ? `svakih ${h / 24} dana` : `svakih ${String(h).replace('.', ',')} h`;
+  }
+  function agentDevice(name, control) { // a spoken name → a device the proxy can reach
+    if (/klim/.test(normText(name)) || (!tuyaFind(name) && honDevices().length && tuyaFind(name, honDevices().map(a => ({ id: a.mac, name: a.name, sw: [] }))))) {
+      const ac = acPick(name);
+      if (ac) return { kind: 'hon', mac: ac.mac, label: acName(ac), control };
+    }
+    const f = tuyaFind(name);
+    if (!f || !f.device) return null;
+    return { kind: 'tuya', base: TUYA_REGIONS[tuyaCfg().region].url, devId: f.device.id, codes: tuyaCodesFor(f.device, f.channel), label: tuyaLabel(f.device, f.channel), control };
+  }
+  function agentRows(t) {
+    const can = t.devices.filter(d => d.control), see = t.devices.filter(d => !d.control);
+    return utilRow('Zadatak', escapeHtml(t.text)) + utilRow('Provjera', agentWhen(t))
+      + utilRow('Smije čitati', [t.web ? 'web' : '', t.home ? 'stanje kuće i klime' : '', ...see.map(d => escapeHtml(d.label))].filter(Boolean).join(', ') || '—')
+      + utilRow('Smije upravljati', can.length ? can.map(d => escapeHtml(d.label)).join(', ') : 'ničim — samo javlja');
+  }
+  async function agentPropose(input) {
+    if (!agentReady()) { try { await refreshServerInfo(); } catch {} }
+    if (!agentReady()) return 'NOT possible yet: ' + agentNotReady();
+    const text = String(input.task || '').trim();
+    if (text.length < 8) return 'NOT created: describe the task in a full sentence.';
+    const t = { id: 'ag_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), text, web: !!input.use_web, home: !!input.use_home, tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Zagreb', devices: [] };
+    if (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(input.daily_time || ''))) { t.time = input.daily_time; t.loops = '1111111'; }
+    else t.every = Math.max(60, Math.min(10080, Math.round((Number(input.every_hours) || 24) * 60)));
+    const missing = [];
+    for (const [names, control] of [[input.control_devices, true], [input.watch_devices, false]]) for (const n of (names || [])) {
+      const d = agentDevice(String(n), control);
+      if (!d) missing.push(n); else if (!t.devices.some(x => x.label === d.label)) t.devices.push(d);
+    }
+    if (missing.length) return `NOT created: no device named ${missing.join(', ')}. Ask the user for the exact device name.`;
+    if (t.devices.length) t.home = true;
+    if (t.web && t.devices.some(d => d.control)) return 'NOT created: a task that searches the web cannot also switch devices (a web page must not be able to turn something on). Offer two options: notify only, or decide from the state of the home without the web.';
+    const card = utilCard(null, 'NOVI AGENT', agentRows(t) + '<div class="route-note">Svaka provjera troši malo API kredita (najviše 20 provjera dnevno ukupno). Reci "da" za spremanje ili "ne".</div>', [], '🤖');
+    setPendingConfirm(async (lang, tx) => {
+      const auth = await requireStrongPassword('Spremiti zadatak za agenta? Radit će sam, i kad je Jarvis zatvoren.');
+      if (!auth) { await localReply(tx || 'Da.', 'U redu, agent nije spremljen.', lang); return; }
+      try {
+        await jarvisApi('POST', '/jarvis/ai/tasks', t, auth.pw);
+        if (card.isConnected) card.remove();
+        await localReply(tx || 'Da.', `Agent je spremljen: provjera ${agentWhen(t)}. Radim prvu provjeru odmah.`, lang);
+        const r = await jarvisApi('POST', '/jarvis/ai/run?id=' + encodeURIComponent(t.id));
+        const msg = r && r.ok ? `Prva provjera: ${r.msg}` : `Prva provjera nije uspjela: ${(r && r.msg) || 'nepoznata greška'}`;
+        addMessage('assistant', msg); speak(msg, lang); showAgentsCard();
+      } catch (e) { await localReply(tx || 'Da.', 'Agenta nisam uspio spremiti: ' + e.message, lang); }
+    }, async (lang, tx) => { if (card.isConnected) card.remove(); await localReply(tx || 'Ne.', 'U redu, agent nije spremljen.', lang); });
+    return 'NOT saved yet: a card with the task, its schedule and what the agent may read and switch is shown. Tell the user in one short sentence to say "da" to save it or "ne" to cancel. Do not call this tool again.';
+  }
+  async function showAgentsCard() {
+    const r = await jarvisApi('GET', '/jarvis/ai/tasks');
+    const when = ms => new Date(ms).toLocaleString('hr-HR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const body = utilRow('Danas', `${r.today} od ${r.cap} provjera`) + (r.tasks.length ? r.tasks.map((t, i) => `<div class="reminder-item"><div><div><b>${i + 1}.</b> ${escapeHtml(t.text)}</div>
+        <div class="reminder-time">${escapeHtml(agentWhen(t))}${t.devices.some(d => d.control) ? ' · upravlja: ' + escapeHtml(t.devices.filter(d => d.control).map(d => d.label).join(', ')) : ' · samo javlja'}</div>
+        <div class="reminder-time">${t.last ? (t.last.ok ? '✓ ' : '✕ ') + escapeHtml(when(t.last.t)) + ' — ' + escapeHtml(t.last.msg || '') : 'još nije provjeravao'}</div></div>
+        <div><button data-run="${escapeHtml(t.id)}" class="reminder-delete" type="button" title="Provjeri sada">▶</button><button data-del="${escapeHtml(t.id)}" class="reminder-delete" type="button" title="Obriši">×</button></div></div>`).join('')
+      : '<div class="reminders-empty">Nema zadataka. Reci npr. "neka agent svako jutro provjeri…".</div>');
+    agentsCard = utilCard(agentsCard, 'AGENT U POZADINI', `<div class="reminders-list">${body}</div>`, [], '🤖');
+    agentsCard.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', async () => {
+      if (!(await requirePassword('Obrisati ovaj zadatak agenta?'))) return;
+      try { await jarvisApi('DELETE', '/jarvis/ai/tasks?id=' + encodeURIComponent(b.dataset.del)); await showAgentsCard(); } catch (e) { addMessage('error', 'Agent: ' + e.message); }
+    }));
+    agentsCard.querySelectorAll('[data-run]').forEach(b => b.addEventListener('click', async () => {
+      b.disabled = true; b.textContent = '…';
+      try { const x = await jarvisApi('POST', '/jarvis/ai/run?id=' + encodeURIComponent(b.dataset.run)); addMessage('assistant', x && x.ok ? `Agent: ${x.msg}` : `Agent nije uspio: ${(x && x.msg) || ''}`); await showAgentsCard(); }
+      catch (e) { addMessage('error', 'Agent: ' + e.message); b.disabled = false; b.textContent = '▶'; }
+    }));
+    return r;
+  }
+  function agentsSpoken(r) {
+    if (!r.tasks.length) return 'Agent nema zadataka.';
+    return `Agent ima ${r.tasks.length} ${zadatakWord(r.tasks.length)}, danas ${r.today} od ${r.cap} provjera. ` + r.tasks.map((t, i) => `${i + 1}: ${t.text}${t.last ? ' Zadnje: ' + t.last.msg : ''}`).join(' ');
+  }
+  async function agentTool(input) {
+    if (input.action === 'create') return agentPropose(input);
+    if (!agentReady()) { try { await refreshServerInfo(); } catch {} }
+    if (!agentReady()) return 'NOT possible yet: ' + agentNotReady();
+    const r = await showAgentsCard();
+    if (input.action === 'list' || !input.action) return agentsSpoken(r);
+    const t = r.tasks[(Number(input.number) || 0) - 1];
+    if (!t) return `There is no task number ${input.number}; there are ${r.tasks.length}.`;
+    if (input.action === 'run') { const x = await jarvisApi('POST', '/jarvis/ai/run?id=' + encodeURIComponent(t.id)); await showAgentsCard(); return x && x.ok ? `Check done: ${x.msg}` : `Check failed: ${(x && x.msg) || ''}`; }
+    if (input.action === 'delete') {
+      setPendingConfirm(async (lang, tx) => { try { await jarvisApi('DELETE', '/jarvis/ai/tasks?id=' + encodeURIComponent(t.id)); await showAgentsCard(); await localReply(tx || 'Potvrdi.', 'Zadatak agenta je obrisan.', lang); } catch (e) { await localReply(tx || 'Potvrdi.', 'Nisam uspio obrisati: ' + e.message, lang); } },
+        async (lang, tx) => { await localReply(tx || 'Odustani.', 'U redu, zadatak ostaje.', lang); });
+      return `NOT deleted yet: ask the user to say "potvrdi" to delete task ${input.number} ("${t.text.slice(0, 60)}") or "odustani".`;
+    }
+    return 'Unknown action.';
+  }
+  function matchAgentIntent(t) {
+    const x = normText(t).replace(/[.!?]+$/, '').replace(/\bjarvis\w*,?\s*/g, '').trim();
+    return /^(pokazi|prikazi|procitaj)( mi)? (agente|agenta|zadatke agenta)$|^(moji )?agenti$|^agent( u pozadini)?$|^sto (radi|rade|prati|prate) agent\w*$|^zadaci agenta$/.test(x);
+  }
+  async function voiceAgents(userText, lang) {
+    await smartBusy(userText, async () => {
+      if (!agentReady()) { try { await refreshServerInfo(); } catch {} }
+      if (!agentReady()) throw new Error(agentNotReady());
+      return agentsSpoken(await showAgentsCard());
+    }, lang);
+  }
+
   // ---------- Pravila po vanjskoj temperaturi (na posredniku, v8) ----------
   // "ako je vani iznad 28 stupnjeva, upali klimu na 24 radnim danima od 14 do 20 h" → the proxy checks every
   // 10 minutes inside the window and acts at most once a day.
@@ -10017,6 +10148,9 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     // Changing Jarvis's own code: only from the user's own words, never from a saved command.
     const codeReq = matchCodeChangeIntent(t);
     if (codeReq) { if (customStep) addMessage('error', 'Izmjenu koda tražiš samo ti, ne vlastita naredba.'); else voiceCodeRequest(t, codeReq, lang); return; }
+    // "neka agent svako jutro provjeri…", "agent: prati…" is a task for the background agent, never a command
+    // for a device named in it — straight to the model, which proposes the task.
+    if (!pendingConfirm && /^(neka|daj da|reci|zadaj)\s+(ai\s+)?agent\w*\s+\S+|^(ai\s+)?agent\w*\s*[:,]\s*\S+|^(novi|dodaj|napravi)\s+(zadatak\s+za\s+)?agent\w*\s*:?\s+\S+/i.test(normText(t))) { handleUserMessage(t, lang); return; }
     if (matchCodeSizeIntent(t)) { voiceCodeSize(t, lang); return; }
     const codeAdmin = matchCodeAdminIntent(t);
     if (codeAdmin) { if (!customStep) voiceCodeAdmin(t, codeAdmin, lang); return; }
@@ -10062,6 +10196,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (clima) { voiceClima(t, clima, lang); return; }
     if (matchBriefingIntent(t)) { voiceBriefing(t, lang); return; }
     { const g = matchGoogleIntent(t); if (g) { voiceGoogle(t, g, lang); return; } }
+    if (matchAgentIntent(t)) { voiceAgents(t, lang); return; }
     if (!sharedFresh()) {
       const small = matchSmallTalk(t);
       if (small) { localReply(t, small, lang); return; }
@@ -10917,6 +11052,8 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
         case 'climate_status':
           try { return await toolClima(toolUse.name, toolUse.input || {}); }
           catch (e) { return 'Error: ' + e.message; }
+        case 'background_agent':
+          return await agentTool(toolUse.input || {});
         case 'temperature_rule':
           try {
             const i = toolUse.input || {}, hm = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -12257,6 +12394,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
             catch (e) { extra += ' · klima ✕ ' + e.message; }
           } else extra += ' · klima: nema hOn tajni';
           extra += info.code ? ' · izmjena koda ✓' : (info.version >= 6 ? ' · izmjena koda: nema GitHub tajni' : '');
+          extra += info.version < 13 ? '' : info.ai ? ` · AI agent ✓${info.aiWeb ? ' (s webom)' : ' (bez weba — nema TAVILY_API_KEY)'}` : ' · AI agent ✕ nema tajne ANTHROPIC_API_KEY';
           extra += info.version < 12 ? ' · jaka lozinka: treba posrednik v12' : info.admin ? (info.adminShort ? ' · jaka lozinka ⚠ kraća od 10 znakova' : ' · jaka lozinka ✓') : ' · jaka lozinka ✕ nije postavljena (tajna JARVIS_PASSWORD)';
         } catch (e) { extra = ' · ' + e.message; }
         st.textContent += extra;

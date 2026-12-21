@@ -34,7 +34,7 @@ const zg = (y, mo, d, h, mi) => { const guess = Date.UTC(y, mo - 1, d, h, mi); c
 async function cron(ms) { const real = Date.now; Date.now = () => ms; try { await new Promise((res, rej) => w.scheduled({}, env, { waitUntil: p => p.then(res, rej) })); } finally { Date.now = real; } }
 
 let x = await jreq('GET', '/jarvis/ping');
-pass(x.result.version === 12, 'Ping: verzija 12');
+pass(x.result.version === 13, 'Ping: verzija 13');
 // ---- rules ----
 const rule = { id: 'rule_a', op: '>', value: 28, loops: '0111110', from: '14:00', to: '20:00', lat: 45.81, lon: 15.98, tz: 'Europe/Zagreb',
   action: { kind: 'tuya', base: 'https://openapi.tuyaeu.com', devId: 'dev1', commands: [{ code: 'switch_1', value: true }], label: 'Ventilator', desc: 'upali' } };
