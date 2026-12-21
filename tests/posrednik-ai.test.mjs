@@ -40,7 +40,7 @@ async function jreq(method, path, body, e = env, pw) {
 const bojler = { kind: 'tuya', base: BASE, devId: 'bojler123', codes: ['switch_1'], label: 'Bojler', control: true };
 
 let x = await jreq('GET', '/jarvis/ping');
-pass(x.result.version === 13 && x.result.ai === true && x.result.aiWeb === true, 'Ping: v13, AI agent i web postavljeni');
+pass(x.result.version === 14 && x.result.ai === true && x.result.aiWeb === true, 'Ping: v14, AI agent i web postavljeni');
 x = await jreq('POST', '/jarvis/ai/tasks', { id: 'a1', text: 'Provjeri bojler', every: 10 });
 pass(!x.success && /najčešće svakih 60 minuta/.test(x.msg), 'Provjera češća od jednom na sat se odbija');
 x = await jreq('POST', '/jarvis/ai/tasks', { id: 'a1', text: 'Provjeri cijenu', every: 60, web: true }, { ...env, TAVILY_API_KEY: '' });
@@ -94,3 +94,25 @@ x = await jreq('DELETE', '/jarvis/ai/tasks?id=a2');
 pass(x.success && JSON.parse(kv.get('ai_tasks')).length === 1, 'Brisanje zadatka');
 x = await jreq('POST', '/jarvis/ai/tasks', { id: 'a3', text: 'Provjeri nešto', every: 60 }, { ...env, ANTHROPIC_API_KEY: '' });
 pass(!x.success && /ANTHROPIC_API_KEY/.test(x.msg), 'Bez AI tajne: jasna poruka');
+
+// v14: rok trajanja agenta
+x = await jreq('POST', '/jarvis/ai/tasks', { id: 'a4', text: 'Javljaj temperaturu', every: 60, until: Date.now() - 1000 });
+pass(!x.success && /mora biti u budućnosti/.test(x.msg), 'Rok u prošlosti se odbija');
+x = await jreq('POST', '/jarvis/ai/tasks', { id: 'a4', text: 'Javljaj temperaturu', every: 60, until: Date.now() + 400 * 86400000 });
+pass(!x.success && /najviše godinu dana/.test(x.msg), 'Rok dalji od godinu dana se odbija');
+const soon = Date.now() + 2 * 3600000;
+x = await jreq('POST', '/jarvis/ai/tasks', { id: 'a4', text: 'Javljaj temperaturu', every: 60, until: soon });
+pass(x.success && x.result.until === soon, 'Zadatak s rokom je spremljen');
+x = await jreq('POST', '/jarvis/ai/until?id=a4', { until: soon + 3600000 });
+pass(!x.success && /samo skratiti/.test(x.msg), 'Postojeći rok se ne može produljiti bez novog zadatka');
+x = await jreq('POST', '/jarvis/ai/until?id=a1,a4', { until: soon - 3600000 });
+pass(x.success && JSON.parse(kv.get('ai_tasks')).every(t => t.until === soon - 3600000), 'Rok se postavlja zadatku bez roka i skraćuje postojećem');
+x = await jreq('POST', '/jarvis/ai/until?id=nema', { until: soon });
+pass(!x.success && /nema tog zadatka/.test(x.msg), 'Rok za nepostojeći zadatak: jasna poruka');
+tasks = JSON.parse(kv.get('ai_tasks')); tasks.find(t => t.id === 'a4').until = Date.now() - 1000; tasks.find(t => t.id === 'a4').lastRun = 0; kv.set('ai_tasks', JSON.stringify(tasks));
+kv.set('ai_day', JSON.stringify({ date: JSON.parse(kv.get('ai_day')).date, n: 0 }));
+before = claude.length;
+await w.scheduled({}, env, { waitUntil: p => ctx.p = p }); await ctx.p;
+tasks = JSON.parse(kv.get('ai_tasks'));
+pass(tasks.length === 1 && tasks[0].id === 'a1' && claude.length === before, 'Nakon roka posrednik sam obriše zadatak i više ga ne provjerava');
+pass(JSON.parse(kv.get('ai_log'))[0].id === 'a4' && /rok je istekao/.test(JSON.parse(kv.get('ai_log'))[0].msg), 'Brisanje po roku je zapisano u dnevnik agenta');

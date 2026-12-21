@@ -1609,7 +1609,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.16';
+  const JARVIS_VERSION = '15.17';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -1659,7 +1659,7 @@ Tools available:
 - save_idea — save an idea for a future upgrade (after the user agrees, or when they ask you to note an idea).
 - save_contact — the user wants to save someone's phone number as a contact. It is not saved until the user confirms.
 - make_phone_call — the user asks you to call someone (nazovi, pozovi). It only opens the dialer with the number filled in; the user presses call. Never claim the call has started.
-- background_agent — a standing task for the background AI agent, which runs on the user's server on a schedule even when Jarvis is closed and can judge, read the home's state, search the web, notify the phone and switch listed devices ("svako jutro provjeri…", "prati…", "javi mi kad…", "neka agent…"). Use it when the task needs judgement, comparison with last time, or the web. A plain fixed time ("ugasi u 23") stays a timer; a plain outdoor-temperature condition stays temperature_rule.
+- background_agent — a standing task for the background AI agent, which runs on the user's server on a schedule even when Jarvis is closed and can judge, read the home's state, search the web, notify the phone and switch listed devices ("svako jutro provjeri…", "prati…", "javi mi kad…", "neka agent…"). Use it when the task needs judgement, comparison with last time, or the web. A task can have an expiry (until) after which the server deletes it — also for an existing task (set_until). A plain fixed time ("ugasi u 23") stays a timer; a plain outdoor-temperature condition stays temperature_rule.
 - temperature_rule — "ako vani bude ispod/iznad X stupnjeva, onda …" (also at night, also as the second half of a longer request). Never say conditional actions are impossible — propose the rule.
 - smart_home_energy — how much power/electricity a Smart Life device uses, what it costs, which device uses the most.
 - open_utilities_app — the user wants to see or open režije (table, entry form, charts, prices) on screen.
@@ -2033,9 +2033,9 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
     },
     {
       name: 'background_agent',
-      description: "Standing tasks for the background AI agent (runs on the user's server on a schedule, also when Jarvis is closed). create proposes a task — the user confirms with \"da\" and a password; list shows tasks and their last results; run checks one now; delete removes one. A check costs API credits: at most 20 checks a day in total, a task at most hourly. In a check that searches the web the agent cannot switch devices, so do not combine use_web with control_devices.",
+      description: "Standing tasks for the background AI agent (runs on the user's server on a schedule, also when Jarvis is closed). create proposes a task — the user confirms with \"da\" and a password; list shows tasks and their last results; run checks one now; delete removes one now; set_until gives existing tasks an expiry after which the server deletes them by itself (use it for \"u 19:30 obriši agenta\", \"agent neka radi do sutra u 8\" — never a reminder for that). A check costs API credits: at most 20 checks a day in total, a task at most hourly. In a check that searches the web the agent cannot switch devices, so do not combine use_web with control_devices.",
       input_schema: { type: 'object', properties: {
-        action: { type: 'string', enum: ['create', 'list', 'run', 'delete'] },
+        action: { type: 'string', enum: ['create', 'list', 'run', 'delete', 'set_until'] },
         task: { type: 'string', description: 'For create: the full instruction for the agent in Croatian, self-contained, with the condition and what to do (notify, switch what to what).' },
         every_hours: { type: 'number', description: 'For create: check every N hours (1-168). Use this OR daily_time.' },
         daily_time: { type: 'string', description: 'For create: check once a day at HH:MM (24 h).' },
@@ -2043,7 +2043,8 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
         use_home: { type: 'boolean', description: 'The task needs the state of the home: air conditioner, room/outdoor temperature, listed devices.' },
         watch_devices: { type: 'array', items: { type: 'string' }, description: 'Names of smart-home devices the agent should be able to read.' },
         control_devices: { type: 'array', items: { type: 'string' }, description: 'Names of devices (or "klima") the agent may switch. Only when the user explicitly wants the agent to switch them.' },
-        number: { type: 'integer', description: 'For run/delete: the task number from the list (1 = first).' }
+        until: { type: 'string', description: 'For create (optional) and set_until: when the task ends and is deleted by the server — "HH:MM" (the next such time) or "YYYY-MM-DDTHH:MM", local time.' },
+        number: { type: 'integer', description: 'For run/delete/set_until: the task number from the list (1 = first). For set_until omit it when there is one task, or use 0 for all tasks.' }
       }, required: ['action'] }
     },
     {
@@ -6162,6 +6163,25 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
       : !i || i.version < 13 ? 'Za agenta na Cloudflare treba zalijepiti noviji kod posrednika (v13).'
       : 'Agentu na Cloudflareu treba tajna ANTHROPIC_API_KEY (i TAVILY_API_KEY za pretragu weba).';
   }
+  function agentUntilReady() { const i = serverInfo(); return !!(i && i.version >= 14); }
+  function agentUntilParse(v, now = Date.now()) { // "19:30" → the next 19:30; "2026-12-24T08:00" → that moment; local time
+    const x = String(v || '').trim();
+    let m = x.match(/^(\d{1,2})[:.](\d{2})$/), d;
+    if (m) {
+      if (+m[1] > 23 || +m[2] > 59) return null;
+      d = new Date(now); d.setHours(+m[1], +m[2], 0, 0);
+      if (d.getTime() <= now) d.setDate(d.getDate() + 1);
+    } else if ((m = x.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})/))) {
+      if (+m[4] > 23 || +m[5] > 59) return null;
+      d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], 0, 0);
+    } else return null;
+    const ms = d.getTime();
+    return isFinite(ms) && ms > now && ms < now + 366 * 86400000 ? ms : null;
+  }
+  function agentUntilText(ms, now = Date.now()) {
+    const d = new Date(ms), day = x => new Date(x).toDateString(), hm = d.toLocaleTimeString('hr-HR', { hour: '2-digit', minute: '2-digit' });
+    return day(ms) === day(now) ? `danas u ${hm}` : day(ms) === day(now + 86400000) ? `sutra u ${hm}` : `${d.getDate()}.${d.getMonth() + 1}. u ${hm}`;
+  }
   function agentWhen(t) {
     if (t.time) return `${LOOP_TEXT[t.loops] || 'odabranim danima'} u ${t.time}`;
     const h = t.every / 60;
@@ -6180,7 +6200,8 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
     const can = t.devices.filter(d => d.control), see = t.devices.filter(d => !d.control);
     return utilRow('Zadatak', escapeHtml(t.text)) + utilRow('Provjera', agentWhen(t))
       + utilRow('Smije čitati', [t.web ? 'web' : '', t.home ? 'stanje kuće i klime' : '', ...see.map(d => escapeHtml(d.label))].filter(Boolean).join(', ') || '—')
-      + utilRow('Smije upravljati', can.length ? can.map(d => escapeHtml(d.label)).join(', ') : 'ničim — samo javlja');
+      + utilRow('Smije upravljati', can.length ? can.map(d => escapeHtml(d.label)).join(', ') : 'ničim — samo javlja')
+      + (t.until ? utilRow('Radi do', escapeHtml(agentUntilText(t.until)) + ' — tada se sam briše') : '');
   }
   async function agentPropose(input) {
     if (!agentReady()) { try { await refreshServerInfo(); } catch {} }
@@ -6195,6 +6216,11 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
       const d = agentDevice(String(n), control);
       if (!d) missing.push(n); else if (!t.devices.some(x => x.label === d.label)) t.devices.push(d);
     }
+    if (input.until) {
+      if (!agentUntilReady()) return 'NOT created: an agent with an expiry needs the newer proxy code (v14) pasted on Cloudflare. Say that in one sentence.';
+      t.until = agentUntilParse(input.until);
+      if (!t.until) return 'NOT created: the expiry must be a future time, "HH:MM" or "YYYY-MM-DDTHH:MM", at most a year ahead.';
+    }
     if (missing.length) return `NOT created: no device named ${missing.join(', ')}. Ask the user for the exact device name.`;
     if (t.devices.length) t.home = true;
     if (t.web && t.devices.some(d => d.control)) return 'NOT created: a task that searches the web cannot also switch devices (a web page must not be able to turn something on). Offer two options: notify only, or decide from the state of the home without the web.';
@@ -6205,7 +6231,7 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
       try {
         await jarvisApi('POST', '/jarvis/ai/tasks', t, auth.pw);
         if (card.isConnected) card.remove();
-        await localReply(tx || 'Da.', `Agent je spremljen: provjera ${agentWhen(t)}. Radim prvu provjeru odmah.`, lang);
+        await localReply(tx || 'Da.', `Agent je spremljen: provjera ${agentWhen(t)}${t.until ? ', radi do ' + agentUntilText(t.until) : ''}. Radim prvu provjeru odmah.`, lang);
         const r = await jarvisApi('POST', '/jarvis/ai/run?id=' + encodeURIComponent(t.id));
         const msg = r && r.ok ? `Prva provjera: ${r.msg}` : `Prva provjera nije uspjela: ${(r && r.msg) || 'nepoznata greška'}`;
         addMessage('assistant', msg); speak(msg, lang); showAgentsCard();
@@ -6217,7 +6243,7 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
     const r = await jarvisApi('GET', '/jarvis/ai/tasks');
     const when = ms => new Date(ms).toLocaleString('hr-HR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
     const body = utilRow('Danas', `${r.today} od ${r.cap} provjera`) + (r.tasks.length ? r.tasks.map((t, i) => `<div class="reminder-item"><div><div><b>${i + 1}.</b> ${escapeHtml(t.text)}</div>
-        <div class="reminder-time">${escapeHtml(agentWhen(t))}${t.devices.some(d => d.control) ? ' · upravlja: ' + escapeHtml(t.devices.filter(d => d.control).map(d => d.label).join(', ')) : ' · samo javlja'}</div>
+        <div class="reminder-time">${escapeHtml(agentWhen(t))}${t.devices.some(d => d.control) ? ' · upravlja: ' + escapeHtml(t.devices.filter(d => d.control).map(d => d.label).join(', ')) : ' · samo javlja'}${t.until ? ' · radi do ' + escapeHtml(agentUntilText(t.until)) : ''}</div>
         <div class="reminder-time">${t.last ? (t.last.ok ? '✓ ' : '✕ ') + escapeHtml(when(t.last.t)) + ' — ' + escapeHtml(t.last.msg || '') : 'još nije provjeravao'}</div></div>
         <div><button data-run="${escapeHtml(t.id)}" class="reminder-delete" type="button" title="Provjeri sada">▶</button><button data-del="${escapeHtml(t.id)}" class="reminder-delete" type="button" title="Obriši">×</button></div></div>`).join('')
       : '<div class="reminders-empty">Nema zadataka. Reci npr. "neka agent svako jutro provjeri…".</div>');
@@ -6235,7 +6261,7 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
   }
   function agentsSpoken(r) {
     if (!r.tasks.length) return 'Agent nema zadataka.';
-    return `Agent ima ${r.tasks.length} ${zadatakWord(r.tasks.length)}, danas ${r.today} od ${r.cap} provjera. ` + r.tasks.map((t, i) => `${i + 1}: ${t.text}${t.last ? ' Zadnje: ' + t.last.msg : ''}`).join(' ');
+    return `Agent ima ${r.tasks.length} ${zadatakWord(r.tasks.length)}, danas ${r.today} od ${r.cap} provjera. ` + r.tasks.map((t, i) => `${i + 1}: ${t.text}${t.until ? ' Radi do ' + agentUntilText(t.until) + '.' : ''}${t.last ? ' Zadnje: ' + t.last.msg : ''}`).join(' ');
   }
   async function agentTool(input) {
     if (input.action === 'create') return agentPropose(input);
@@ -6243,6 +6269,22 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
     if (!agentReady()) return 'NOT possible yet: ' + agentNotReady();
     const r = await showAgentsCard();
     if (input.action === 'list' || !input.action) return agentsSpoken(r);
+    if (input.action === 'set_until') {
+      if (!agentUntilReady()) return 'NOT possible yet: an expiry for the agent needs the newer proxy code (v14) pasted on Cloudflare. Say that in one sentence; the user can delete the agent now with "pokaži agente" and ×.';
+      if (!r.tasks.length) return 'The agent has no tasks.';
+      const until = agentUntilParse(input.until), n = Number(input.number);
+      if (!until) return 'NOT set: the expiry must be a future time, "HH:MM" or "YYYY-MM-DDTHH:MM", at most a year ahead.';
+      const hit = n === 0 ? r.tasks : n ? [r.tasks[n - 1]].filter(Boolean) : r.tasks.length === 1 ? r.tasks : null;
+      if (!hit) return `There are ${r.tasks.length} tasks — ask the user which one (by number) or all of them.`;
+      if (!hit.length) return `There is no task number ${input.number}; there are ${r.tasks.length}.`;
+      if (hit.some(x => x.until && until > x.until)) return 'NOT set: here an expiry can only be made earlier. For a longer life the agent has to be created again.';
+      const when = agentUntilText(until), what = hit.length === 1 ? `zadatak "${hit[0].text.slice(0, 60)}"` : `svih ${hit.length} zadataka`;
+      setPendingConfirm(async (lang, tx) => {
+        try { await jarvisApi('POST', '/jarvis/ai/until?id=' + encodeURIComponent(hit.map(x => x.id).join(',')), { until }); await showAgentsCard(); await localReply(tx || 'Potvrdi.', `U redu. Agent radi do ${when}, zatim se ${hit.length === 1 ? 'zadatak sam briše' : 'zadaci sami brišu'} i dobit ćete obavijest.`, lang); }
+        catch (e) { await localReply(tx || 'Potvrdi.', 'Rok nisam uspio postaviti: ' + e.message, lang); }
+      }, async (lang, tx) => { await localReply(tx || 'Odustani.', 'U redu, agent ostaje bez promjene.', lang); });
+      return `NOT set yet: ask the user to say "potvrdi" so that ${what} ends and is deleted ${when}, or "odustani". Do not offer a reminder.`;
+    }
     const t = r.tasks[(Number(input.number) || 0) - 1];
     if (!t) return `There is no task number ${input.number}; there are ${r.tasks.length}.`;
     if (input.action === 'run') { const x = await jarvisApi('POST', '/jarvis/ai/run?id=' + encodeURIComponent(t.id)); await showAgentsCard(); return x && x.ok ? `Check done: ${x.msg}` : `Check failed: ${(x && x.msg) || ''}`; }
@@ -10150,7 +10192,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (codeReq) { if (customStep) addMessage('error', 'Izmjenu koda tražiš samo ti, ne vlastita naredba.'); else voiceCodeRequest(t, codeReq, lang); return; }
     // "neka agent svako jutro provjeri…", "agent: prati…" is a task for the background agent, never a command
     // for a device named in it — straight to the model, which proposes the task.
-    if (!pendingConfirm && /^(neka|daj da|reci|zadaj)\s+(ai\s+)?agent\w*\s+\S+|^(ai\s+)?agent\w*\s*[:,]\s*\S+|^(novi|dodaj|napravi)\s+(zadatak\s+za\s+)?agent\w*\s*:?\s+\S+/i.test(normText(t))) { handleUserMessage(t, lang); return; }
+    if (!pendingConfirm && /^(neka|daj da|reci|zadaj)\s+(ai\s+)?agent\w*\s+\S+|^(ai\s+)?agent\w*\s*[:,]\s*\S+|^(novi|dodaj|napravi)\s+(zadatak\s+za\s+)?agent\w*\s*:?\s+\S+|\bagent\w*\b.*\b(do|u)\s+(sutra\s+)?(u\s+)?\d{1,2}([:.]\d{2})?\b|\b(do|u)\s+\d{1,2}([:.]\d{2})?\s*(h|sati)?\s+.*\bagent\w*/i.test(normText(t))) { handleUserMessage(t, lang); return; }
     if (matchCodeSizeIntent(t)) { voiceCodeSize(t, lang); return; }
     const codeAdmin = matchCodeAdminIntent(t);
     if (codeAdmin) { if (!customStep) voiceCodeAdmin(t, codeAdmin, lang); return; }

@@ -9,8 +9,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const tool = (name, input) => ({ content: [{ type: 'tool_use', id: 't' + Math.random().toString(36).slice(2), name, input }], stop_reason: 'tool_use', usage: {} });
 const text = t => ({ content: [{ type: 'text', text: t }], stop_reason: 'end_turn', usage: {} });
 const STRONG = 'Dugacka-Lozinka-2026';
-const info = { version: 13, kv: true, tuya: true, ai: true, aiWeb: true, admin: true };
-const S = { tasks: [], posts: [], runs: [], deleted: [], today: 0 };
+const info = { version: 14, kv: true, tuya: true, ai: true, aiWeb: true, admin: true };
+const S = { tasks: [], posts: [], runs: [], deleted: [], untils: [], today: 0 };
 const queue = [], A = [], speech = [], spoken = [];
 async function fakeFetch(url, opts = {}) {
   const u = new URL(String(url)), m = opts.method || 'GET', body = opts.body ? JSON.parse(opts.body) : null;
@@ -22,6 +22,7 @@ async function fakeFetch(url, opts = {}) {
   if (u.pathname === '/jarvis/ai/tasks' && m === 'GET') return res({ success: true, result: { tasks: S.tasks, log: [], today: S.today, cap: 20, ai: true, web: true } });
   if (u.pathname === '/jarvis/ai/tasks' && m === 'POST') { if (pw !== STRONG) return res({ success: false, msg: 'za ovu radnju treba jaka lozinka' }); S.posts.push(body); S.tasks.push(body); return res({ success: true, result: body }); }
   if (u.pathname === '/jarvis/ai/tasks' && m === 'DELETE') { S.deleted.push(u.searchParams.get('id')); S.tasks = S.tasks.filter(t => t.id !== u.searchParams.get('id')); return res({ success: true, result: true }); }
+  if (u.pathname === '/jarvis/ai/until') { S.untils.push({ ids: u.searchParams.get('id'), until: body.until }); S.tasks.forEach(t => { if (u.searchParams.get('id').split(',').includes(t.id)) t.until = body.until; }); return res({ success: true, result: [] }); }
   if (u.pathname === '/jarvis/ai/run') { const id = u.searchParams.get('id'); S.runs.push(id); S.today++; const t = S.tasks.find(x => x.id === id); t.last = { t: Date.now(), ok: true, msg: 'Bojler je ugašen, ništa nisam mijenjao.' }; return res({ success: true, result: { ok: true, msg: t.last.msg } }); }
   return res({ success: true, result: {} });
 }
@@ -91,6 +92,32 @@ const lastResult = () => JSON.stringify(A[A.length - 1].messages.slice(-1));
   $('pwInput').value = '1234'; click($('pwConfirm'));
   await waitFor(() => S.deleted.length === 1, 'deleted');
   pass(S.deleted[0] === S.posts[0].id, 'Zadatak obrisan na posredniku');
+
+  console.log('--- 4. Rok trajanja ---');
+  const a1 = A.length;
+  queue.push(tool('background_agent', { action: 'set_until', until: '19:30' }), text('Recite potvrdi.'));
+  await say('u 19:30 h obriši agenta');
+  pass(A.length > a1 && /NOT set yet/.test(lastResult()) && /potvrdi/.test(lastResult()) && S.untils.length === 0, '"u 19:30 obriši agenta" → rok se predlaže, još nije postavljen');
+  await say('potvrdi');
+  await waitFor(() => S.untils.length === 1, 'until set');
+  pass(S.untils[0].ids === S.posts[1].id && new Date(S.untils[0].until).getHours() === 19 && new Date(S.untils[0].until).getMinutes() === 30 && S.untils[0].until > Date.now(), '"potvrdi" → posrednik dobiva rok za taj zadatak');
+  pass(/sam briše/.test(spoken[spoken.length - 1]) && /radi do (danas|sutra) u 19:30/.test(cards('AGENT U POZADINI').pop().textContent), 'Jarvis potvrdi i kartica pokazuje "radi do"');
+  queue.push(tool('background_agent', { action: 'set_until', until: '23:45' }), text('Ne može.'));
+  await say('agent neka radi do 23:45');
+  pass(/only be made earlier/.test(lastResult()) && S.untils.length === 1, 'Rok se naknadno može samo skratiti');
+  queue.push(tool('background_agent', { action: 'create', task: 'Svaki sat javi mi vanjsku temperaturu.', every_hours: 1, use_home: true, until: '2027-01-05T08:00' }), text('Recite da.'));
+  await say('neka agent do 5. siječnja u 8 svaki sat javlja vanjsku temperaturu');
+  const uc = cards('NOVI AGENT').pop();
+  pass(uc && /Radi do\s*5\.1\. u 08:00/.test(uc.textContent.replace(/\s+/g, ' ')) && S.posts.length === 2, 'Novi agent s rokom: kartica pokazuje do kada radi');
+  await waitFor(idle, 'idle'); speech.push('da'); click($('pwModal').dataset.open === 'true' ? $('pwCancel') || $('micBtn') : $('micBtn'));
+  await waitFor(() => $('pwModal').dataset.open === 'true', 'password 3');
+  $('pwInput').value = STRONG; click($('pwConfirm'));
+  await waitFor(() => S.posts.length === 3, 'third task'); await sleep(150);
+  pass(S.posts[2].until === new Date(2027, 0, 5, 8, 0).getTime(), 'Rok se šalje posredniku pri spremanju');
+  info.version = 13; w.localStorage.setItem('jarvis_proxy_info', JSON.stringify(info));
+  queue.push(tool('background_agent', { action: 'set_until', until: '19:00', number: 0 }), text('Treba noviji posrednik.'));
+  await say('u 19:00 obriši agente');
+  pass(/v14/.test(lastResult()) && S.untils.length === 1, 'Stariji posrednik (v13): jasna poruka, ništa se ne šalje');
   w.close();
   process.exit(0);
 })().catch(e => { console.log('TEST ERROR: ' + e.stack); process.exit(1); });

@@ -139,7 +139,7 @@ const password = async (pw = '1234') => { await waitFor(() => $('pwModal').datas
   pass($('codeJobsList').textContent.includes('dodaj šalu dana') && $('codeJobsList').textContent.includes('vraćena'), 'Settings → Izmjena koda prikazuje povijest');
   pass($('codeStatus').textContent.includes('spreman'), 'Settings prikazuje je li posrednik spreman');
   pass(d.querySelector('a[href="rollback.html"]'), 'Poveznica na rollback.html (radi i kad se Jarvis ne otvara)');
-  pass($('versionLabel').textContent === 'Verzija 15.16', 'Verzija 15.16');
+  pass($('versionLabel').textContent === 'Verzija 15.17', 'Verzija 15.17');
 
   const rb = fs.readFileSync(path.join(__dirname, '..', 'rollback.html'), 'utf8');
   pass(rb.includes("'/jarvis/code/list'") && rb.includes("'/jarvis/code/rollback'") && rb.includes('jarvis_tuya_secret') && !/index\.html|<script src/.test(rb), 'rollback.html je samostalna (ne učitava Jarvisa)');

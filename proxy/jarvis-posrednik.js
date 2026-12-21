@@ -13,7 +13,7 @@
 const ALLOWED_ORIGINS = ['https://<korisnik>.github.io'];
 const TUYA_HOST = /^https:\/\/openapi(-[a-z]+)?\.tuya(eu|us|cn|in)\.com$/;
 const PASS = ['client_id', 'sign', 't', 'sign_method', 'access_token', 'nonce', 'content-type'];
-const VERSION = 13; // 13: AI agent u pozadini (tajna ANTHROPIC_API_KEY; za web još TAVILY_API_KEY) — zadaci po rasporedu, najviše 20 provjera dnevno; 12: jaka lozinka (tajna JARVIS_PASSWORD) za odobrenje i vraćanje koda te dodavanje i uklanjanje računala, s blokadom nakon 5 pogrešnih pokušaja; 11: pravila čitaju vanjsku temperaturu s klime (prognoza samo ako klima ne javlja); 10: vanjska temperatura s klime (hOn tempOutdoor); 9: pravila preko noći (npr. 22:00–07:00); 8: 8: pravila po vanjskoj temperaturi, obavijesti na mobitel (Web Push), tjedni izvještaj; 7: 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
+const VERSION = 14; // 14: agent s rokom trajanja ("radi do 19:30") — posrednik ga nakon roka sam obriše i javi; 13: AI agent u pozadini (tajna ANTHROPIC_API_KEY; za web još TAVILY_API_KEY) — zadaci po rasporedu, najviše 20 provjera dnevno; 12: jaka lozinka (tajna JARVIS_PASSWORD) za odobrenje i vraćanje koda te dodavanje i uklanjanje računala, s blokadom nakon 5 pogrešnih pokušaja; 11: pravila čitaju vanjsku temperaturu s klime (prognoza samo ako klima ne javlja); 10: vanjska temperatura s klime (hOn tempOutdoor); 9: pravila preko noći (npr. 22:00–07:00); 8: 8: pravila po vanjskoj temperaturi, obavijesti na mobitel (Web Push), tjedni izvještaj; 7: 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
 const MAX_FILE = 20 * 1024 * 1024; // KV value limit is 25 MiB
 
 // hOn (kao službena aplikacija; prema otvorenom projektu pyhOn)
@@ -779,6 +779,13 @@ async function runRules(env, now) {
 // hourly, only devices the owner listed, at most 2 switches and 1 notice per check, and NO switching in a check
 // that has read the web (a web page must never be able to turn something on).
 const AI_MODEL = 'claude-haiku-5-5', AI_DAY_CAP = 20, AI_MIN_EVERY = 60, AI_MAX_TASKS = 10, AI_STEPS = 5;
+const AI_UNTIL_MAX = 366 * 86400000;
+function aiUntilClean(v) { // the moment (ms) after which the proxy deletes the task by itself
+  const u = Math.round(Number(v)), now = Date.now();
+  if (!isFinite(u) || u <= now) throw new Error('rok agenta mora biti u budućnosti');
+  if (u > now + AI_UNTIL_MAX) throw new Error('rok agenta može biti najviše godinu dana unaprijed');
+  return u;
+}
 function aiTaskClean(t) {
   if (!t || !/^[\w-]{1,40}$/.test(t.id || '')) throw new Error('zadatak bez oznake');
   const text = String(t.text || '').trim().slice(0, 600);
@@ -792,6 +799,7 @@ function aiTaskClean(t) {
     if (!(every >= AI_MIN_EVERY && every <= 10080)) throw new Error(`provjera može biti najčešće svakih ${AI_MIN_EVERY} minuta`);
     out.every = every;
   }
+  if (t.until) out.until = aiUntilClean(t.until);
   out.devices = (Array.isArray(t.devices) ? t.devices : []).slice(0, 8).map(d => {
     const label = String(d.label || '').trim().slice(0, 60);
     if (!label) throw new Error('uređaj bez imena');
@@ -824,6 +832,16 @@ async function aiRoute(method, url, body, env) {
     await env.JARVIS_KV.put('ai_tasks', JSON.stringify(tasks.filter(x => !ids.includes(x.id))));
     return true;
   }
+  if (p === 'until' && method === 'POST') { // set an expiry on existing tasks; it can only be shortened here —
+    // a longer life is a new permission, so that goes through creating the task again (strong password)
+    const ids = (url.searchParams.get('id') || '').split(',').filter(Boolean), u = aiUntilClean((body || {}).until);
+    const hit = tasks.filter(x => ids.includes(x.id));
+    if (!hit.length) throw new Error('nema tog zadatka');
+    if (hit.some(x => x.until && u > x.until)) throw new Error('rok se ovdje može samo skratiti; za dulji rok napravi agenta ponovno');
+    hit.forEach(x => { x.until = u; });
+    await env.JARVIS_KV.put('ai_tasks', JSON.stringify(tasks));
+    return hit;
+  }
   if (p === 'run' && method === 'POST') { // "check now" — counts toward the daily limit like any other check
     const t = tasks.find(x => x.id === (url.searchParams.get('id') || (body || {}).id));
     if (!t) throw new Error('nema tog zadatka');
@@ -833,7 +851,14 @@ async function aiRoute(method, url, body, env) {
 }
 async function aiDue(env, now) {
   if (!env.JARVIS_KV || !env.ANTHROPIC_API_KEY) return;
-  const tasks = await kvGet(env, 'ai_tasks', []);
+  let tasks = await kvGet(env, 'ai_tasks', []);
+  const gone = tasks.filter(t => t.until && now >= t.until);
+  if (gone.length) { // past its expiry: deleted here, with a log line and a notice, and never checked again
+    tasks = tasks.filter(t => !gone.includes(t));
+    await env.JARVIS_KV.put('ai_tasks', JSON.stringify(tasks));
+    await env.JARVIS_KV.put('ai_log', JSON.stringify([...gone.map(t => ({ t: now, id: t.id, label: t.text.slice(0, 60), ok: true, msg: 'rok je istekao — zadatak je obrisan' })), ...await kvGet(env, 'ai_log', [])].slice(0, 40)));
+    try { await notifyAll(env, { title: '🤖 Agent je završio', body: gone.map(t => `Rok je istekao, obrisano: ${t.text.slice(0, 120)}`).join('\n').slice(0, 300), tag: 'ai-end' }); } catch (e) { /* the log has it */ }
+  }
   for (const t of tasks) {
     let due;
     if (t.time) { const lp = localParts(now, t.tz); due = t.loops[lp.day] === '1' && lp.hm === t.time && t.lastStamp !== lp.date; }
@@ -846,6 +871,7 @@ async function aiCheck(env, id, now) {
   let tasks = await kvGet(env, 'ai_tasks', []);
   const t = tasks.find(x => x.id === id);
   if (!t) return null;
+  if (t.until && now >= t.until) return { t: now, id: t.id, label: t.text.slice(0, 60), ok: false, msg: 'rok ovog zadatka je istekao' };
   const lp = localParts(now, t.tz), dayKey = localParts(now, 'Europe/Zagreb').date;
   const day = await kvGet(env, 'ai_day', null), n = day && day.date === dayKey ? day.n : 0;
   t.lastRun = now; t.lastStamp = lp.date; // marked first: a failing task must not run again every minute
