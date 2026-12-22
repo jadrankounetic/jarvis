@@ -40,7 +40,7 @@ async function jreq(method, path, body, e = env, pw) {
 const bojler = { kind: 'tuya', base: BASE, devId: 'bojler123', codes: ['switch_1'], label: 'Bojler', control: true };
 
 let x = await jreq('GET', '/jarvis/ping');
-pass(x.result.version === 14 && x.result.ai === true && x.result.aiWeb === true, 'Ping: v14, AI agent i web postavljeni');
+pass(x.result.version === 15 && x.result.ai === true && x.result.aiWeb === true, 'Ping: v15, AI agent i web postavljeni');
 x = await jreq('POST', '/jarvis/ai/tasks', { id: 'a1', text: 'Provjeri bojler', every: 10 });
 pass(!x.success && /najčešće svakih 60 minuta/.test(x.msg), 'Provjera češća od jednom na sat se odbija');
 x = await jreq('POST', '/jarvis/ai/tasks', { id: 'a1', text: 'Provjeri cijenu', every: 60, web: true }, { ...env, TAVILY_API_KEY: '' });

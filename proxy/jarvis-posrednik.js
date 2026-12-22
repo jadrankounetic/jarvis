@@ -13,7 +13,7 @@
 const ALLOWED_ORIGINS = ['https://<korisnik>.github.io'];
 const TUYA_HOST = /^https:\/\/openapi(-[a-z]+)?\.tuya(eu|us|cn|in)\.com$/;
 const PASS = ['client_id', 'sign', 't', 'sign_method', 'access_token', 'nonce', 'content-type'];
-const VERSION = 14; // 14: agent s rokom trajanja ("radi do 19:30") — posrednik ga nakon roka sam obriše i javi; 13: AI agent u pozadini (tajna ANTHROPIC_API_KEY; za web još TAVILY_API_KEY) — zadaci po rasporedu, najviše 20 provjera dnevno; 12: jaka lozinka (tajna JARVIS_PASSWORD) za odobrenje i vraćanje koda te dodavanje i uklanjanje računala, s blokadom nakon 5 pogrešnih pokušaja; 11: pravila čitaju vanjsku temperaturu s klime (prognoza samo ako klima ne javlja); 10: vanjska temperatura s klime (hOn tempOutdoor); 9: pravila preko noći (npr. 22:00–07:00); 8: 8: pravila po vanjskoj temperaturi, obavijesti na mobitel (Web Push), tjedni izvještaj; 7: 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
+const VERSION = 15; // 15: računala su isključena dok ih vlasnik ne uključi jakom lozinkom, na ograničeno vrijeme; 14: agent s rokom trajanja ("radi do 19:30") — posrednik ga nakon roka sam obriše i javi; 13: AI agent u pozadini (tajna ANTHROPIC_API_KEY; za web još TAVILY_API_KEY) — zadaci po rasporedu, najviše 20 provjera dnevno; 12: jaka lozinka (tajna JARVIS_PASSWORD) za odobrenje i vraćanje koda te dodavanje i uklanjanje računala, s blokadom nakon 5 pogrešnih pokušaja; 11: pravila čitaju vanjsku temperaturu s klime (prognoza samo ako klima ne javlja); 10: vanjska temperatura s klime (hOn tempOutdoor); 9: pravila preko noći (npr. 22:00–07:00); 8: 8: pravila po vanjskoj temperaturi, obavijesti na mobitel (Web Push), tjedni izvještaj; 7: 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
 const MAX_FILE = 20 * 1024 * 1024; // KV value limit is 25 MiB
 
 // hOn (kao službena aplikacija; prema otvorenom projektu pyhOn)
@@ -58,6 +58,7 @@ export default {
       try {
         const who = await checkJarvis(request, env, url, raw);
         if (who) return json({ success: false, msg: who }, 401, cors);
+        if (['/jarvis/pc/upload', '/jarvis/pc/file'].includes(url.pathname) && !(await pcUntil(env))) throw new Error(PC_OFF);
         if (url.pathname === '/jarvis/pc/upload') return json(await pcUpload(env, url, raw, request), 200, cors);
         if (url.pathname === '/jarvis/pc/file') return await fileResponse(env, url.searchParams.get('id'), cors);
         const text = new TextDecoder().decode(raw);
@@ -86,7 +87,7 @@ export default {
 // The strong password: secret JARVIS_PASSWORD on Cloudflare. Whoever steals the Access Secret from a browser can sign
 // requests, but cannot approve code, roll it back, or add and remove computers without this password.
 // Five wrong tries in 15 minutes pause all tries for 15 minutes. Until the secret is set, v12 behaves like v11.
-const ADMIN_PATHS = [['POST', '/jarvis/auth/check'], ['POST', '/jarvis/code/approve'], ['POST', '/jarvis/code/rollback'], ['POST', '/jarvis/pc/pair'], ['DELETE', '/jarvis/pc'], ['POST', '/jarvis/ai/tasks']];
+const ADMIN_PATHS = [['POST', '/jarvis/auth/check'], ['POST', '/jarvis/code/approve'], ['POST', '/jarvis/code/rollback'], ['POST', '/jarvis/pc/pair'], ['DELETE', '/jarvis/pc'], ['POST', '/jarvis/pc/access'], ['POST', '/jarvis/ai/tasks']];
 const ADMIN_TRIES = 5, ADMIN_PAUSE = 15 * 60000;
 async function adminCheck(env, header) {
   if (!env.JARVIS_PASSWORD) return;
@@ -119,6 +120,7 @@ async function jarvisRoute(method, url, body, env, reqOrigin) {
   if (p === '/jarvis/ping') {
     return { success: true, result: { version: VERSION, kv: !!env.JARVIS_KV, tuya: !!(env.TUYA_ID && env.TUYA_SECRET), hon: !!(env.HON_EMAIL && env.HON_PASSWORD), shop: !!env.JARVIS_KV, code: !!(env.GITHUB_TOKEN && env.GITHUB_REPO),
       ai: !!env.ANTHROPIC_API_KEY, aiWeb: !!env.TAVILY_API_KEY, admin: !!env.JARVIS_PASSWORD, adminShort: !!env.JARVIS_PASSWORD && String(env.JARVIS_PASSWORD).length < 10,
+      pcUntil: env.JARVIS_KV ? await pcUntil(env) : 0,
       cron: env.JARVIS_KV ? Number(await env.JARVIS_KV.get('cron_at')) || 0 : 0 } };
   }
   if (p === '/jarvis/timers') {
@@ -408,9 +410,26 @@ async function honSet(env, body) {
 const PAIR_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const randId = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
 function needKv(env) { if (!env.JARVIS_KV) throw new Error('KV baza JARVIS_KV nije povezana'); }
+// Control of the computers is OFF unless the owner has switched it on with the strong password, for a limited time.
+// While it is off the proxy takes no commands or files for them, returns none, and hands none to the PC program —
+// so a stolen Access Secret alone does not reach a computer. Everything else in this section stays as it was.
+const PC_OFF = 'upravljanje računalima je isključeno';
+const PC_ON_MAX = 12 * 60; // minutes
+async function pcUntil(env) { const u = Number(await kvGet(env, 'pc_access', 0)) || 0; return u > Date.now() ? u : 0; }
 async function pcRoute(method, url, body, env) {
   needKv(env);
   const p = url.pathname;
+  if (p === '/jarvis/pc/access' && method === 'POST') { // adminCheck already passed; without the secret it checks nothing, so refuse
+    if (!env.JARVIS_PASSWORD) throw new Error('za uključivanje računala na Cloudflareu prvo postavi tajnu JARVIS_PASSWORD');
+    const min = Math.round(Number((body || {}).minutes) || 60);
+    if (!(min >= 1 && min <= PC_ON_MAX)) throw new Error('računala se mogu uključiti na 1 minutu do 12 sati');
+    const until = Date.now() + min * 60000;
+    await env.JARVIS_KV.put('pc_access', String(until));
+    try { await notifyAll(env, { title: '💻 Računala uključena', body: `Upravljanje računalima uključeno je do ${localParts(until, 'Europe/Zagreb').hm}.`, tag: 'pc-access' }); } catch (e) { /* ignore */ }
+    return { until };
+  }
+  if (p === '/jarvis/pc/access' && method === 'DELETE') { await env.JARVIS_KV.put('pc_access', '0'); return { until: 0 }; } // switching off needs no password
+  if ((p === '/jarvis/pc/cmd' || p === '/jarvis/pc/result') && !(await pcUntil(env))) throw new Error(PC_OFF);
   if (p === '/jarvis/pc/list') {
     const names = await kvGet(env, 'pcs', []);
     return names;
@@ -500,6 +519,7 @@ async function agentRoute(request, env, url) {
     if (url.pathname === '/agent/poll') {
       const since = Number(url.searchParams.get('since')) || 0, now = Date.now();
       if (url.searchParams.get('hb') === '1') await env.JARVIS_KV.put('seen:' + name, String(now)); // ~every 15 min — "last seen" for Jarvis
+      if (!(await pcUntil(env))) return json({ success: true, result: { cmds: [], now } }); // switched off: nothing is handed over
       const q = (await kvGet(env, 'pcq:' + name, [])).filter(c => alive(c, now) && (c.keep || c.ts > since));
       return json({ success: true, result: { cmds: q, now } });
     }

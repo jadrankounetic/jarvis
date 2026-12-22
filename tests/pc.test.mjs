@@ -56,6 +56,7 @@ agent._set({ win: true,
   exec: async (file, args) => { spawned.push([file, ...(args || [])]); },
   execOut: async (file, args) => { if (file === 'cscript.exe') scripts.push(readFileSync(args[args.length - 1], 'utf8')); return ''; } });
 
+kv.set('pc_access', { v: '4102444800000' }); // computers switched on for these tests; the switch itself is tested in part 8
 // 1. pairing
 let r = await jj('POST', '/jarvis/pc/pair', { name: 'Staro' });
 pass(r.success && /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(r.result.code), 'Jarvis: "Dodaj računalo" daje kod oblika XXXX-XXXX');
@@ -298,4 +299,30 @@ writeFileSync(join(home, 'OneDrive', 'Dokumenti', 'ugovor.pdf'), 'x');
 agent._set({ execOut: async (file) => (file === 'reg.exe' ? regOut.replace(/%USERPROFILE%\\OneDrive\\Dokumenti/, join(home, 'OneDrive', 'Dokumenti')) : '') });
 await agent.initShellFolders();
 pass(agent.find('ugovor').items.length === 1 && agent.knownFolders().find(f => f.name === 'dokumenti').path === join(home, 'OneDrive', 'Dokumenti'), 'Dokumenti u OneDriveu: vidljivi i pretraživi');
+// 8. posrednik v15: računala su isključena dok ih vlasnik ne uključi jakom lozinkom
+kv.delete('pc_access');
+r = await (await jarvis('POST', '/jarvis/pc/upload?pc=Spava', Buffer.from('x'), { 'x-file-name': 'a.txt' })).json();
+const offFile = await jj('GET', '/jarvis/pc/file?id=nesto'), offCmd = await jj('POST', '/jarvis/pc/cmd', { pc: 'Spava', type: 'screenshot' }), offRes = await jj('GET', '/jarvis/pc/result?id=nesto');
+pass([r, offFile, offCmd, offRes].every(x => !x.success && /je isključeno/.test(x.msg)), 'Zadano isključeno: naredbe, odgovori, slanje i preuzimanje datoteka se odbijaju');
+pass((await jj('GET', '/jarvis/ping')).result.pcUntil === 0 && (await jj('GET', '/jarvis/pc/list')).success, 'Ping javlja isključeno; popis računala ostaje');
+r = await jj('POST', '/jarvis/pc/access', { minutes: 60 });
+pass(!r.success && /JARVIS_PASSWORD/.test(r.msg) && !kv.has('pc_access'), 'Bez tajne JARVIS_PASSWORD računala se ne mogu uključiti');
+env.JARVIS_PASSWORD = 'Dugacka-Lozinka-2026';
+r = await jj('POST', '/jarvis/pc/access', { minutes: 60 });
+const badPw = await (await jarvis('POST', '/jarvis/pc/access', { minutes: 60 }, { 'x-jarvis-pw': 'kriva' })).json();
+pass(!r.success && /jaka lozinka/.test(r.msg) && !badPw.success && !kv.has('pc_access'), 'Samo s ključem, bez jake lozinke ili s krivom: ostaje isključeno');
+const pwH = { 'x-jarvis-pw': 'Dugacka-Lozinka-2026' };
+r = await (await jarvis('POST', '/jarvis/pc/access', { minutes: 100000 }, pwH)).json();
+pass(!r.success && /12 sati/.test(r.msg), 'Najdulje 12 sati');
+r = await (await jarvis('POST', '/jarvis/pc/access', { minutes: 60 }, pwH)).json();
+pass(r.success && Math.abs(r.result.until - Date.now() - 3600000) < 5000 && (await jj('POST', '/jarvis/pc/cmd', { pc: 'Spava', type: 'status' })).success, 'Jaka lozinka: uključeno na sat vremena, naredbe opet prolaze');
+const pc8 = JSON.parse(kv.get('pc:Spava').v), poll = async () => { const t = String(Date.now()), path = '/agent/poll?since=0';
+  const sign = createHmac('sha256', pc8.key).update([t, 'GET', path, createHash('sha256').update('').digest('hex')].join('\n')).digest('hex').toUpperCase();
+  return (await (await fetch(PROXY + path, { headers: { 'x-pc-name': 'Spava', 'x-pc-t': t, 'x-pc-sign': sign } })).json()).result; };
+const onPoll = await poll();
+r = await jj('DELETE', '/jarvis/pc/access');
+const offPoll = await poll();
+pass(r.success && onPoll.cmds.length === 1 && offPoll.cmds.length === 0 && offPoll.now > 0, 'Isključivanje bez lozinke; računalo tada ne dobiva ni naredbe koje već čekaju');
+kv.set('pc_access', { v: String(Date.now() - 1000) });
+pass(!(await jj('POST', '/jarvis/pc/cmd', { pc: 'Spava', type: 'status' })).success, 'Nakon isteka vremena samo se isključi');
 server.close();

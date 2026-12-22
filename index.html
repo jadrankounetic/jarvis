@@ -1354,6 +1354,10 @@
     </div>
 
     <h3>Računala (Jarvis PC)</h3>
+    <div class="field-hint" id="pcAccessState"></div>
+    <div class="btn-row" style="margin-top:6px;">
+      <button class="btn btn-secondary" type="button" id="pcAccessBtn">Uključi na 1 sat</button>
+    </div>
     <div id="pcList"></div>
     <div class="field">
       <label>Dodaj računalo</label>
@@ -1609,7 +1613,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.17';
+  const JARVIS_VERSION = '15.18';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -9456,6 +9460,45 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   function loadPcs() { try { return JSON.parse(localStorage.getItem(PCS) || '[]'); } catch { return []; } }
   function savePcs(l) { try { localStorage.setItem(PCS, JSON.stringify(l)); } catch {} }
   function pcReady() { const i = serverInfo(); return !!(i && i.version >= 4 && i.kv && proxyBase() && loadPcs().length); }
+  // ---- control of the computers: off until the owner switches it on (proxy v15 enforces it) ----
+  const PC_OFF_TEXT = 'Upravljanje računalima je isključeno. Ako ti treba, reci "uključi upravljanje računalima" i upiši jaku lozinku.';
+  function pcLocked(i) { return !!(i && i.version >= 15 && !(i.pcUntil > Date.now())); }
+  async function pcGate() { // cached "off" is checked once more: another device may have switched it on
+    if (!pcLocked(serverInfo())) return;
+    let i = null; try { i = await refreshServerInfo(); } catch {}
+    if (pcLocked(i || serverInfo())) throw new Error(PC_OFF_TEXT);
+  }
+  const pcClock = ms => new Date(ms).toLocaleTimeString('hr-HR', { hour: '2-digit', minute: '2-digit' });
+  function matchPcAccessIntent(t) { // "uključi upravljanje računalima (na 2 sata)", "isključi upravljanje računalima"
+    const m = /^(ukljuci|omoguci|otkljucaj|iskljuci|onemoguci|blokiraj)\s+(?:mi\s+)?(?:upravljanj\w*|pristup\w*|kontrol\w*|opcij\w*)\s+(?:za\s+|nad\s+|na\s+)?racunal\w*(?:\s+(?:na\s+)?(\d+|jedan|dva|tri|pola)?\s*(sat\w*|h|min\w*))?$/.exec(normText(t).replace(/[.!?]+$/, '').trim());
+    if (!m) return null;
+    if (!/^(ukljuci|omoguci|otkljucaj)$/.test(m[1])) return { on: false };
+    const n = m[2] === 'pola' ? 0.5 : { jedan: 1, dva: 2, tri: 3 }[m[2]] || Number(m[2]) || 1;
+    return { on: true, minutes: !m[3] ? 60 : /^min/.test(m[3]) ? n : Math.round(n * 60) };
+  }
+  async function pcAccess(it) { // → the sentence for the user; the password goes to the proxy, which decides
+    const info = await refreshServerInfo();
+    if (info.version < 15) throw new Error('za isključivanje računala na Cloudflare treba zalijepiti posrednik v15.');
+    if (!it.on) { await jarvisApi('DELETE', '/jarvis/pc/access'); await refreshServerInfo(); renderPcAccess(); return 'Upravljanje računalima je isključeno.'; }
+    if (!info.admin) throw new Error('na Cloudflareu prvo postavi jaku lozinku (tajna JARVIS_PASSWORD).');
+    if (!(it.minutes >= 1 && it.minutes <= 720)) throw new Error('računala se mogu uključiti na 1 minutu do 12 sati.');
+    const auth = await requireStrongPassword('Uključiti upravljanje računalima? Isključit će se samo.');
+    if (!auth) return 'U redu, računala ostaju isključena.';
+    const r = await jarvisApi('POST', '/jarvis/pc/access', { minutes: it.minutes }, auth.pw);
+    try { localStorage.setItem(SERVER_INFO, JSON.stringify({ ...serverInfo(), pcUntil: r.until })); } catch {}
+    renderPcAccess();
+    return `Upravljanje računalima je uključeno do ${pcClock(r.until)}, zatim se samo isključuje.`;
+  }
+  async function voicePcAccess(userText, it, lang) {
+    let msg; try { msg = await pcAccess(it); } catch (e) { msg = 'Nije uspjelo: ' + e.message; }
+    await localReply(userText, msg, lang);
+  }
+  function renderPcAccess() {
+    const el = $('pcAccessState'), b = $('pcAccessBtn'); if (!el || !b) return;
+    const i = serverInfo(), known = !!(i && i.version >= 15), off = pcLocked(i);
+    el.textContent = !known ? 'Isključivanje računala radi s posrednikom v15.' : off ? 'Upravljanje računalima je isključeno.' : `Upravljanje računalima je uključeno do ${pcClock(i.pcUntil)}.`;
+    b.textContent = known && !off ? 'Isključi računala' : 'Uključi na 1 sat'; b.disabled = !known;
+  }
   async function jarvisRaw(method, path, bytes, extra) { // binary request/response (files)
     const c = tuyaCfg(), base = proxyBase();
     if (!base || !c.secret) throw new Error('Posrednik nije podešen (Settings → Pametna kuća).');
@@ -9475,6 +9518,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   const pcLabel = pc => `Računalo ${pc.name}`;
   // Send a command and wait for the answer (the PC asks every 2–6 s).
   async function pcCmd(pc, type, args, timeoutMs) {
+    await pcGate();
     const { id } = await jarvisApi('POST', '/jarvis/pc/cmd', { pc: pc.name, type, args: args || {} });
     const end = Date.now() + (timeoutMs || 25000);
     while (Date.now() < end) {
@@ -9527,6 +9571,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   }
   // ---- files PC → phone ----
   async function pcFetchFile(fileId) {
+    await pcGate();
     const r = await jarvisRaw('GET', '/jarvis/pc/file?id=' + encodeURIComponent(fileId));
     if (!r.ok) { let m = `HTTP ${r.status}`; try { m = (await r.json()).msg || m; } catch {} throw new Error(m); }
     const blob = await r.blob();
@@ -9582,6 +9627,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   }
   // ---- files phone → PC ----
   async function pcSendBlob(pc, file, open, waitMs) {
+    await pcGate();
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (bytes.byteLength > 20 * 1048576) throw new Error('Datoteka je veća od 20 MB.');
     const r = await jarvisRaw('POST', `/jarvis/pc/upload?pc=${encodeURIComponent(pc.name)}${open ? '&open=1' : ''}`, bytes,
@@ -9781,6 +9827,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     const pc = it.pc;
     if (!(serverInfo() && serverInfo().version >= 4)) { try { await refreshServerInfo(); } catch {} }
     if (!(serverInfo() && serverInfo().version >= 4)) { await localReply(userText, 'Za računala treba posrednik v4 na Cloudflareu — zalijepi noviji kod posrednika.', lang); return; }
+    if (it.a !== 'remote') { try { await pcGate(); } catch (e) { await localReply(userText, e.message, lang); return; } }
     if (it.a === 'send') {
       const fresh = tapIsFresh(); // checked first: the gallery may only open right after a tap
       addMessage('user', userText);
@@ -9869,6 +9916,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
   }
   async function toolPc(input) {
     if (!pcReady()) { try { await refreshServerInfo(); } catch {} if (!pcReady()) return 'No PC is connected (Settings → Računala; needs proxy v4 and the Jarvis PC program on the computer).'; }
+    try { await pcGate(); } catch { return 'NOT done: control of the computers is switched off. Only the user can switch it on, by saying "uključi upravljanje računalima" and typing the strong password. Say that in one short sentence.'; }
     const pc = pcPick(normText(input.pc || ''));
     const a = input.action;
     const map = { shutdown: ['power', 'shutdown'], restart: ['power', 'restart'], cancel_shutdown: ['power', 'cancel'], sleep: ['power', 'sleep'], lock: ['power', 'lock'],
@@ -10194,6 +10242,8 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     // for a device named in it — straight to the model, which proposes the task.
     if (!pendingConfirm && /^(neka|daj da|reci|zadaj)\s+(ai\s+)?agent\w*\s+\S+|^(ai\s+)?agent\w*\s*[:,]\s*\S+|^(novi|dodaj|napravi)\s+(zadatak\s+za\s+)?agent\w*\s*:?\s+\S+|\bagent\w*\b.*\b(do|u)\s+(sutra\s+)?(u\s+)?\d{1,2}([:.]\d{2})?\b|\b(do|u)\s+\d{1,2}([:.]\d{2})?\s*(h|sati)?\s+.*\bagent\w*/i.test(normText(t))) { handleUserMessage(t, lang); return; }
     if (matchCodeSizeIntent(t)) { voiceCodeSize(t, lang); return; }
+    const pcAcc = matchPcAccessIntent(t);
+    if (pcAcc) { voicePcAccess(t, pcAcc, lang); return; }
     const codeAdmin = matchCodeAdminIntent(t);
     if (codeAdmin) { if (!customStep) voiceCodeAdmin(t, codeAdmin, lang); return; }
     // Custom commands: teaching, listing/deleting, and running one by its exact phrase.
@@ -11941,7 +11991,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     $('rezijeAuthInput').value = state.rezijeAuth;
     $('rezijeAppUrlInput').value = state.rezijeAppUrl;
     $('rezijeTitleInput').value = state.rezijeTitle;
-    renderPcSettings(); $('pcStatus').textContent = '';
+    renderPcSettings(); renderPcAccess(); $('pcStatus').textContent = '';
     { const c = tuyaCfg(); $('tuyaIdInput').value = c.id; $('tuyaSecretInput').value = c.secret; $('tuyaRegionSelect').value = c.region; $('tuyaProxyInput').value = c.proxy; $('tuyaStatus').textContent = ''; }
     $('rezijeStatus').textContent = '';
     $('morningBriefingToggle').checked = state.morningBriefingEnabled;
@@ -12410,6 +12460,10 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     return tuyaConfigured();
   }
   $('addPcBtn').addEventListener('click', addPc);
+  $('pcAccessBtn').addEventListener('click', async () => {
+    try { $('pcAccessState').textContent = await pcAccess(pcLocked(serverInfo()) ? { on: true, minutes: 60 } : { on: false }); }
+    catch (e) { $('pcAccessState').textContent = '✕ ' + e.message; }
+  });
   $('clearQuizBtn').addEventListener('click', () => clearQuizData(currentLang(), null));
   $('tuyaTestBtn').addEventListener('click', async () => {
     saveTuyaInputs();
@@ -12437,6 +12491,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
           } else extra += ' · klima: nema hOn tajni';
           extra += info.code ? ' · izmjena koda ✓' : (info.version >= 6 ? ' · izmjena koda: nema GitHub tajni' : '');
           extra += info.version < 13 ? '' : info.ai ? ` · AI agent ✓${info.aiWeb ? ' (s webom)' : ' (bez weba — nema TAVILY_API_KEY)'}` : ' · AI agent ✕ nema tajne ANTHROPIC_API_KEY';
+          extra += info.version < 15 ? '' : info.pcUntil > Date.now() ? ` · računala uključena do ${pcClock(info.pcUntil)}` : ' · računala isključena';
           extra += info.version < 12 ? ' · jaka lozinka: treba posrednik v12' : info.admin ? (info.adminShort ? ' · jaka lozinka ⚠ kraća od 10 znakova' : ' · jaka lozinka ✓') : ' · jaka lozinka ✕ nije postavljena (tajna JARVIS_PASSWORD)';
         } catch (e) { extra = ' · ' + e.message; }
         st.textContent += extra;
