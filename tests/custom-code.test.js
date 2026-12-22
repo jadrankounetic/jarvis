@@ -97,9 +97,11 @@ const password = async (pw = '1234') => { await waitFor(() => $('pwModal').datas
   w.localStorage.setItem('jarvis_proxy_info', JSON.stringify({ version: 6, kv: true, tuya: true, code: true }));
   await type('promijeni svoj kod: dodaj šalu dana u jutarnji pozdrav');
   pass(cardOf('NOVA IZMJENA KODA') && lastA().includes('Da pokrenem izmjenu koda?') && !proxyLog.some(x => x.path.startsWith('/jarvis/code')), 'Zahtjev: kartica i pitanje; ništa se ne pokreće prije "da"');
-  await type('da', 400);
+  await type('da', 300);
+  pass($('pwModal').dataset.open === 'true' && !proxyLog.some(x => x.path === '/jarvis/code/request'), '"da" najprije traži lozinku; zahtjev još nije poslan');
+  await password(); await sleep(300);
   const req = proxyLog.find(x => x.path === '/jarvis/code/request');
-  pass(req && req.signed && req.method === 'POST' && req.body.text === 'dodaj šalu dana u jutarnji pozdrav', '"da" šalje potpisan zahtjev posredniku s točnim tekstom');
+  pass(req && req.signed && req.method === 'POST' && req.body.text === 'dodaj šalu dana u jutarnji pozdrav', 'Nakon lozinke šalje potpisan zahtjev posredniku s točnim tekstom');
   pass(cardOf('IZMJENA KODA') && cardOf('IZMJENA KODA').textContent.includes('čeka GitHub') && lastA().includes('Pokrenuo sam izmjenu'), 'Kartica stanja: čeka GitHub');
   pass(aiCalls === 0, 'Izmjena koda nikad ne prolazi kroz AI model u Jarvisu');
 
@@ -139,7 +141,7 @@ const password = async (pw = '1234') => { await waitFor(() => $('pwModal').datas
   pass($('codeJobsList').textContent.includes('dodaj šalu dana') && $('codeJobsList').textContent.includes('vraćena'), 'Settings → Izmjena koda prikazuje povijest');
   pass($('codeStatus').textContent.includes('spreman'), 'Settings prikazuje je li posrednik spreman');
   pass(d.querySelector('a[href="rollback.html"]'), 'Poveznica na rollback.html (radi i kad se Jarvis ne otvara)');
-  pass($('versionLabel').textContent === 'Verzija 15.19', 'Verzija 15.19');
+  pass($('versionLabel').textContent === 'Verzija 15.20', 'Verzija 15.20');
 
   const rb = fs.readFileSync(path.join(__dirname, '..', 'rollback.html'), 'utf8');
   pass(rb.includes("'/jarvis/code/list'") && rb.includes("'/jarvis/code/rollback'") && rb.includes('jarvis_tuya_secret') && !/index\.html|<script src/.test(rb), 'rollback.html je samostalna (ne učitava Jarvisa)');

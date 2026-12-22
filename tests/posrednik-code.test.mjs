@@ -52,7 +52,7 @@ async function jreq(method, path, body, secret = 'tsecret') {
   return { status: r.status, j: await r.json() };
 }
 let x = await jreq('GET', '/jarvis/ping');
-pass(x.j.result.version === 16 && x.j.result.code === true, 'Ping: v16, izmjena koda postavljena');
+pass(x.j.result.version === 17 && x.j.result.code === true, 'Ping: v17, izmjena koda postavljena');
 x = await jreq('POST', '/jarvis/code/request', { text: 'dodaj sat' }, 'krivo');
 pass(x.status === 401 && !dispatched, 'Bez Jarvisovog potpisa nema izmjene koda');
 x = await jreq('POST', '/jarvis/code/request', { text: 'dodaj sat na ekran' });
@@ -118,6 +118,10 @@ let a = await areq('GET', '/jarvis/ping');
 pass(a.result.admin === true && a.result.adminShort === false, 'Ping javlja da je jaka lozinka postavljena');
 a = await areq('POST', '/jarvis/code/approve', { id: 'x1' });
 pass(!a.success && /treba jaka lozinka/.test(a.msg) && !kv3.has('auth_fail'), 'Odobrenje bez jake lozinke: odbijeno (i ne broji se kao pokušaj)');
+a = await areq('POST', '/jarvis/code/request', { text: 'zahtjev bez lozinke' });
+const badReq = await areq('POST', '/jarvis/code/request', { text: 'zahtjev s krivom' }, 'kriva');
+pass(!a.success && /treba jaka lozinka/.test(a.msg) && !badReq.success && !(dispatched && /zahtjev (bez|s)/.test(dispatched.inputs.zahtjev)), 'Zahtjev za izmjenu koda bez jake lozinke ili s krivom ne stiže do GitHuba');
+kv3.delete('auth_fail');
 a = await areq('POST', '/jarvis/pc/pair', { name: 'Radno' });
 pass(!a.success && /jaka lozinka/.test(a.msg) && !kv3.has('pc:Radno'), 'Dodavanje računala bez jake lozinke: odbijeno');
 a = await areq('DELETE', '/jarvis/pc?name=Radno');

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-VHw4Pj9sVX+PYCFdwKGSIF20ikTL5accfK5I52Zurws=' https://accounts.google.com/gsi/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https: data: blob:; frame-src https://maps.google.com https://www.google.com https://accounts.google.com; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-s63iBvmC+kexrvv5nfwh++IqnG8OCOWWjNrF7itZGfM=' https://accounts.google.com/gsi/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https: data: blob:; frame-src https://maps.google.com https://www.google.com https://accounts.google.com; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#000308">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1615,7 +1615,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.19';
+  const JARVIS_VERSION = '15.20';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -5502,8 +5502,10 @@ Rules:
     utilCard(null, 'NOVA IZMJENA KODA', utilRow('Zahtjev', req.text)
       + utilRow('Kako', 'GitHub napravi izmjenu i pokrene sve testove. Ništa se ne objavljuje dok ti ne odobriš lozinkom.'), [], '🛠');
     setPendingConfirm(async (lg, tx) => {
+      const auth = await requireStrongPassword('Pokrenuti izmjenu koda?');
+      if (!auth) { localReply(tx, 'U redu, kod ostaje kakav je.', lg); return; }
       try {
-        const j = await jarvisApi('POST', '/jarvis/code/request', { text: req.text });
+        const j = await jarvisApi('POST', '/jarvis/code/request', { text: req.text }, auth.pw);
         codeSaveJob(j); renderCodeCard(j); codeWatch(j.id);
         localReply(tx, 'Pokrenuo sam izmjenu. GitHub treba nekoliko minuta; javit ću kad bude spremna za odobrenje.', lg);
       } catch (e) { localReply(tx, 'Izmjenu nisam uspio pokrenuti: ' + e.message, lg); }

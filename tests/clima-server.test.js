@@ -228,7 +228,7 @@ const lastHon = () => honCalls[honCalls.length - 1];
 
   console.log('--- 5. Postavke i stari posrednik ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 15.19', 'Verzija 15.19');
+  pass($('versionLabel').textContent === 'Verzija 15.20', 'Verzija 15.20');
   click($('tuyaTestBtn')); await waitFor(() => /klima/.test($('tuyaStatus').textContent), 'test');
   pass($('tuyaStatus').textContent.includes('Posrednik v5: raspored ✓ (Cron radi, zadnja oznaka prije 4 min)') && $('tuyaStatus').textContent.includes('klima ✓ Klima dnevni'), 'Test veze: posrednik v5, raspored ✓ (Cron prije 4 min), klima ✓');
   srvVersion = 2;

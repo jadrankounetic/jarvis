@@ -1,13 +1,13 @@
 # J.A.R.V.I.S. — povijest razvoja po verzijama
 
-Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.19**.
+Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.20**.
 
 ## Ukratko: što je Jarvis
 
 - Glasovni asistent na hrvatskom, sve u jednoj datoteci `index.html` (HTML + CSS + JavaScript, bez build koraka), objavljen na GitHub Pages; radi u pregledniku na mobitelu kao PWA.
 - Veličina (14. 12. 2026.): oko 13.800 linija koda — `index.html` ~12.000, posrednik (`proxy/jarvis-posrednik.js`) ~865, Jarvis PC (`pc/jarvis-pc.js`) ~715, plus `shop.html`, `rollback.html`, `sw.js`. Testova ~5.450 linija, 1071 provjera (jsdom, `node tests/run-all.js`).
 - AI modeli: Claude (zadano Opus 5.5 od v15.7), Gemini, OpenAI (Responses API), OpenRouter; ključevi i izbor modela su po uređaju.
-- Posrednik je Cloudflare Worker (verzija 16): Tuya proxy, raspored (KV + Cron svake minute), Haier hOn klima, računala (Jarvis PC), zajednički popis za kupovinu, izmjena koda preko GitHuba, pravila po vanjskoj temperaturi (Open-Meteo), Web Push obavijesti.
+- Posrednik je Cloudflare Worker (verzija 17): Tuya proxy, raspored (KV + Cron svake minute), Haier hOn klima, računala (Jarvis PC), zajednički popis za kupovinu, izmjena koda preko GitHuba, pravila po vanjskoj temperaturi (Open-Meteo), Web Push obavijesti.
 - Oblak: vlastita Firebase baza s prijavom (podaci po korisniku, sinkronizacija uređaja).
 
 ## Pravila za razvoj (iz `.github/jarvis-upute.md`)
@@ -94,6 +94,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.17** (21. 12.) — agent s rokom trajanja (posrednik v14): "neka agent do 19:30 …", "u 19:30 obriši agenta", "agent neka radi do sutra u 8". Nakon roka posrednik sam obriše zadatak, zapiše to u dnevnik agenta i pošalje obavijest. Rok postojećem zadatku traži "potvrdi" i može se samo skratiti; dulji rok znači novi zadatak (jaka lozinka). Alat `background_agent`: polje `until`, radnja `set_until`; putanja `POST /jarvis/ai/until`. Povod: Jarvis je na "u 19:30 obriši agenta" ponudio samo podsjetnik.
 - **15.18** (22. 12.) — upravljanje računalima je zadano isključeno (posrednik v15): kod ostaje, ali posrednik ne prima i ne predaje naredbe ni datoteke dok korisnik ne kaže "uključi upravljanje računalima (na 2 sata)" i upiše jaku lozinku. Zadano 1 sat, najviše 12 sati, zatim se samo isključi; "isključi upravljanje računalima" ne traži lozinku. Gumb i stanje u postavkama (Računala), stanje u Test veze, obavijest pri uključivanju. Putanja `/jarvis/pc/access`, KV `pc_access`. Trajno rješenje (zaseban ključ po uređaju) odgođeno. Test `tests/pc-access.test.js`.
 - **15.19** (22. 12.) — sigurnosni popravci (posrednik v16). Mapa `backups/` obrisana (sve verzije su u povijesti GitHuba). Tuđi sadržaj: i kalendar, dokumenti, fotografije i rezultati agenta; uređaji i pamćenje čekaju "potvrdi" dok je takav sadržaj u razgovoru, a sitne radnje (zadaci, događaji, podsjetnici, popis, datumi, ideje, postavke) samo u istom odgovoru; više radnji čeka na jednoj kartici. Oznake zapisa (`data-id`) zaštićene. CSP na sve tri stranice: preglednik izvršava samo skriptu čiji je otisak upisan — nakon svake izmjene skripte `node tools/csp.js` (test `tests/csp.test.js`). Obavijesti: novi uređaj i uklanjanje traže jaku lozinku, popis uređaja u postavkama. Raspored: provjera zapisa, oštećen zapis se ukloni i javi. GitHub obrazac: dva odvojena posla (Claude bez prava pisanja; objava bez pokretanja koda), točne verzije alata.
+- **15.20** (22. 12.) — i zahtjev za izmjenu koda ("promijeni svoj kod") traži jaku lozinku, koju provjerava posrednik (v17); prije je lozinku tražilo samo odobrenje.
 
 ## Kako se klima upravlja (sažetak)
 
