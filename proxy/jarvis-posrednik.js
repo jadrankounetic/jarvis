@@ -13,7 +13,7 @@
 const ALLOWED_ORIGINS = ['https://<korisnik>.github.io'];
 const TUYA_HOST = /^https:\/\/openapi(-[a-z]+)?\.tuya(eu|us|cn|in)\.com$/;
 const PASS = ['client_id', 'sign', 't', 'sign_method', 'access_token', 'nonce', 'content-type'];
-const VERSION = 15; // 15: računala su isključena dok ih vlasnik ne uključi jakom lozinkom, na ograničeno vrijeme; 14: agent s rokom trajanja ("radi do 19:30") — posrednik ga nakon roka sam obriše i javi; 13: AI agent u pozadini (tajna ANTHROPIC_API_KEY; za web još TAVILY_API_KEY) — zadaci po rasporedu, najviše 20 provjera dnevno; 12: jaka lozinka (tajna JARVIS_PASSWORD) za odobrenje i vraćanje koda te dodavanje i uklanjanje računala, s blokadom nakon 5 pogrešnih pokušaja; 11: pravila čitaju vanjsku temperaturu s klime (prognoza samo ako klima ne javlja); 10: vanjska temperatura s klime (hOn tempOutdoor); 9: pravila preko noći (npr. 22:00–07:00); 8: 8: pravila po vanjskoj temperaturi, obavijesti na mobitel (Web Push), tjedni izvještaj; 7: 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
+const VERSION = 16; // 16: novi uređaj za obavijesti traži jaku lozinku, popis uređaja; jedan neispravan zapis više ne zaustavlja raspored; 15: računala su isključena dok ih vlasnik ne uključi jakom lozinkom, na ograničeno vrijeme; 14: agent s rokom trajanja ("radi do 19:30") — posrednik ga nakon roka sam obriše i javi; 13: AI agent u pozadini (tajna ANTHROPIC_API_KEY; za web još TAVILY_API_KEY) — zadaci po rasporedu, najviše 20 provjera dnevno; 12: jaka lozinka (tajna JARVIS_PASSWORD) za odobrenje i vraćanje koda te dodavanje i uklanjanje računala, s blokadom nakon 5 pogrešnih pokušaja; 11: pravila čitaju vanjsku temperaturu s klime (prognoza samo ako klima ne javlja); 10: vanjska temperatura s klime (hOn tempOutdoor); 9: pravila preko noći (npr. 22:00–07:00); 8: 8: pravila po vanjskoj temperaturi, obavijesti na mobitel (Web Push), tjedni izvještaj; 7: 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
 const MAX_FILE = 20 * 1024 * 1024; // KV value limit is 25 MiB
 
 // hOn (kao službena aplikacija; prema otvorenom projektu pyhOn)
@@ -64,7 +64,9 @@ export default {
         const text = new TextDecoder().decode(raw);
         // Sensitive actions also need the strong password — a secret that lives only here, never in the browser.
         if (ADMIN_PATHS.some(([m, path]) => m === request.method && path === url.pathname)) await adminCheck(env, request.headers.get('x-jarvis-pw'));
-        return json(await jarvisRoute(request.method, url, text ? JSON.parse(text) : null, env, request.headers.get('Origin') || ''), 200, cors);
+        const parsed = text ? JSON.parse(text) : null;
+        if (await pushNeedsPw(request.method, url, parsed, env)) await adminCheck(env, request.headers.get('x-jarvis-pw'));
+        return json(await jarvisRoute(request.method, url, parsed, env, request.headers.get('Origin') || ''), 200, cors);
       } catch (e) {
         return json({ success: false, msg: String(e && e.message || e) }, 200, cors);
       }
@@ -128,14 +130,13 @@ async function jarvisRoute(method, url, body, env, reqOrigin) {
     const list = await kvGet(env, 'timers', []);
     if (method === 'GET') return { success: true, result: { timers: list, log: await kvGet(env, 'log', []) } };
     if (method === 'POST') {
-      const t = body || {};
-      if (!t.id || !t.kind || !(t.at || (t.repeat && t.time && t.loops))) throw new Error('neispravan timer');
-      await env.JARVIS_KV.put('timers', JSON.stringify([...list.filter(x => x.id !== t.id), { ...t, created: Date.now() }]));
+      const t = timerClean(body);
+      await env.JARVIS_KV.put('timers', JSON.stringify([...list.filter(x => x && x.id !== t.id), { ...t, created: Date.now() }].slice(-100)));
       return { success: true, result: true };
     }
     if (method === 'DELETE') {
       const ids = (url.searchParams.get('id') || '').split(',');
-      await env.JARVIS_KV.put('timers', JSON.stringify(list.filter(x => !ids.includes(x.id))));
+      await env.JARVIS_KV.put('timers', JSON.stringify(list.filter(x => x && !ids.includes(x.id))));
       return { success: true, result: true };
     }
   }
@@ -171,7 +172,27 @@ async function kvGet(env, key, def) {
 }
 
 // ---------- Schedule ----------
+// Only well-formed entries get into the schedule: { id, label, desc, tz, at | repeat+time+loops, kind: 'tuya'|'hon', … }
+function timerClean(t) {
+  const bad = () => { throw new Error('neispravan timer'); };
+  if (!t || typeof t !== 'object' || !/^[\w-]{1,60}$/.test(String(t.id || ''))) bad();
+  const out = { id: String(t.id), kind: t.kind, label: String(t.label || '').slice(0, 80), desc: String(t.desc || '').slice(0, 120), tz: String(t.tz || 'Europe/Zagreb').slice(0, 40) };
+  if (t.repeat) {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(t.time || '')) || !/^[01]{7}$/.test(String(t.loops || ''))) bad();
+    Object.assign(out, { repeat: true, time: t.time, loops: t.loops });
+  } else { out.at = Number(t.at); if (!(out.at > 0 && isFinite(out.at))) bad(); }
+  if (t.kind === 'tuya') {
+    if (!TUYA_HOST.test(t.base || '') || !/^\w{1,64}$/.test(String(t.devId || '')) || !Array.isArray(t.commands) || !t.commands.length || t.commands.length > 20
+      || !t.commands.every(c => c && /^\w{1,40}$/.test(String(c.code || '')) && c.value !== undefined)) bad();
+    Object.assign(out, { base: t.base, devId: t.devId, commands: t.commands.map(c => ({ code: c.code, value: c.value })) });
+  } else if (t.kind === 'hon') {
+    if (!t.hon || typeof t.hon !== 'object') bad();
+    out.hon = t.hon;
+  } else bad();
+  return out;
+}
 function localParts(ms, tz) {
+  try { new Intl.DateTimeFormat('en-GB', { timeZone: tz || 'Europe/Zagreb' }); } catch { tz = 'Europe/Zagreb'; } // an unknown zone must not stop the schedule
   const f = new Intl.DateTimeFormat('en-GB', { timeZone: tz || 'Europe/Zagreb', weekday: 'short', hour: '2-digit', minute: '2-digit', year: 'numeric', month: '2-digit', day: '2-digit', hourCycle: 'h23' });
   const o = Object.fromEntries(f.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
   return { hm: `${o.hour}:${o.minute}`, day: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(o.weekday), date: `${o.year}${o.month}${o.day}` };
@@ -184,8 +205,13 @@ async function runDue(env, now) {
   const list = await kvGet(env, 'timers', []);
   const keep = [], log = [];
   let changed = false;
-  for (const t of list) {
+  for (const t of Array.isArray(list) ? list : []) {
     let due = false;
+    try { timerClean(t); } catch (e) { // an old or damaged entry: taken out and reported, the rest goes on
+      changed = true;
+      log.push({ t: now, id: String((t && t.id) || 'timer').slice(0, 60), label: String((t && t.label) || 'Raspored').slice(0, 80), ok: false, msg: 'neispravan zapis u rasporedu je uklonjen' });
+      continue;
+    }
     if (t.repeat) {
       const lp = localParts(now, t.tz);
       const stamp = lp.date + ' ' + lp.hm;
@@ -1054,22 +1080,38 @@ async function notifyAll(env, msg) {
   if (keep.length !== subs.length) await env.JARVIS_KV.put('push_subs', JSON.stringify(keep));
   return sent;
 }
+// Only the push services of real browsers; anything else is not a phone.
+const PUSH_HOST = /^https:\/\/([\w-]+\.)*(googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com|push\.apple\.com)\//;
+const pushId = async endpoint => (await sha256('push\n' + endpoint)).slice(0, 16);
+// A device already on the list may renew its subscription; adding a new one, or removing somebody else's, needs the strong password.
+async function pushNeedsPw(method, url, body, env) {
+  if (url.pathname !== '/jarvis/push/subscribe') return false;
+  if (method === 'DELETE') return url.searchParams.has('id');
+  if (method !== 'POST') return false;
+  const ep = String((((body || {}).sub) || {}).endpoint || '');
+  return !(await kvGet(env, 'push_subs', [])).some(x => x.endpoint === ep);
+}
 async function pushRoute(method, url, body, env, origin) {
   needKv(env);
   const p = url.pathname;
+  if (p === '/jarvis/push/list' && method === 'GET') return { devices: await Promise.all((await kvGet(env, 'push_subs', [])).map(async x => ({ id: await pushId(x.endpoint), label: x.label || '', at: x.at || 0 }))) };
   if (p === '/jarvis/push/key') return { key: (await vapidKeys(env)).pub, subs: (await kvGet(env, 'push_subs', [])).length };
   if (p === '/jarvis/push/subscribe' && method === 'POST') {
     const s = (body || {}).sub || {};
-    if (!/^https:\/\//.test(s.endpoint || '') || !s.keys || !s.keys.p256dh || !s.keys.auth) throw new Error('neispravna pretplata');
+    if (!PUSH_HOST.test(s.endpoint || '') || !s.keys || !s.keys.p256dh || !s.keys.auth) throw new Error('neispravna pretplata');
     const subject = /^https:\/\/[\w.-]+$/.test(origin) ? origin : 'mailto:jarvis@example.com';
-    const list = (await kvGet(env, 'push_subs', [])).filter(x => x.endpoint !== s.endpoint);
+    const had = await kvGet(env, 'push_subs', []), list = had.filter(x => x.endpoint !== s.endpoint);
+    if (list.length === had.length && had.length) { // a new device: the ones already here are told about it
+      try { await notifyAll(env, { title: '🔔 Novi uređaj za obavijesti', body: 'Dodan je još jedan uređaj koji prima Jarvisove obavijesti. Ako to nisi bio ti, ukloni ga u postavkama.', tag: 'push-new' }); } catch (e) { /* ignore */ }
+    }
     list.push({ endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth }, subject, label: String((body || {}).label || '').slice(0, 40), at: Date.now() });
     await env.JARVIS_KV.put('push_subs', JSON.stringify(list.slice(-5)));
     return { subs: Math.min(list.length, 5) };
   }
   if (p === '/jarvis/push/subscribe' && method === 'DELETE') {
-    const ep = url.searchParams.get('endpoint') || '';
-    const list = await kvGet(env, 'push_subs', []);
+    let ep = url.searchParams.get('endpoint') || '';
+    const list = await kvGet(env, 'push_subs', []), id = url.searchParams.get('id');
+    if (id) { ep = ''; for (const x of list) if (await pushId(x.endpoint) === id) ep = x.endpoint; if (!ep) throw new Error('nema tog uređaja'); }
     await env.JARVIS_KV.put('push_subs', JSON.stringify(list.filter(x => x.endpoint !== ep)));
     return { subs: list.filter(x => x.endpoint !== ep).length };
   }

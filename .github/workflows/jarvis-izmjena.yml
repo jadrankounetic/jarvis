@@ -15,19 +15,23 @@ on:
         description: Oznaka izmjene (mala slova i brojke)
         required: true
         type: string
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 concurrency:
   group: jarvis-izmjena
   cancel-in-progress: false
+# Dva odvojena posla. Prvi mijenja i pokreće kod, ali smije samo čitati repozitorij i nema GitHub token u mapi.
+# Drugi smije pisati, ali ne pokreće ništa iz izmjene: samo je provjeri i otvori pull request.
 jobs:
   izmjena:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
       - name: Provjera oznake
@@ -36,8 +40,8 @@ jobs:
         run: echo "$ID" | grep -Eq '^[a-z0-9]{4,20}$'
       - name: Alati
         run: |
-          (cd tests && npm install --no-save --no-package-lock --silent jsdom@24)
-          npm install -g --silent @anthropic-ai/claude-code
+          (cd tests && npm install --no-save --no-package-lock --silent jsdom@24.1.3)
+          npm install -g --silent @anthropic-ai/claude-code@2.1.355
       - name: Testovi prije izmjene
         run: node tests/run-all.js
       - name: Claude mijenja kod
@@ -79,26 +83,62 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_ENV, "NOVA_VERZIJA=" + nv + "\n");
             console.log(old + " → " + nv);
           '
+      - name: Otisak skripte (CSP)
+        run: |
+          git checkout -- tools
+          node tools/csp.js
       - name: Testovi nakon izmjene
         run: node tests/run-all.js
+      - name: Pripremi izmjenu
+        run: |
+          mkdir -p /tmp/izmjena
+          git add -A index.html tests
+          git diff --cached --binary > /tmp/izmjena/izmjena.patch
+          printf '%s' "$NOVA_VERZIJA" > /tmp/izmjena/verzija.txt
+          if [ -f .jarvis-izmjena.md ]; then head -c 3000 .jarvis-izmjena.md > /tmp/izmjena/sazetak.md; else echo "(Claude nije napisao sažetak.)" > /tmp/izmjena/sazetak.md; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: izmjena
+          path: /tmp/izmjena
+          retention-days: 3
+  prijedlog:
+    needs: izmjena
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: izmjena
+          path: /tmp/izmjena
       - name: Pull request za odobrenje
         env:
           GH_TOKEN: ${{ github.token }}
           ID: ${{ inputs.id }}
           ZAHTJEV: ${{ inputs.zahtjev }}
         run: |
+          echo "$ID" | grep -Eq '^[a-z0-9]{4,20}$'
+          NOVA_VERZIJA="$(head -c 20 /tmp/izmjena/verzija.txt)"
+          echo "$NOVA_VERZIJA" | grep -Eq '^[0-9]+(\.[0-9]+){1,3}$'
+          git apply --index /tmp/izmjena/izmjena.patch
+          CHANGED=$(git diff --cached --name-only)
+          if [ -z "$CHANGED" ]; then echo "Nema promjena."; exit 1; fi
+          BAD=$(echo "$CHANGED" | grep -Ev '^(index\.html|tests/[A-Za-z0-9_-]+\.test\.m?js)$' || true)
+          if [ -n "$BAD" ]; then echo "Nedopuštene datoteke: $BAD"; exit 1; fi
+          if git diff --cached --raw | awk '{print $2}' | grep -Ev '^(100644|000000)$'; then echo "Nedopuštena vrsta datoteke"; exit 1; fi
           {
             echo "**Zahtjev:** $ZAHTJEV"
             echo
             echo "**Verzija:** $NOVA_VERZIJA — svi testovi su prošli."
             echo
-            if [ -f .jarvis-izmjena.md ]; then head -c 3000 .jarvis-izmjena.md; else echo "(Claude nije napisao sažetak.)"; fi
+            head -c 3000 /tmp/izmjena/sazetak.md
           } > /tmp/opis.md
-          rm -f .jarvis-izmjena.md
           git config user.name "Jarvis izmjena"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "jarvis-izmjena-$ID"
-          git add -A index.html tests
           git commit -q -m "Jarvis $NOVA_VERZIJA: ${ZAHTJEV:0:60}"
           git push -q origin "jarvis-izmjena-$ID"
           gh pr create --base main --head "jarvis-izmjena-$ID" --title "Jarvis $NOVA_VERZIJA: ${ZAHTJEV:0:60}" --body-file /tmp/opis.md

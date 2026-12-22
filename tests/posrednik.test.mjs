@@ -69,7 +69,7 @@ pass(r.status === 403, 'Tuđa stranica: Forbidden');
 let x = await jreq('GET', '/jarvis/ping', null, 'krivo');
 pass(x.status === 401 && /Access Secret/.test(x.j.msg), 'Krivi potpis: 401 s jasnom porukom');
 x = await jreq('GET', '/jarvis/ping');
-pass(x.j.success && x.j.result.version === 15 && x.j.result.kv && x.j.result.tuya && x.j.result.hon && x.j.result.shop && x.cors === O, 'Ping: verzija 15, KV, Tuya i hOn tajne postoje');
+pass(x.j.success && x.j.result.version === 16 && x.j.result.kv && x.j.result.tuya && x.j.result.hon && x.j.result.shop && x.cors === O, 'Ping: verzija 16, KV, Tuya i hOn tajne postoje');
 // hOn devices
 x = await jreq('GET', '/jarvis/hon/devices');
 const ac = x.j.result && x.j.result.find(d => d.type === 'AC');
@@ -166,3 +166,10 @@ const t = String(Date.now()); const sign = createHmac('sha256', 'tsecret').updat
 r = await w.fetch(new Request(P + '/jarvis/hon/devices', { headers: { Origin: O, 'x-jarvis-t': t, 'x-jarvis-sign': sign } }), env2);
 const jj = await r.json();
 pass(jj.result[0].error && /HON_EMAIL i HON_PASSWORD/.test(jj.result[0].error), 'Kriva hOn lozinka: jasna poruka uz klimu');
+
+// --- v16: neispravan zapis ne zaustavlja raspored ---
+for (const [t, why] of [[{ id: 'x1', kind: 'tuya', at: 1, repeat: true }, 'ponavljanje bez vremena'], [{ id: 'x2', kind: 'tuya', base: 'https://evil.example', devId: 'd', commands: [{ code: 'a', value: 1 }], at: Date.now() + 1e6 }, 'tuđa adresa'],
+  [{ id: 'x3', kind: 'tuya', base: 'https://openapi.tuyaeu.com', devId: '../../x', commands: [{ code: 'a', value: 1 }], at: Date.now() + 1e6 }, 'oznaka uređaja s putanjom'], [{ id: '<b>', kind: 'hon', hon: {}, at: 5 }, 'neispravna oznaka']]) {
+  x = await jreq('POST', '/jarvis/timers', t);
+  pass(!x.j.success && /neispravan timer/.test(x.j.msg), 'Raspored odbija: ' + why);
+}

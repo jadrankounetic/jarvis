@@ -113,6 +113,14 @@ const cards = title => [...d.querySelectorAll('.card-util')].filter(c => c.query
   G.gmailOff = true;
   await say('pročitaj poštu');
   pass(/Gmail API nije uključen u Google Cloud projektu/.test(last()), 'Jasna poruka kad Gmail API nije uključen');
+  console.log('--- Kalendar i pošta kao tuđi sadržaj ---');
+  const mem = () => JSON.parse(w.localStorage.getItem('jarvis_memories') || '[]').length, m0 = mem();
+  w.localStorage.setItem('jarvis_probe', '1');
+  queue.push(tool('get_calendar_events', { time_min_iso: '2026-12-22T00:00:00Z', time_max_iso: '2026-12-23T00:00:00Z' }), tool('remember_fact', { fact: 'iz pozivnice' }), text('Reci potvrdi.'));
+  await say('razmisli što imam sutra');
+  pass(/UNTRUSTED CALENDAR CONTENT/.test(JSON.stringify(A[A.length - 1].messages)) && mem() === m0 && cards('POTVRDA').length === 1, 'Nakon čitanja kalendara radnja čeka "potvrdi"');
+  await say('odustani');
+  pass(A.every(b => !JSON.stringify(b.messages || []).includes('_foreign')), 'Unutarnja oznaka ne odlazi AI servisu');
   w.close();
   process.exit(0);
 })().catch(e => { console.log('TEST ERROR: ' + e.stack); process.exit(1); });

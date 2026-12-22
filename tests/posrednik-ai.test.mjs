@@ -40,7 +40,7 @@ async function jreq(method, path, body, e = env, pw) {
 const bojler = { kind: 'tuya', base: BASE, devId: 'bojler123', codes: ['switch_1'], label: 'Bojler', control: true };
 
 let x = await jreq('GET', '/jarvis/ping');
-pass(x.result.version === 15 && x.result.ai === true && x.result.aiWeb === true, 'Ping: v15, AI agent i web postavljeni');
+pass(x.result.version === 16 && x.result.ai === true && x.result.aiWeb === true, 'Ping: v16, AI agent i web postavljeni');
 x = await jreq('POST', '/jarvis/ai/tasks', { id: 'a1', text: 'Provjeri bojler', every: 10 });
 pass(!x.success && /najčešće svakih 60 minuta/.test(x.msg), 'Provjera češća od jednom na sat se odbija');
 x = await jreq('POST', '/jarvis/ai/tasks', { id: 'a1', text: 'Provjeri cijenu', every: 60, web: true }, { ...env, TAVILY_API_KEY: '' });
@@ -116,3 +116,28 @@ await w.scheduled({}, env, { waitUntil: p => ctx.p = p }); await ctx.p;
 tasks = JSON.parse(kv.get('ai_tasks'));
 pass(tasks.length === 1 && tasks[0].id === 'a1' && claude.length === before, 'Nakon roka posrednik sam obriše zadatak i više ga ne provjerava');
 pass(JSON.parse(kv.get('ai_log'))[0].id === 'a4' && /rok je istekao/.test(JSON.parse(kv.get('ai_log'))[0].msg), 'Brisanje po roku je zapisano u dnevnik agenta');
+
+// v16: oštećen zapis koji je već u bazi se ukloni, a podsjetnici i agent rade dalje
+kv.set('timers', JSON.stringify([{ id: 'los', kind: 'tuya', at: 1, repeat: true, label: 'Loš' }, null, { id: 'dobar', kind: 'tuya', base: BASE, devId: 'bojler123', commands: [{ code: 'switch_1', value: false }], at: Date.now() - 1000, tz: 'Izmisljena/Zona', label: 'Dobar' }]));
+kv.set('push_queue', JSON.stringify([{ id: 'r', at: Date.now() - 1000, title: 't', body: 'b' }]));
+const cmds0 = tuyaCmds.length;
+await w.scheduled({}, env, { waitUntil: p => ctx.p = p }); await ctx.p;
+pass(JSON.parse(kv.get('timers')).length === 0 && tuyaCmds.length === cmds0 + 1 && JSON.parse(kv.get('push_queue')).length === 0, 'Loš zapis uklonjen; ispravan timer i podsjetnik su izvršeni');
+pass(JSON.parse(kv.get('log')).some(l => l.id === 'los' && /uklonjen/.test(l.msg)), 'Uklanjanje je zapisano i javlja se korisniku');
+
+// v16: novi uređaj za obavijesti
+const PW16 = 'Dugacka-Lozinka-2026', E16 = { ...env, JARVIS_PASSWORD: PW16 }, sub = n => ({ sub: { endpoint: 'https://fcm.googleapis.com/fcm/send/' + n, keys: { p256dh: 'BPk', auth: 'YQ' } }, label: 'mobitel' });
+kv.delete('push_subs');
+x = await jreq('POST', '/jarvis/push/subscribe', sub('a'), E16);
+pass(!x.success && /jaka lozinka/.test(x.msg) && !kv.has('push_subs'), 'Obavijesti: novi uređaj bez jake lozinke se odbija');
+x = await jreq('POST', '/jarvis/push/subscribe', { sub: { ...sub('a').sub, endpoint: 'https://evil.example/p' } }, E16, PW16);
+pass(!x.success && /neispravna pretplata/.test(x.msg), 'Adresa koja nije servis preglednika se odbija');
+x = await jreq('POST', '/jarvis/push/subscribe', sub('a'), E16, PW16);
+const again = await jreq('POST', '/jarvis/push/subscribe', sub('a'), E16);
+pass(x.success && again.success && again.result.subs === 1, 'S jakom lozinkom se dodaje; isti uređaj se poslije osvježava bez nje');
+x = await jreq('GET', '/jarvis/push/list', null, E16);
+pass(x.result.devices.length === 1 && x.result.devices[0].label === 'mobitel' && !JSON.stringify(x).includes('fcm'), 'Popis uređaja ne otkriva adresu pretplate');
+const did = x.result.devices[0].id;
+x = await jreq('DELETE', '/jarvis/push/subscribe?id=' + did, null, E16);
+const rm = await jreq('DELETE', '/jarvis/push/subscribe?id=' + did, null, E16, PW16);
+pass(!x.success && rm.success && JSON.parse(kv.get('push_subs')).length === 0, 'Uklanjanje uređaja s popisa traži jaku lozinku');

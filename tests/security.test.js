@@ -77,5 +77,34 @@ function makeJarvis(extraStorage) {
   pass(j.memories().length === 2 && j.memories().some(m => m.fact === 'voli čaj'), '"potvrdi" → radnja je izvršena');
   pass(/SECURITY — untrusted content/.test(j.A[0].system ? JSON.stringify(j.A[0].system) : ''), 'Upute modelu sadrže pravilo o nepouzdanom sadržaju');
   j.w.close();
+
+  console.log('--- 4. Oznake zapisa (podmetnut backup ili oblak) ---');
+  const bad = '"><img src=x onerror="window.__pwn=1">', L = x => JSON.stringify([x]);
+  const k = makeJarvis({ jarvis_contacts: L({ id: bad, name: 'Ana', phone: '+385911111111' }), jarvis_ideas: L({ id: bad, text: 'ideja', timestamp: 1 }), jarvis_memories: L({ id: bad, fact: 'x', timestamp: Date.now() }),
+    jarvis_protocols: L({ id: bad, name: 'p', prompt: 'x' }), jarvis_expenses: L({ id: bad, amount: 1, currency: '€', category: 'x', timestamp: Date.now() }), jarvis_reminders: L({ id: bad, message: 'x', fireAt: Date.now() + 9e6 }),
+    jarvis_warranties: L({ id: bad, product: 'x', purchaseDate: '2026-12-01', months: 24 }), jarvis_dates: L({ id: bad, name: 'x', type: 'rođendan' + bad, month: 12, day: 30, year: bad }) });
+  await sleep(300);
+  k.click(k.$('settingsBtn')); await sleep(80);
+  const ids = [...k.d.querySelectorAll('[data-id]')].filter(e => e.dataset.id === bad).length;
+  pass(ids >= 8 && !k.d.querySelector('[onerror]'), `Navodnici i oznake u "id" ostaju tekst na svim popisima (${ids})`);
+  const src = html.match(/data-id="\$\{[^}]*\}"/g) || [];
+  pass(src.length > 10 && src.every(x => /escapeHtml\(/.test(x)), 'Svaki data-id u kodu prolazi kroz escapeHtml');
+
+  console.log('--- 5. Tuđi sadržaj i sitne radnje ---');
+  const rem = () => JSON.parse(k.w.localStorage.getItem('jarvis_shopping') || '[]').length;
+  k.click(k.$('closeSettings')); await sleep(30);
+  k.queue.push(tool('shopping_list', { action: 'add', items: ['kruh'] }), text('Dodano.'));
+  await k.say('razmisli što mi treba za večeru i dodaj');
+  pass(rem() === 1, 'Bez tuđeg sadržaja popis radi odmah');
+  k.queue.push(tool('web_search', { query: 'recept' }), { content: [...tool('shopping_list', { action: 'add', items: ['a'] }).content, ...tool('save_idea', { text: 'ideja s weba' }).content], stop_reason: 'tool_use', usage: {} }, text('Reci potvrdi.'));
+  await k.say('nađi recept i dodaj sastojke');
+  const card = [...k.d.querySelectorAll('.card-util')].filter(c => /POTVRDA/.test(c.textContent));
+  pass(rem() === 1 && card.length === 1 && /Popis za kupovinu/.test(card[0].textContent) && /Ideja/.test(card[0].textContent), 'Radnje u istom odgovoru nakon weba čekaju, sve na jednoj kartici');
+  await k.say('potvrdi'); await sleep(100);
+  pass(rem() === 2 && JSON.parse(k.w.localStorage.getItem('jarvis_ideas')).length === 2, 'Jedno "potvrdi" izvrši sve');
+  k.queue.push(tool('shopping_list', { action: 'add', items: ['jaja'] }), text('Dodano.'));
+  await k.say('razmisli i dodaj još nešto');
+  pass(rem() === 3, 'U sljedećem pitanju sitne radnje opet rade bez potvrde');
+  k.w.close();
   process.exit(0);
 })().catch(e => { console.log('TEST ERROR: ' + e.stack); process.exit(1); });

@@ -16,7 +16,7 @@ let outTemp = 30; const pushes = [], tuyaCmds = [], meteo = []; let pushStatus =
 globalThis.fetch = async (url, init = {}) => {
   const u = new URL(String(url));
   if (u.host === 'api.open-meteo.com') { meteo.push(u.search); return new Response(JSON.stringify({ current: { temperature_2m: outTemp } })); }
-  if (u.host === 'push.example') { pushes.push({ url: String(url), headers: init.headers, body: new Uint8Array(init.body) }); return new Response('', { status: pushStatus }); }
+  if (u.host === 'fcm.googleapis.com') { pushes.push({ url: String(url), headers: init.headers, body: new Uint8Array(init.body) }); return new Response('', { status: pushStatus }); }
   if (u.host === 'openapi.tuyaeu.com') {
     if (u.pathname === '/v1.0/token') return new Response(JSON.stringify({ success: true, result: { access_token: 'tok' } }));
     tuyaCmds.push({ path: u.pathname, body: JSON.parse(init.body || 'null') }); return new Response(JSON.stringify({ success: true, result: true }));
@@ -34,7 +34,7 @@ const zg = (y, mo, d, h, mi) => { const guess = Date.UTC(y, mo - 1, d, h, mi); c
 async function cron(ms) { const real = Date.now; Date.now = () => ms; try { await new Promise((res, rej) => w.scheduled({}, env, { waitUntil: p => p.then(res, rej) })); } finally { Date.now = real; } }
 
 let x = await jreq('GET', '/jarvis/ping');
-pass(x.result.version === 15, 'Ping: verzija 15');
+pass(x.result.version === 16, 'Ping: verzija 16');
 // ---- rules ----
 const rule = { id: 'rule_a', op: '>', value: 28, loops: '0111110', from: '14:00', to: '20:00', lat: 45.81, lon: 15.98, tz: 'Europe/Zagreb',
   action: { kind: 'tuya', base: 'https://openapi.tuyaeu.com', devId: 'dev1', commands: [{ code: 'switch_1', value: true }], label: 'Ventilator', desc: 'upali' } };
@@ -85,7 +85,7 @@ pass(vapidPub.length === 65 && vapidPub[0] === 4, 'VAPID javni ključ (P-256, 65
 const ua = createECDH('prime256v1'); ua.generateKeys();
 const auth = randomBytes(16);
 const b64u = b => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-x = await jreq('POST', '/jarvis/push/subscribe', { sub: { endpoint: 'https://push.example/send/abc', keys: { p256dh: b64u(ua.getPublicKey()), auth: b64u(auth) } }, label: 'mobitel' });
+x = await jreq('POST', '/jarvis/push/subscribe', { sub: { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: b64u(ua.getPublicKey()), auth: b64u(auth) } }, label: 'mobitel' });
 pass(x.success && x.result.subs === 1, 'Pretplata spremljena');
 x = await jreq('POST', '/jarvis/push/test');
 pass(x.result.sent === 1 && pushes.length === 1, 'Probna obavijest poslana');
@@ -110,7 +110,7 @@ pass(p0.headers['Content-Encoding'] === 'aes128gcm' && p0.headers.TTL === '86400
   const claims = JSON.parse(Buffer.from(c, 'base64url').toString());
   const jwkPub = { kty: 'EC', crv: 'P-256', x: b64u(vapidPub.subarray(1, 33)), y: b64u(vapidPub.subarray(33)) };
   const ok = verify('sha256', Buffer.from(h + '.' + c), { key: createPublicKey({ key: jwkPub, format: 'jwk' }), dsaEncoding: 'ieee-p1363' }, Buffer.from(sg, 'base64url'));
-  pass(ok && claims.aud === 'https://push.example' && claims.sub === O && claims.exp > Date.now() / 1000 && m[2] === b64u(vapidPub), 'VAPID potpis ispravan (aud, sub, exp, k)');
+  pass(ok && claims.aud === 'https://fcm.googleapis.com' && claims.sub === O && claims.exp > Date.now() / 1000 && m[2] === b64u(vapidPub), 'VAPID potpis ispravan (aud, sub, exp, k)');
 }
 // queue: reminder at a time
 const t0 = Date.now();
@@ -133,7 +133,7 @@ pushStatus = 410;
 x = await jreq('POST', '/jarvis/push/test');
 pass(x.result.sent === 0 && JSON.parse(kv.get('push_subs')).length === 0, 'Ugašena pretplata (410) se briše');
 pushStatus = 201;
-await jreq('POST', '/jarvis/push/subscribe', { sub: { endpoint: 'https://push.example/send/abc', keys: { p256dh: b64u(ua.getPublicKey()), auth: b64u(auth) } } });
+await jreq('POST', '/jarvis/push/subscribe', { sub: { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: b64u(ua.getPublicKey()), auth: b64u(auth) } } });
 
 // ---- weekly report ----
 kv.set('pcs', JSON.stringify(['NUC', 'Win7'])); kv.set('seen:NUC', String(zg(2026, 12, 20, 17, 50))); kv.set('seen:Win7', String(zg(2026, 12, 13, 10, 0)));
