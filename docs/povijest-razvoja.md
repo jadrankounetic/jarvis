@@ -1,13 +1,13 @@
 # J.A.R.V.I.S. — povijest razvoja po verzijama
 
-Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.20**.
+Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.21**.
 
 ## Ukratko: što je Jarvis
 
 - Glasovni asistent na hrvatskom, sve u jednoj datoteci `index.html` (HTML + CSS + JavaScript, bez build koraka), objavljen na GitHub Pages; radi u pregledniku na mobitelu kao PWA.
 - Veličina (14. 12. 2026.): oko 13.800 linija koda — `index.html` ~12.000, posrednik (`proxy/jarvis-posrednik.js`) ~865, Jarvis PC (`pc/jarvis-pc.js`) ~715, plus `shop.html`, `rollback.html`, `sw.js`. Testova ~5.450 linija, 1071 provjera (jsdom, `node tests/run-all.js`).
 - AI modeli: Claude (zadano Opus 5.5 od v15.7), Gemini, OpenAI (Responses API), OpenRouter; ključevi i izbor modela su po uređaju.
-- Posrednik je Cloudflare Worker (verzija 17): Tuya proxy, raspored (KV + Cron svake minute), Haier hOn klima, računala (Jarvis PC), zajednički popis za kupovinu, izmjena koda preko GitHuba, pravila po vanjskoj temperaturi (Open-Meteo), Web Push obavijesti.
+- Posrednik je Cloudflare Worker (verzija 18): Tuya proxy, raspored (KV + Cron svake minute), Haier hOn klima, računala (Jarvis PC), zajednički popis za kupovinu, izmjena koda preko GitHuba, pravila po vanjskoj temperaturi (Open-Meteo), Web Push obavijesti.
 - Oblak: vlastita Firebase baza s prijavom (podaci po korisniku, sinkronizacija uređaja).
 
 ## Pravila za razvoj (iz `.github/jarvis-upute.md`)
@@ -95,6 +95,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.18** (22. 12.) — upravljanje računalima je zadano isključeno (posrednik v15): kod ostaje, ali posrednik ne prima i ne predaje naredbe ni datoteke dok korisnik ne kaže "uključi upravljanje računalima (na 2 sata)" i upiše jaku lozinku. Zadano 1 sat, najviše 12 sati, zatim se samo isključi; "isključi upravljanje računalima" ne traži lozinku. Gumb i stanje u postavkama (Računala), stanje u Test veze, obavijest pri uključivanju. Putanja `/jarvis/pc/access`, KV `pc_access`. Trajno rješenje (zaseban ključ po uređaju) odgođeno. Test `tests/pc-access.test.js`.
 - **15.19** (22. 12.) — sigurnosni popravci (posrednik v16). Mapa `backups/` obrisana (sve verzije su u povijesti GitHuba). Tuđi sadržaj: i kalendar, dokumenti, fotografije i rezultati agenta; uređaji i pamćenje čekaju "potvrdi" dok je takav sadržaj u razgovoru, a sitne radnje (zadaci, događaji, podsjetnici, popis, datumi, ideje, postavke) samo u istom odgovoru; više radnji čeka na jednoj kartici. Oznake zapisa (`data-id`) zaštićene. CSP na sve tri stranice: preglednik izvršava samo skriptu čiji je otisak upisan — nakon svake izmjene skripte `node tools/csp.js` (test `tests/csp.test.js`). Obavijesti: novi uređaj i uklanjanje traže jaku lozinku, popis uređaja u postavkama. Raspored: provjera zapisa, oštećen zapis se ukloni i javi. GitHub obrazac: dva odvojena posla (Claude bez prava pisanja; objava bez pokretanja koda), točne verzije alata.
 - **15.20** (22. 12.) — i zahtjev za izmjenu koda ("promijeni svoj kod") traži jaku lozinku, koju provjerava posrednik (v17); prije je lozinku tražilo samo odobrenje.
+- **15.21** (22. 12.) — Claude aplikacija kao klijent Jarvisa (posrednik v18): konektor `/mcp` (MCP, OAuth s PKCE) za aplikaciju Claude na korisnikovoj pretplati, bez API ključa. "Spoji Claude" (jaka lozinka) pokaže adresu i jednokratni kod; "odspoji Claude" prekida sve veze. Alati: stanje kuće, raspored (samo čitanje), popis za kupovinu s dućanima, istraživanja; bez paljenja uređaja, vrata i računala. Zajednički popis na posredniku sada pamti i dućan. Dubinsko istraživanje: "dubinski istraži …" pripremi pitanje za aplikaciju Claude, rezultat se spremi u Jarvisa (zadnjih 20), stiže obavijest; "pokaži istraživanja", "pročitaj istraživanje"; alat `deep_research`. Testovi `tests/posrednik-mcp.test.mjs`, `tests/claude-app.test.js`.
 
 ## Kako se klima upravlja (sažetak)
 
