@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-uqKd512gp2as1t/S9+OBSJhz/Kt7Uu5kycZm/Gw60xM=' https://accounts.google.com/gsi/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https: data: blob:; frame-src https://maps.google.com https://www.google.com https://accounts.google.com; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-PTw2C2ldaxIqCBNKIDaONAnlPyTlXeP0xPqgAanpcXg=' https://accounts.google.com/gsi/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https: data: blob:; frame-src https://maps.google.com https://www.google.com https://accounts.google.com; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#000308">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1623,7 +1623,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.21';
+  const JARVIS_VERSION = '15.22';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -3314,6 +3314,18 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
     return available[0];
   }
 
+  // Browser network errors come in English ("Failed to fetch"); say plainly what is wrong.
+  function netErrText(err) {
+    if (navigator.onLine === false) return 'Nema internetske veze. Provjeri Wi-Fi ili mobilne podatke pa pokušaj ponovno.';
+    return /failed to fetch|networkerror|load failed/i.test((err && err.message) || '') ? 'AI servis nije dostupan (nema odgovora s mreže). Pokušaj ponovno za koju minutu.' : '';
+  }
+  // Reports a failed model before the next one is tried. Offline there is no point in trying the others.
+  function providerFailed(providerName, err, more) {
+    const net = netErrText(err);
+    if (navigator.onLine === false) throw new Error(net);
+    if (more) addMessage('error', `${PROVIDER_NAMES[providerName] || providerName} se nije javio (${net ? 'nema odgovora s mreže' : err.message}), pokušavam sljedeći model…`);
+  }
+
   function fallbackChain(primaryProvider) {
     const available = activeProviders();
     // Try providers in this order, primary first
@@ -3366,12 +3378,12 @@ Reply in the same language the user used, or Croatian if unclear. No markdown, n
         // If it's a fatal error (invalid key, quota exceeded), try next provider
         // Otherwise, if it's tool-use / message-format issue, still try next
         // Notify user briefly
-        if (chain.length > 1) {
-          addMessage('error', `${providerName} failed (${err.message}), trying next...`);
-        }
+        providerFailed(providerName, err, providerName !== chain[chain.length - 1]);
       }
     }
-    throw lastErr || new Error('All providers failed.');
+    const net = netErrText(lastErr);
+    if (net) throw new Error(net);
+    throw lastErr || new Error('Nijedan AI model se nije javio.');
   }
 
   async function runToolLoop(adapter, model, providerName) {
@@ -7599,7 +7611,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
     if (tone && (/^budi\b/.test(t) || (/\b(ton\w*|osobnost\w*)\b/.test(t) && CHANGE.test(t)))) return { setting: 'tone', value: tone[0] };
     const model = /\b(opus|sonnet|haiku|fable)\b/.exec(t);
     if (model && CHANGE.test(t)) return { setting: 'claude_model', value: model[0] };
-    const prov = /\b(koristi|prebaci na|use|switch to)\s+(samo\s+|only\s+)?(claude|gemini|openrouter|openai|chatgpt|gpt)\b/.exec(t);
+    const prov = /\b(koristi|prebaci(?: se)? na|use|switch to)\s+(samo\s+|only\s+)?(claude|gemini|openrouter|openai|chatgpt|gpt)\b/.exec(t);
     if (prov) return { setting: 'provider', value: prov[3] };
     const think = /razmi[sš]lj\w*\s+(na\s+)?(brzo|uravnote\w*|temeljit\w*|duboko|detaljn\w*|normaln\w*)/.exec(t);
     if (think) return { setting: 'thinking', value: think[2] };
@@ -11771,10 +11783,12 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       } catch (err) {
         lastErr = err;
         console.warn(`${providerName} vision failed: ${err.message}`);
-        if (available.length > 1) addMessage('error', `${providerName} vision failed (${err.message}), trying next...`);
+        providerFailed(providerName, err, providerName !== available[available.length - 1]);
       }
     }
-    throw lastErr || new Error('Vision request failed.');
+    const net = netErrText(lastErr);
+    if (net) throw new Error(net);
+    throw lastErr || new Error('Slika nije obrađena.');
   }
 
   async function describeDocument(base64Jpeg, userText, lang, mime = 'image/jpeg') {
@@ -11796,10 +11810,12 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       } catch (err) {
         lastErr = err;
         console.warn(`${providerName} document vision failed: ${err.message}`);
-        if (available.length > 1) addMessage('error', `${providerName} vision failed (${err.message}), trying next...`);
+        providerFailed(providerName, err, providerName !== available[available.length - 1]);
       }
     }
-    throw lastErr || new Error('Vision request failed.');
+    const net = netErrText(lastErr);
+    if (net) throw new Error(net);
+    throw lastErr || new Error('Slika nije obrađena.');
   }
 
   function parseDocumentResponse(raw) {
@@ -12455,7 +12471,7 @@ Rules: warranty_months only if a warranty / jamstvo period is printed (convert y
       modeStatus.textContent = label;
       modeStatus.style.color = '';
     } else {
-      modeStatus.textContent = state.forcedProvider.toUpperCase().slice(0, 8);
+      modeStatus.textContent = state.forcedProvider.toUpperCase().slice(0, 10);
       modeStatus.style.color = '';
     }
 

@@ -1,6 +1,6 @@
 # J.A.R.V.I.S. — povijest razvoja po verzijama
 
-Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.21**.
+Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.22**.
 
 ## Ukratko: što je Jarvis
 
@@ -96,6 +96,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.19** (22. 12.) — sigurnosni popravci (posrednik v16). Mapa `backups/` obrisana (sve verzije su u povijesti GitHuba). Tuđi sadržaj: i kalendar, dokumenti, fotografije i rezultati agenta; uređaji i pamćenje čekaju "potvrdi" dok je takav sadržaj u razgovoru, a sitne radnje (zadaci, događaji, podsjetnici, popis, datumi, ideje, postavke) samo u istom odgovoru; više radnji čeka na jednoj kartici. Oznake zapisa (`data-id`) zaštićene. CSP na sve tri stranice: preglednik izvršava samo skriptu čiji je otisak upisan — nakon svake izmjene skripte `node tools/csp.js` (test `tests/csp.test.js`). Obavijesti: novi uređaj i uklanjanje traže jaku lozinku, popis uređaja u postavkama. Raspored: provjera zapisa, oštećen zapis se ukloni i javi. GitHub obrazac: dva odvojena posla (Claude bez prava pisanja; objava bez pokretanja koda), točne verzije alata.
 - **15.20** (22. 12.) — i zahtjev za izmjenu koda ("promijeni svoj kod") traži jaku lozinku, koju provjerava posrednik (v17); prije je lozinku tražilo samo odobrenje.
 - **15.21** (22. 12.) — Claude aplikacija kao klijent Jarvisa (posrednik v18): konektor `/mcp` (MCP, OAuth s PKCE) za aplikaciju Claude na korisnikovoj pretplati, bez API ključa. "Spoji Claude" (jaka lozinka) pokaže adresu i jednokratni kod; "odspoji Claude" prekida sve veze. Alati: stanje kuće, raspored (samo čitanje), popis za kupovinu s dućanima, istraživanja; bez paljenja uređaja, vrata i računala. Zajednički popis na posredniku sada pamti i dućan. Dubinsko istraživanje: "dubinski istraži …" pripremi pitanje za aplikaciju Claude, rezultat se spremi u Jarvisa (zadnjih 20), stiže obavijest; "pokaži istraživanja", "pročitaj istraživanje"; alat `deep_research`. Testovi `tests/posrednik-mcp.test.mjs`, `tests/claude-app.test.js`.
+- **15.22** (22. 12.) — nakon simulacije svih područja u pravom Chromeu (116 provjera, vanjski servisi simulirani): "prebaci se na Gemini/GPT/Claude" radi bez AI-ja; kad nema interneta ili AI servis ne odgovara, jedna jasna poruka na hrvatskom umjesto niza engleskih; natpis ANTHROPIC u traci više nije odrezan.
 
 ## Kako se klima upravlja (sažetak)
 

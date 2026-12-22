@@ -5,9 +5,9 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8').r
 const res = (o, status = 200) => ({ ok: status < 400, status, json: async () => o, text: async () => JSON.stringify(o), clone() { return this; } });
 const pass = (c, m) => console.log((c ? 'PASS' : 'FAIL') + ' — ' + m);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const calls = []; let openaiScript = [];
+const calls = []; let openaiScript = [], netDown = false;
 async function fakeFetch(url, o = {}) {
-  url = String(url); const body = o.body ? JSON.parse(o.body) : null;
+  url = String(url); if (netDown) { calls.push({ p: 'net' }); throw new TypeError('Failed to fetch'); } const body = o.body ? JSON.parse(o.body) : null;
   if (url.includes('api.anthropic.com')) { calls.push({ p: 'anthropic', body }); return res({ content: [{ type: 'text', text: 'Claude ovdje.' }], stop_reason: 'end_turn', usage: {} }); }
   if (url.includes('generativelanguage')) { calls.push({ p: 'gemini', body }); return res({ candidates: [{ content: { parts: [{ text: 'Gemini ovdje.' }] } }], usageMetadata: {} }); }
   if (url === 'https://api.openai.com/v1/responses') { calls.push({ p: 'openai', body }); const n = openaiScript.shift(); return typeof n === 'function' ? n(body) : res(n || { output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'OpenAI ovdje.' }] }], usage: { input_tokens: 10, output_tokens: 5 } }); }
@@ -111,8 +111,22 @@ const callsSince = n => calls.slice(n).map(c => c.p);
   pass(enabled().gemini === true && lastSpoken() === 'Gemini je uključen.', '"uključi Gemini"');
   await say('koristi samo ChatGPT');
   pass(w.localStorage.getItem('jarvis_forced_provider') === 'openai' && enabled().openai === true && w.localStorage.getItem('jarvis_auto_routing') === 'false', '"koristi samo ChatGPT" → OpenAI uključen i forsiran');
+  await say('uključi Claude');
+  await say('prebaci se na gemini');
+  pass(w.localStorage.getItem('jarvis_forced_provider') === 'gemini', '"prebaci se na gemini" → Gemini bez pitanja AI-ja');
+  const errs = () => [...d.querySelectorAll('.msg-error .msg-text')].map(e => e.textContent);
+  netDown = true; let e0 = errs().length; n = calls.length;
+  await say('ispričaj mi nešto o moru');
+  let ne = errs().slice(e0);
+  pass(ne.some(x => /Gemini se nije javio .*pokušavam sljedeći model/.test(x)) && /AI servis nije dostupan/.test(ne[ne.length - 1]) && !ne.some(x => /failed|fetch/i.test(x)), 'Servisi nedostupni: poruke na hrvatskom');
+  Object.defineProperty(w.navigator, 'onLine', { configurable: true, get: () => false });
+  e0 = errs().length; n = calls.length;
+  await say('ispričaj mi nešto o šumi');
+  ne = errs().slice(e0);
+  pass(ne.length === 1 && /Nema internetske veze/.test(ne[0]) && calls.length === n + 1, 'Bez interneta: jedna jasna poruka, ostali modeli se ne probavaju');
+  Object.defineProperty(w.navigator, 'onLine', { configurable: true, get: () => true }); netDown = false;
   pass(['A-KEY', 'G-KEY', 'O-KEY'].every((k, i) => w.localStorage.getItem(['jarvis_anthropic_key', 'jarvis_gemini_key', 'jarvis_openai_key'][i]) === k), 'Nijedan ključ nije izgubljen');
   click($('settingsBtn')); await sleep(30);
-  pass($('versionLabel').textContent === 'Verzija 15.21', 'Verzija 15.21');
+  pass($('versionLabel').textContent === 'Verzija 15.22', 'Verzija 15.22');
   process.exit(0);
 })().catch(e => { console.error('TEST ERROR', e); process.exit(1); });
