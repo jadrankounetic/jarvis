@@ -93,11 +93,11 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
   } };
   private void look(boolean b) { bar = b; prefs.edit().putString("izgled", b ? "traka" : "obicno").apply(); arrange.run(); tell(); }
   private void tell() { web.evaluateJavascript("window.ekranIzgled&&ekranIzgled('" + (bar ? "traka" : "obicno") + "')", null); }
-  private final Runnable split = new Runnable() { @Override public void run() { // the clock takes 70 % of what a 16 : 9 picture on three quarters of the screen would leave, the camera the rest
+  private final Runnable split = new Runnable() { @Override public void run() { // the clock takes half of what a 16 : 9 picture on three quarters of the screen would leave, the camera the rest
     int w = column.getWidth(), h = column.getHeight(); if (w == 0 || h == 0) return;
-    int room = full || bar ? 0 : (h - root.getWidth() * 27 / 64) * 7 / 10; boolean on = room >= dp(60);
+    int room = full || bar ? 0 : (h - root.getWidth() * 27 / 64) / 2; boolean on = room >= dp(60);
     LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) clock.getLayoutParams(); p.height = on ? room : 0; clock.setLayoutParams(p); clock.setVisibility(on ? View.VISIBLE : View.GONE);
-    if (on) { float s = Math.min(room * 0.66f, w * 0.17f); time.setTextSize(TypedValue.COMPLEX_UNIT_PX, s); day.setTextSize(TypedValue.COMPLEX_UNIT_PX, s * 0.3f); }
+    if (on) { float s = Math.min(room * 0.7f, w * 0.17f); time.setTextSize(TypedValue.COMPLEX_UNIT_PX, s); day.setTextSize(TypedValue.COMPLEX_UNIT_PX, s * 0.32f); }
   } };
   private void full(boolean on) {
     full = on; web.setVisibility(on ? View.GONE : failed ? View.INVISIBLE : View.VISIBLE); back.setVisibility(on ? View.VISIBLE : View.GONE);
@@ -142,10 +142,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
   @Override public void surfaceDestroyed(SurfaceHolder h) { ready = false; stopCamera(); }
   @Override public void status(final String t) { ui.post(new Runnable() { @Override public void run() { status.setText(t); status.setVisibility(t.isEmpty() ? View.GONE : View.VISIBLE); gear.setVisibility(t.isEmpty() ? View.GONE : View.VISIBLE); } }); }
   @Override public void size(final int w, final int h) { ui.post(new Runnable() { @Override public void run() { if (w > 0 && h > 0) { vw = w; vh = h; fit.run(); } } }); }
-  private final Runnable fit = new Runnable() { @Override public void run() { // the whole picture; only beside the clock it fills its field, when at most an eighth of it is lost at the sides
+  private final Runnable fit = new Runnable() { @Override public void run() { // the whole picture; only beside the clock it fills its field, when at most a seventh of it is lost at the sides
     int w = left.getWidth(), h = left.getHeight(); if (w == 0 || h == 0) return;
     int nw = w, nh = Math.round((float) w * vh / vw); if (nh > h) { nh = h; nw = Math.round((float) h * vw / vh); }
-    int wide = Math.round((float) h * vw / vh); if (!bar && !full && wide > w && wide * 7 <= w * 8) { nw = wide; nh = h; }
+    int wide = Math.round((float) h * vw / vh); if (!bar && !full && wide > w && wide * 6 <= w * 7) { nw = wide; nh = h; }
     FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) view.getLayoutParams(); int at = bar && !full ? Gravity.TOP | Gravity.CENTER_HORIZONTAL : Gravity.CENTER; // above the bar as much as it can be
     if (p.width == nw && p.height == nh && p.gravity == at) return;
     p.width = nw; p.height = nh; p.gravity = at; view.setLayoutParams(p);
