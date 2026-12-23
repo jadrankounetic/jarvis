@@ -2,7 +2,7 @@
 <html lang="hr">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-gKtGeUnQ8BxAp7AT8UOt8PTSh8BHctsl9SvzWhEesp0='; style-src 'unsafe-inline'; img-src 'self'; connect-src https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-XP8FAd9ZF+0s4PlCeKSxB8t8EuRL0MQcoZXgJ+VPjds='; style-src 'unsafe-inline'; img-src 'self'; connect-src https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111216">
 <meta name="robots" content="noindex">
@@ -67,9 +67,41 @@
     #modes { flex-wrap: wrap; } #modes button { flex: 1 1 40%; margin: 3px; } .time { padding: 0 9px; } .time span { font-size: 15px; } .time b { font-size: 17px; } .soft, #lampState { font-size: 15px; }
     #pair { padding: 18px 14px; }
   }
+  #clockBar, #lampFlip { display: none; }
+  #look { align-self: flex-end; flex: none; height: 44px; margin-top: 8px; padding: 0 14px; border-radius: 14px; background: #1c1e24; color: #c9cbd3; display: flex; align-items: center; }
+  #look svg { margin-left: 10px; }
   @media (min-width: 680px) { /* the whole screen: side by side */
     #app { flex-direction: row; } #acBox { margin: 0 8px 0 0; } .box { max-height: 420px; }
   }
+  /* "Jedna traka": the Android app shows only a bar over the camera. 1rem = 16 px when the bar is 1300 px wide. */
+  html.traka { font-size: calc(100vw / 81.25); }
+  .traka, .traka body { background: transparent; }
+  .traka body { font-size: 1.0625rem; }
+  .traka #app { flex-direction: row; align-items: center; justify-content: space-between; min-height: 0; padding: 0 1.25rem 0 2rem; border-radius: 2.5rem; background: rgba(16, 20, 24, .9); }
+  .traka #acBox, .traka #acBox > .row { display: contents; }
+  .traka #acBox h2, .traka .pair.act, .traka #planText, .traka .time span, .traka #lookText { display: none; }
+  .traka #clockBar { display: block; order: 1; min-width: 10.5rem; }
+  .traka #clockBar b { display: block; font-size: 3.5rem; line-height: 1; font-weight: 300; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+  .traka #clockBar span { display: block; margin-top: .4rem; color: #c4cace; }
+  .traka #power { order: 2; width: 4rem; height: 4rem; border-radius: 50%; padding: 0; background: #2a3239; display: flex; align-items: center; justify-content: center; }
+  .traka #power span { display: none; } #power svg { display: none; } .traka #power svg { display: block; width: 1.7rem; height: 1.7rem; }
+  .traka #power[aria-checked=true] { background: #ffb868; color: #1d1408; }
+  .traka #acBox > .step { display: flex; order: 3; height: 4.75rem; border-radius: 2.4rem; background: #2a3239; }
+  .traka .round { width: 4.75rem; height: 4.75rem; font-size: 2rem; background: none; }
+  .traka .step .center { min-width: 5.5rem; } .traka #temp { font-size: 2.4rem; } .traka .soft { font-size: .9rem; }
+  .traka #modes { order: 4; margin: 0; flex-wrap: nowrap; } .traka #modes button { flex: none; height: 3.5rem; margin: 0; padding: 0 .85rem; border-radius: 1.75rem; background: none; color: #c4cace; }
+  .traka #modes button.sel { background: #f6f7f5; color: #101418; }
+  .traka #out { order: 5; min-width: 2.6rem; color: #c4cace; } .traka #out b { display: block; font-size: 1.5rem; color: #f6f7f5; }
+  .traka #lampBox { order: 6; flex: none; max-height: none; background: none; padding: 0; margin: 0; display: grid; grid-template-columns: 4rem 5.4rem 3.4rem; column-gap: .9rem; align-items: center; }
+  .traka #lampBox > .row { display: contents; }
+  .traka #lampFlip { display: flex; align-items: center; justify-content: center; grid-row: 1 / 3; grid-column: 1; width: 4rem; height: 4rem; border-radius: 50%; padding: 0; background: #2a3239; }
+  .traka #lampFlip svg { width: 1.8rem; height: 1.8rem; } .traka #lampFlip.lit { background: #ffe08a; color: #1d1408; }
+  .traka #lampName { grid-row: 1; grid-column: 2; font-size: 1.15rem; margin-right: -.6rem; } .traka #lampState { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+  .traka #plan { grid-row: 1; grid-column: 3; justify-self: end; width: 3.4rem; height: 2.9rem; padding: .5rem 0; } .traka .switch span { height: 1.9rem; border-radius: 1rem; padding: .2rem; } .traka .switch i { width: 1.5rem; height: 1.5rem; } .traka .switch[aria-checked=true] i { margin-left: 1.5rem; }
+  .traka .pair.times { grid-row: 2; grid-column: 2 / 4; margin: 0; } .traka .time { margin: 0; height: 2.9rem; padding: 0; background: none; justify-content: flex-start; } .traka .time b { font-size: 1.2rem; }
+  .traka .time + .time { justify-content: flex-end; } .traka .time + .time:before { content: "–"; position: absolute; left: -.6rem; color: #c4cace; }
+  .traka #look { order: 7; align-self: center; width: 3.5rem; height: 3.5rem; margin: 0; padding: 0; justify-content: center; border-radius: 50%; background: #2a3239; } .traka #look svg { margin: 0; width: 1.5rem; height: 1.5rem; }
+  .traka #msg { left: 2rem; right: 2rem; bottom: 50%; transform: translateY(50%); font-size: 1.2rem; text-align: center; }
 </style>
 </head>
 <body>
@@ -86,17 +118,20 @@
   <div id="pairMsg" role="alert"></div>
 </div>
 <main id="app" hidden>
+  <div id="clockBar"><b id="barTime"></b><span id="barDay"></span></div>
   <section class="box" id="acBox" aria-label="Klima">
-    <div class="row"><h2>Klima</h2><span id="out"></span><button type="button" class="switch" id="power" role="switch" aria-label="Klima" aria-checked="false"><span><i></i></span></button></div>
-    <div class="row"><button type="button" class="round" id="down" aria-label="Smanji temperaturu">−</button><div class="center"><div id="temp" aria-live="polite">–</div><div id="mode" class="soft">učitavam…</div></div><button type="button" class="round" id="up" aria-label="Povećaj temperaturu">+</button></div>
+    <div class="row"><h2>Klima</h2><span id="out"></span><button type="button" class="switch" id="power" role="switch" aria-label="Klima" aria-checked="false"><span><i></i></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v9M6.600 6.800a8 8 0 1 0 10.800 0"/></svg></button></div>
+    <div class="row step"><button type="button" class="round" id="down" aria-label="Smanji temperaturu">−</button><div class="center"><div id="temp" aria-live="polite">–</div><div id="mode" class="soft">učitavam…</div></div><button type="button" class="round" id="up" aria-label="Povećaj temperaturu">+</button></div>
     <div id="modes"><button type="button" data-mode="1">Hladi</button><button type="button" data-mode="4">Grije</button><button type="button" data-mode="2">Suši</button><button type="button" data-mode="0">Auto</button></div>
   </section>
   <section class="box" id="lampBox" aria-label="Lampice">
+    <button type="button" id="lampFlip" aria-label="Upali ili ugasi lampice"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4M8.500 15a6 6 0 1 1 7 0c-.6.5-.8 1.100-.9 2H9.400c-.1-.9-.3-1.500-.9-2z"/></svg></button>
     <div class="row"><h2 id="lampName">Lampice</h2><span id="lampState" role="status">učitavam…</span></div>
-    <div class="pair"><button type="button" id="lampOn">Upali</button><button type="button" id="lampOff">Ugasi</button></div>
-    <div class="row"><span>Raspored, svaki dan</span><button type="button" class="switch" id="plan" role="switch" aria-label="Raspored" aria-checked="false"><span><i></i></span></button></div>
-    <div class="pair"><label class="time"><span>Pali</span><b id="fromText"></b><input type="time" id="from"></label><label class="time"><span>Gasi</span><b id="toText"></b><input type="time" id="to"></label></div>
+    <div class="pair act"><button type="button" id="lampOn">Upali</button><button type="button" id="lampOff">Ugasi</button></div>
+    <div class="row"><span id="planText">Raspored, svaki dan</span><button type="button" class="switch" id="plan" role="switch" aria-label="Raspored" aria-checked="false"><span><i></i></span></button></div>
+    <div class="pair times"><label class="time"><span>Pali</span><b id="fromText"></b><input type="time" id="from"></label><label class="time"><span>Gasi</span><b id="toText"></b><input type="time" id="to"></label></div>
   </section>
+  <button type="button" id="look" aria-label="Promijeni izgled" hidden><span id="lookText">Drugi izgled</span><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h14l-4-4M20 16H6l4 4"/></svg></button>
 </main>
 <div id="msg" role="alert" hidden></div>
 <script>
@@ -107,6 +142,17 @@
   var KEY = 'jarvis_wall', POLL = 5 * 60000, RETRY = 60000, MODES = { 0: 'automatski', 1: 'hlađenje', 2: 'sušenje', 3: 'sušenje', 4: 'grijanje', 5: 'ventilator', 6: 'ventilator' };
   var $ = function (id) { return document.getElementById(id); };
   var cfg = null, S = null, next = 0, loading = false, touched = 0, changes = 0, want = null, timer = null, acBusy = false, lampBusy = false, planBusy = false, msgTimer = null, loaded = Date.now();
+  // ---- two looks, only inside the Android app (?app=3): the app places the window, the page changes its form ----
+  var APP = /[?&]app=3\b/.test(location.search), look = 'obicno', DAYS = ['ned', 'pon', 'uto', 'sri', 'čet', 'pet', 'sub'], MONTHS = ['siječnja', 'veljače', 'ožujka', 'travnja', 'svibnja', 'lipnja', 'srpnja', 'kolovoza', 'rujna', 'listopada', 'studenoga', 'prosinca'];
+  function setLook(l) {
+    look = APP && l === 'traka' ? l : 'obicno'; document.documentElement.className = look === 'traka' ? 'traka' : ''; $('look').hidden = !APP;
+    if (APP) try { history.replaceState(null, '', location.pathname + '?app=3' + (look === 'traka' ? '&izgled=traka' : '') + location.hash); } catch (e) { /* the app sets it again */ }
+  }
+  function askLook(l) { if (APP) location.href = 'ekran-app:' + l; } // the app moves the window and answers with ekranIzgled(…)
+  window.ekranIzgled = setLook;
+  $('look').addEventListener('click', function () { askLook(look === 'traka' ? 'obicno' : 'traka'); });
+  function clock() { var d = new Date(), m = d.getMinutes(); $('barTime').textContent = d.getHours() + (m < 10 ? ':0' : ':') + m; $('barDay').textContent = DAYS[d.getDay()] + ', ' + d.getDate() + '. ' + MONTHS[d.getMonth()]; }
+  setLook(/[?&]izgled=traka\b/.test(location.search) ? 'traka' : 'obicno'); clock(); setInterval(clock, 1000);
   function load() { try { cfg = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { cfg = null; } }
   function save() { try { if (cfg) localStorage.setItem(KEY, JSON.stringify(cfg)); else localStorage.removeItem(KEY); } catch (e) { /* private mode: works until the page is closed */ } }
   function say(text, info) {
@@ -136,7 +182,7 @@
   }
 
   // ---- first start: address + one-time code ----
-  function showPair(msg) { $('app').hidden = true; $('msg').hidden = true; $('pair').hidden = false; $('pairMsg').textContent = msg || ''; }
+  function showPair(msg) { if (look === 'traka') { setLook('obicno'); askLook('obicno'); } $('app').hidden = true; $('msg').hidden = true; $('pair').hidden = false; $('pairMsg').textContent = msg || ''; }
   function claim(addr, code) {
     var p = String(addr || '').trim().replace(/\/+$/, ''); if (p && !/^https?:\/\//i.test(p)) p = 'https://' + p;
     if (!/^https:\/\/[^\/\s]+$/i.test(p)) { $('pairMsg').textContent = 'Provjeri adresu.'; return; }
@@ -163,7 +209,7 @@
     $('lampName').textContent = l ? l.name : 'Lampice';
     $('lampState').textContent = !S ? 'učitavam…' : !l ? 'nisu odabrane' : l.on === null ? 'nedostupne' : lit ? 'upaljene' : 'ugašene';
     $('lampState').className = lit ? 'lit' : '';
-    $('lampOn').className = lit ? 'sel' : '';
+    $('lampOn').className = lit ? 'sel' : ''; $('lampFlip').className = lit ? 'lit' : ''; $('lampFlip').setAttribute('aria-pressed', String(lit)); $('lampFlip').disabled = !l;
     $('lampOn').disabled = $('lampOff').disabled = $('plan').disabled = $('from').disabled = $('to').disabled = !l;
     $('plan').setAttribute('aria-checked', String(!!(p && p.on)));
     if (p) { $('fromText').textContent = p.from.replace(/^0/, ''); $('toText').textContent = p.to.replace(/^0/, ''); }
@@ -224,6 +270,7 @@
     api({ op: 'lamp', on: on }, function (e) { lampBusy = false; if (e) { S.lamp.on = old; say(e.msg); } draw(); });
   }
   $('lampOn').addEventListener('click', function () { lamp(true); }); $('lampOff').addEventListener('click', function () { lamp(false); });
+  $('lampFlip').addEventListener('click', function () { lamp(!S.lamp.on); });
   function plan(on) {
     var old = S.plan, p = { on: on, from: $('from').value, to: $('to').value };
     if (planBusy || !p.from || !p.to) { $('from').value = old.from; $('to').value = old.to; return; }
@@ -255,7 +302,7 @@
   function start() { $('pair').hidden = true; $('app').hidden = false; S = null; next = 0; loading = false; draw(); tick(); keepOn(); }
   load();
   var h = {}; location.hash.slice(1).split('&').forEach(function (x) { var i = x.indexOf('='); if (i > 0) try { h[x.slice(0, i)] = decodeURIComponent(x.slice(i + 1)); } catch (e) { /* damaged link */ } });
-  if (h.p) { try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ } $('addr').value = h.p.replace(/^https:\/\//, ''); $('code').value = h.k || ''; }
+  if (h.p) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ } $('addr').value = h.p.replace(/^https:\/\//, ''); $('code').value = h.k || ''; }
   if (cfg && cfg.p && cfg.k && !h.k) start(); else { cfg = null; showPair(''); if (h.p && h.k) claim(h.p, h.k); }
   setInterval(tick, 5000);
   setInterval(function () { if (new Date().getHours() === 4 && Date.now() - loaded > 12 * 3600000 && navigator.onLine !== false) location.reload(); }, 10 * 60000); // once a night: the newest version

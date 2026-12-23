@@ -1,6 +1,6 @@
 # J.A.R.V.I.S. — povijest razvoja po verzijama
 
-Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.26**.
+Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.27**.
 
 ## Ukratko: što je Jarvis
 
@@ -101,6 +101,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.24** (23. 12.) — "spoji kućni ekran", "spoji Claude" i njihovo odspajanje rade i kad mikrofon čuje "spoj"/"odspoj".
 - **15.25** (23. 12.) — popravak: izbor lampica za kućni ekran bio je prazan (čitalo se krivo polje spremljenih uređaja); ako uređaji nisu učitani, pri spajanju se sami osvježe.
 - **15.26** (23. 12.) — Android aplikacija "Jarvis ekran" 1.2 (`android/`): preko cijelog zaslona, lijevo 75 % kamera sa satom i datumom ispod (dodir na kameru: puni zaslon, tipka Natrag) (vlastiti RTSP klijent, H.264/H.265, adresa preko ONVIF-a), desno `ekran.html` u WebViewu. Gradi se s `android/build.sh`; adrese, lozinke i ključ za potpis nisu u repozitoriju. `ekran.html` prilagođen uskom prikazu.
+- **15.27** (23. 12.) — drugi izgled kućnog ekrana "Jedna traka" (kamera preko cijelog zaslona, sat, klima i lampice u traci na dnu) i tipka dolje desno za prebacivanje; Android aplikacija 1.3 pamti odabrani izgled.
 
 ## Kako se klima upravlja (sažetak)
 

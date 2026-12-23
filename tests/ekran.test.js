@@ -45,8 +45,8 @@ function jarvis() {
   } });
   return dom.window;
 }
-function tablet(hash, saved) {
-  const dom = new JSDOM(wallHtml, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.github.io/jarvis/ekran.html' + (hash || ''), beforeParse(w) {
+function tablet(hash, saved, query) {
+  const dom = new JSDOM(wallHtml, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.github.io/jarvis/ekran.html' + (query || '') + (hash || ''), beforeParse(w) {
     if (saved) w.localStorage.setItem('jarvis_wall', saved);
     w.XMLHttpRequest = function () { const x = this, h = {}; let m, u; x.open = (a, b) => { m = a; u = b; }; x.setRequestHeader = (k, v) => { h[k] = v; }; x.send = body => { w.sentTo = (w.sentTo || []).concat(m + ' ' + u); proxy(u, { method: m, headers: h, body }).then(async r => { x.status = r.status; x.responseText = await r.text(); x.onload(); }, () => x.onerror()); }; };
   } });
@@ -100,6 +100,11 @@ function tablet(hash, saved) {
   pass(JSON.parse(kv.get('timers')).every(x => x.devId === 'kuhinja001'), 'Drugi uređaj: raspored ga prati');
   click(w, $('closeSettings'));
   await type('odspoji kućni ekran'); await waitFor(() => $('pwModal').dataset.open === 'true', 'pw2'); $('pwInput').value = '1234'; click(w, $('pwConfirm')); await waitFor(() => /odspojen/.test(lastA()), 'off');
+  const app = tablet('', saved, '?app=3&izgled=traka'), A = id => app.document.getElementById(id), html = app.document.documentElement;
+  pass(U('look').hidden && !A('look').hidden && html.className === 'traka' && /^\d+:\d\d$/.test(A('barTime').textContent), 'Tipka za izgled samo u Android aplikaciji; traka sa satom');
+  await waitFor(() => !A('pair').hidden, 'app unpaired');
+  pass(html.className === '' && app.location.search === '?app=3', 'Obrazac za kod ne stane u traku: vraća se običan izgled');
+  app.ekranIzgled('traka'); pass(html.className === 'traka' && /izgled=traka/.test(app.location.search), 'Aplikacija prebacuje izgled');
   tap('lampOff'); await waitFor(() => !U('pair').hidden, 'pair again');
   pass(/više nije spojen/.test(U('pairMsg').textContent) && !t2.localStorage.getItem('jarvis_wall'), 'Odspojeno: tablet to pokaže i zaboravi ključ');
   process.exit(0);
