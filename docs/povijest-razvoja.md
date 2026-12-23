@@ -103,7 +103,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.26** (23. 12.) — Android aplikacija "Jarvis ekran" 1.2 (`android/`): preko cijelog zaslona, lijevo 75 % kamera sa satom i datumom ispod (dodir na kameru: puni zaslon, tipka Natrag) (vlastiti RTSP klijent, H.264/H.265, adresa preko ONVIF-a), desno `ekran.html` u WebViewu. Gradi se s `android/build.sh`; adrese, lozinke i ključ za potpis nisu u repozitoriju. `ekran.html` prilagođen uskom prikazu.
 - **15.27** (23. 12.) — drugi izgled kućnog ekrana "Jedna traka" (kamera preko cijelog zaslona, sat, klima i lampice u traci na dnu) i tipka dolje desno za prebacivanje; Android aplikacija 1.3 pamti odabrani izgled. Aplikacija 1.4: polje sa satom 30 % niže, kamera dobiva to mjesto.
 - **15.28** (23. 12.) — kućni ekran: dio s klimom i lampicama 20 % uži i sitniji, kamera 80 % širine (Android aplikacija 1.5). Prethodni izgled čuva grana `backup/ekran-1.4`. Aplikacija 1.6: polje sa satom još 30 % niže, kamera dobiva to mjesto. Aplikacija 1.7: snimanje kamere na tablet (tipka "Snimi" i stalno snimanje u krug s podesivim prostorom, zadano 10 GB), pregled snimki; provjera `android/test.sh`.
-- **15.29** (23. 12.) — kućni ekran: tipke − i + za klimu veće, okomito ovalne. Android aplikacija 1.8: pri pokretanju uvijek povuče najnoviju stranicu.
+- **15.29** (23. 12.) — kućni ekran: tipke − i + za klimu veće, okomito ovalne. Android aplikacija 1.8: pri pokretanju uvijek povuče najnoviju stranicu. Aplikacija 1.9: označena za Android 14 (targetSdk 34), jer je Play Protect blokirao instalaciju 1.8.
 
 ## Kako se klima upravlja (sažetak)
 
