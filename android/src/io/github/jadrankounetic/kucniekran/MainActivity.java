@@ -5,10 +5,12 @@ import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.text.InputType;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -27,11 +29,13 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.util.Calendar;
 
-/** One screen: the camera on the left (75 %), Jarvis's page with the climate and the lights on the right. */
+/** One screen: the camera on the left (75 %) with the clock below it, Jarvis's page with the climate and the lights on the right. */
 public class MainActivity extends Activity implements SurfaceHolder.Callback, Camera.Ui {
   private final Handler ui = new Handler();
   private SharedPreferences prefs; private FrameLayout left; private SurfaceView view; private TextView status; private Button gear; private WebView web;
+  private LinearLayout column, clock; private TextView time, day; private Button back; private boolean full = false;
   private Camera camera; private boolean ready = false, failed = false; private int vw = 16, vh = 9;
 
   @Override protected void onCreate(Bundle b) {
@@ -46,15 +50,45 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
     left.addView(status, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
     gear = new Button(this); gear.setText("Postavke kamere"); gear.setTextSize(18); gear.setAllCaps(false); // always there until the camera shows a picture
     FrameLayout.LayoutParams g = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.LEFT); g.setMargins(d, d, d, d); left.addView(gear, g);
-    left.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { gear.setVisibility(View.VISIBLE); ui.removeCallbacks(hideGear); ui.postDelayed(hideGear, 6000); } });
+    left.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { full(true); } });
     status.setText("Kamera se pokreće…"); status.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { settings(); } });
     gear.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { settings(); } });
     left.addOnLayoutChangeListener(new View.OnLayoutChangeListener() { @Override public void onLayoutChange(View v, int l, int t, int r, int bo, int ol, int ot, int or, int ob) { if (r - l != or - ol || bo - t != ob - ot) ui.post(fit); } });
-    root.addView(left, new LinearLayout.LayoutParams(0, -1, 75));
+    back = new Button(this); back.setText("‹  Natrag"); back.setTextSize(18); back.setAllCaps(false); back.setVisibility(View.GONE);
+    FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.RIGHT); bp.setMargins(d, d, d, d); left.addView(back, bp);
+    back.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { full(false); } });
+    column = new LinearLayout(this); column.setOrientation(LinearLayout.VERTICAL); column.setBackgroundColor(Color.BLACK);
+    column.addView(left, new LinearLayout.LayoutParams(-1, 0, 1));
+    clock = new LinearLayout(this); clock.setGravity(Gravity.CENTER_VERTICAL); clock.setPadding(dp(28), 0, d, 0); clock.setVisibility(View.GONE); // shown when the room below the camera is known
+    time = new TextView(this); time.setTextColor(Color.rgb(245, 243, 238)); time.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL)); time.setIncludeFontPadding(false); clock.addView(time);
+    day = new TextView(this); day.setTextColor(Color.rgb(201, 203, 211)); day.setPadding(dp(28), 0, 0, 0); clock.addView(day);
+    column.addView(clock, new LinearLayout.LayoutParams(-1, 0));
+    column.addOnLayoutChangeListener(new View.OnLayoutChangeListener() { @Override public void onLayoutChange(View v, int l, int t, int r, int bo, int ol, int ot, int or, int ob) { if (r - l != or - ol || bo - t != ob - ot) ui.post(split); } });
+    root.addView(column, new LinearLayout.LayoutParams(0, -1, 75));
     web = new WebView(this); web.setBackgroundColor(Color.rgb(17, 18, 22)); page();
     root.addView(web, new LinearLayout.LayoutParams(0, -1, 25));
     setContentView(root);
     if (prefs.getString("host", "").isEmpty()) settings();
+  }
+  // ---- the clock under the camera; the camera alone on the whole screen ----
+  private static final String[] DAYS = { "nedjelja", "ponedjeljak", "utorak", "srijeda", "četvrtak", "petak", "subota" };
+  private static final String[] MONTHS = { "siječnja", "veljače", "ožujka", "travnja", "svibnja", "lipnja", "srpnja", "kolovoza", "rujna", "listopada", "studenoga", "prosinca" };
+  private final Runnable tick = new Runnable() { @Override public void run() {
+    Calendar c = Calendar.getInstance(); int m = c.get(Calendar.MINUTE);
+    time.setText(c.get(Calendar.HOUR_OF_DAY) + (m < 10 ? ":0" : ":") + m);
+    day.setText(DAYS[c.get(Calendar.DAY_OF_WEEK) - 1] + "\n" + c.get(Calendar.DAY_OF_MONTH) + ". " + MONTHS[c.get(Calendar.MONTH)]);
+    ui.removeCallbacks(this); ui.postDelayed(this, 60000 - System.currentTimeMillis() % 60000 + 50);
+  } };
+  private final Runnable split = new Runnable() { @Override public void run() { // the camera 16 : 9 at the top, the rest for the clock
+    int w = column.getWidth(), h = column.getHeight(); if (w == 0 || h == 0) return;
+    int room = full ? 0 : h - w * 9 / 16; boolean on = room >= dp(60);
+    LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) clock.getLayoutParams(); p.height = on ? room : 0; clock.setLayoutParams(p); clock.setVisibility(on ? View.VISIBLE : View.GONE);
+    if (on) { float s = Math.min(room * 0.62f, w * 0.17f); time.setTextSize(TypedValue.COMPLEX_UNIT_PX, s); day.setTextSize(TypedValue.COMPLEX_UNIT_PX, s * 0.27f); }
+  } };
+  private void full(boolean on) {
+    full = on; web.setVisibility(on ? View.GONE : failed ? View.INVISIBLE : View.VISIBLE); back.setVisibility(on ? View.VISIBLE : View.GONE);
+    ui.removeCallbacks(hideGear); gear.setVisibility(on || status.getVisibility() == View.VISIBLE ? View.VISIBLE : View.GONE); if (on) ui.postDelayed(hideGear, 6000);
+    split.run();
   }
   private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
   private final Runnable hideGear = new Runnable() { @Override public void run() { if (status.getVisibility() == View.GONE) gear.setVisibility(View.GONE); } };
@@ -65,7 +99,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
     if (on) getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
       | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
   }
-  @Override public void onBackPressed() { /* a wall screen: Back must not close it (Home still does) */ }
+  @Override public void onBackPressed() { if (full) full(false); /* a wall screen: Back must not close it (Home still does) */ }
 
   // ---- Jarvis's page ----
   private void page() {
@@ -76,14 +110,14 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
       public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return !own(r.getUrl()); } // (Android 7+) nothing but the wall page opens here
       @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) { if (r.isForMainFrame()) again(); }
       @Override public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse e) { if (r.isForMainFrame()) again(); }
-      @Override public void onPageFinished(WebView v, String url) { if (!failed) v.setVisibility(View.VISIBLE); }
+      @Override public void onPageFinished(WebView v, String url) { if (!failed && !full) v.setVisibility(View.VISIBLE); }
       public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail x) { ui.post(new Runnable() { @Override public void run() { recreate(); } }); return true; } // low memory: start again instead of closing
     });
     open();
   }
   private static boolean own(Uri u) { Uri p = Uri.parse(Config.PAGE); return "https".equals(u.getScheme()) && p.getHost().equals(u.getHost()) && p.getPath().equals(u.getPath()); }
   private void open() { failed = false; web.loadUrl(Config.PAGE + (Config.PROXY.isEmpty() ? "" : "#p=" + Uri.encode(Config.PROXY))); }
-  private void again() { failed = true; web.setVisibility(View.INVISIBLE); ui.removeCallbacks(reopen); ui.postDelayed(reopen, 10000); }
+  private void again() { failed = true; if (!full) web.setVisibility(View.INVISIBLE); ui.removeCallbacks(reopen); ui.postDelayed(reopen, 10000); }
   private final Runnable reopen = new Runnable() { @Override public void run() { web.loadUrl("about:blank"); open(); } };
 
   // ---- camera ----
@@ -121,7 +155,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
         startCamera();
       } }).show();
   }
-  @Override protected void onResume() { super.onResume(); web.onResume(); }
-  @Override protected void onPause() { web.onPause(); super.onPause(); }
+  @Override protected void onResume() { super.onResume(); web.onResume(); tick.run(); }
+  @Override protected void onPause() { ui.removeCallbacks(tick); web.onPause(); super.onPause(); }
   @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); stopCamera(); web.destroy(); super.onDestroy(); }
 }

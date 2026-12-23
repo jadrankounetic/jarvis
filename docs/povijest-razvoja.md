@@ -100,7 +100,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.23** (23. 12.) — kućni ekran za tablet na zidu (`ekran.html`, posrednik v19): klima (vanjska i podešena temperatura, +/−, način rada) i jedan odabrani prekidač ("Lampice"; bira se u postavkama) s dnevnim rasporedom paljenja i gašenja koji izvršava posrednik. "Spoji kućni ekran" (jaka lozinka) daje jednokratni kod; tablet dobiva vlastiti ključ (`/wall`) koji ne otvara ništa drugo; "odspoji kućni ekran" ukida ključeve i raspored. Kamera je u drugoj aplikaciji u podijeljenom zaslonu. Testovi `tests/ekran.test.js`, `tests/posrednik-ekran.test.mjs`.
 - **15.24** (23. 12.) — "spoji kućni ekran", "spoji Claude" i njihovo odspajanje rade i kad mikrofon čuje "spoj"/"odspoj".
 - **15.25** (23. 12.) — popravak: izbor lampica za kućni ekran bio je prazan (čitalo se krivo polje spremljenih uređaja); ako uređaji nisu učitani, pri spajanju se sami osvježe.
-- **15.26** (23. 12.) — Android aplikacija "Jarvis ekran" 1.1 (`android/`): preko cijelog zaslona, lijevo 75 % kamera (vlastiti RTSP klijent, H.264/H.265, adresa preko ONVIF-a), desno `ekran.html` u WebViewu. Gradi se s `android/build.sh`; adrese, lozinke i ključ za potpis nisu u repozitoriju. `ekran.html` prilagođen uskom prikazu.
+- **15.26** (23. 12.) — Android aplikacija "Jarvis ekran" 1.2 (`android/`): preko cijelog zaslona, lijevo 75 % kamera sa satom i datumom ispod (dodir na kameru: puni zaslon, tipka Natrag) (vlastiti RTSP klijent, H.264/H.265, adresa preko ONVIF-a), desno `ekran.html` u WebViewu. Gradi se s `android/build.sh`; adrese, lozinke i ključ za potpis nisu u repozitoriju. `ekran.html` prilagođen uskom prikazu.
 
 ## Kako se klima upravlja (sažetak)
 
