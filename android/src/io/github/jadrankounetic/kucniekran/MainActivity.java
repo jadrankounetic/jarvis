@@ -29,6 +29,8 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
+import java.io.File;
 import java.util.Calendar;
 
 /** One screen, two looks. "obicno": the camera (80 %) with the clock below it, Jarvis's page with the climate and the lights on the right.
@@ -38,11 +40,13 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
   private SharedPreferences prefs; private FrameLayout left; private SurfaceView view; private TextView status; private Button gear; private WebView web;
   private LinearLayout column, clock; private TextView time, day; private Button back; private boolean full = false, bar = false; private FrameLayout root;
   private Camera camera; private boolean ready = false, failed = false; private int vw = 16, vh = 9;
+  private Recorder rec; private Clips clips; private LinearLayout keys; private final Button[] shoot = new Button[2]; // "Snimi" beside the clock and over the camera
 
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
     prefs = getSharedPreferences("kamera", MODE_PRIVATE);
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+    File dir = getExternalFilesDir(null); rec = new Recorder(dir != null ? dir : getFilesDir()); rec.start(); Clips.apply(prefs, rec); clips = new Clips(this, rec, prefs);
     bar = "traka".equals(prefs.getString("izgled", ""));
     root = new FrameLayout(this); root.setBackgroundColor(Color.rgb(17, 18, 22));
     left = new FrameLayout(this); left.setBackgroundColor(Color.BLACK);
@@ -64,15 +68,37 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
     clock = new LinearLayout(this); clock.setGravity(Gravity.CENTER_VERTICAL); clock.setPadding(dp(28), 0, d, 0); clock.setVisibility(View.GONE); // shown when the room below the camera is known
     time = new TextView(this); time.setTextColor(Color.rgb(245, 243, 238)); time.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL)); time.setIncludeFontPadding(false); clock.addView(time);
     day = new TextView(this); day.setTextColor(Color.rgb(201, 203, 211)); day.setPadding(dp(28), 0, 0, 0); clock.addView(day);
+    clock.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1)); clock.addView(keys(0)); // the recording: at the right end of the clock's row,
+    keys = keys(1); FrameLayout.LayoutParams kp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.RIGHT); kp.setMargins(d, d, d, d); left.addView(keys, kp); // or over the camera when there is no such row
     column.addView(clock, new LinearLayout.LayoutParams(-1, 0));
     column.addOnLayoutChangeListener(new View.OnLayoutChangeListener() { @Override public void onLayoutChange(View v, int l, int t, int r, int bo, int ol, int ot, int or, int ob) { if (r - l != or - ol || bo - t != ob - ot) ui.post(split); } });
     root.addView(column, new FrameLayout.LayoutParams(-1, -1));
     web = new WebView(this); page();
     root.addView(web, new FrameLayout.LayoutParams(1, 1, Gravity.RIGHT));
     root.addOnLayoutChangeListener(new View.OnLayoutChangeListener() { @Override public void onLayoutChange(View v, int l, int t, int r, int bo, int ol, int ot, int or, int ob) { if (r - l != or - ol || bo - t != ob - ot) ui.post(arrange); } });
+    root.addView(clips, new FrameLayout.LayoutParams(-1, -1));
     setContentView(root);
     if (prefs.getString("host", "").isEmpty()) settings();
   }
+  // ---- recording ----
+  private LinearLayout keys(int i) {
+    LinearLayout l = new LinearLayout(this); int back = i == 0 ? Color.rgb(43, 45, 53) : Color.argb(200, 28, 30, 36);
+    shoot[i] = Clips.button(this, "● Snimi", back, Color.WHITE, new Clips.Tap() { @Override void tap() { rec.own(!rec.wanted()); shot.run(); } });
+    l.addView(shoot[i], new LinearLayout.LayoutParams(-2, dp(52)));
+    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(52)); p.setMargins(dp(10), 0, 0, 0);
+    l.addView(Clips.button(this, "Snimke", back, Color.WHITE, new Clips.Tap() { @Override void tap() { clips.open(); } }), p); return l;
+  }
+  private int drawn = -1; private boolean ran = false;
+  private final Runnable shot = new Runnable() { @Override public void run() { // what the button says is what the recorder does
+    long s = rec.since(); boolean on = rec.wanted(); int now = on ? 1 : 0; long t = s > 0 ? (System.currentTimeMillis() - s) / 1000 : 0;
+    String text = !on ? "● Snimi" : s > 0 ? "■ Zaustavi " + t / 60 + (t % 60 < 10 ? ":0" : ":") + t % 60 : "■ Čekam kameru";
+    for (int i = 0; i < 2; i++) { shoot[i].setText(text); if (drawn != now) Clips.paint(MainActivity.this, shoot[i], on ? Color.rgb(200, 45, 45) : i == 0 ? Color.rgb(43, 45, 53) : Color.argb(200, 28, 30, 36), Color.WHITE); }
+    if (s > 0) ran = true;
+    if (drawn == 1 && !on && (ran || !rec.problem().isEmpty())) Toast.makeText(MainActivity.this, rec.problem().isEmpty() ? "Snimka je spremljena: Snimke → Sačuvano." : rec.problem(), Toast.LENGTH_LONG).show();
+    if (!on) ran = false;
+    drawn = now; ui.removeCallbacks(this); ui.postDelayed(this, 500);
+  } };
+
   // ---- the clock under the camera; the camera alone on the whole screen ----
   private static final String[] DAYS = { "nedjelja", "ponedjeljak", "utorak", "srijeda", "četvrtak", "petak", "subota" };
   private static final String[] MONTHS = { "siječnja", "veljače", "ožujka", "travnja", "svibnja", "lipnja", "srpnja", "kolovoza", "rujna", "listopada", "studenoga", "prosinca" };
@@ -96,7 +122,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
   private final Runnable split = new Runnable() { @Override public void run() { // the clock takes half of what a 16 : 9 picture on three quarters of the screen would leave, the camera the rest
     int w = column.getWidth(), h = column.getHeight(); if (w == 0 || h == 0) return;
     int room = full || bar ? 0 : (h - root.getWidth() * 27 / 64) / 2; boolean on = room >= dp(60);
-    LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) clock.getLayoutParams(); p.height = on ? room : 0; clock.setLayoutParams(p); clock.setVisibility(on ? View.VISIBLE : View.GONE);
+    LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) clock.getLayoutParams(); p.height = on ? room : 0; clock.setLayoutParams(p); clock.setVisibility(on ? View.VISIBLE : View.GONE); keys.setVisibility(on ? View.GONE : View.VISIBLE);
     if (on) { float s = Math.min(room * 0.7f, w * 0.17f); time.setTextSize(TypedValue.COMPLEX_UNIT_PX, s); day.setTextSize(TypedValue.COMPLEX_UNIT_PX, s * 0.32f); }
   } };
   private void full(boolean on) {
@@ -113,7 +139,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
     if (on) getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
       | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
   }
-  @Override public void onBackPressed() { if (full) full(false); /* a wall screen: Back must not close it (Home still does) */ }
+  @Override public void onBackPressed() { if (clips.isOpen()) clips.close(); else if (full) full(false); /* a wall screen: Back must not close it (Home still does) */ }
 
   // ---- Jarvis's page ----
   private void page() {
@@ -135,7 +161,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
   private final Runnable reopen = new Runnable() { @Override public void run() { web.loadUrl("about:blank"); open(); } };
 
   // ---- camera ----
-  private void startCamera() { stopCamera(); if (ready) { camera = new Camera(prefs, view.getHolder().getSurface(), this); camera.start(); } }
+  private void startCamera() { stopCamera(); if (ready) { camera = new Camera(prefs, view.getHolder().getSurface(), this, rec); camera.start(); } }
   private void stopCamera() { if (camera != null) { camera.end(); camera = null; } }
   @Override public void surfaceCreated(SurfaceHolder h) { ready = true; startCamera(); }
   @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int he) { }
@@ -171,7 +197,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
         startCamera();
       } }).show();
   }
-  @Override protected void onResume() { super.onResume(); web.onResume(); tick.run(); }
-  @Override protected void onPause() { ui.removeCallbacks(tick); web.onPause(); super.onPause(); }
-  @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); stopCamera(); web.destroy(); super.onDestroy(); }
+  @Override protected void onResume() { super.onResume(); web.onResume(); tick.run(); shot.run(); }
+  @Override protected void onPause() { ui.removeCallbacks(tick); ui.removeCallbacks(shot); clips.pause(); web.onPause(); super.onPause(); }
+  @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); stopCamera(); clips.close(); rec.end(); web.destroy(); super.onDestroy(); }
 }

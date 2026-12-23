@@ -3,6 +3,7 @@
 #   apt-get install libandroid-23-java android-sdk-platform-23 aapt apksigner zipalign dalvik-exchange
 # Pokretanje:  PROXY=https://… CAMERA=192.168.… KEYSTORE=put.jks KEYPASS=… ./build.sh izlaz.apk
 # Adrese i ključ za potpis ne spremaju se u repozitorij. Za nadogradnju bez brisanja aplikacije treba isti ključ i veći versionCode.
+# Prije izrade pokreni ./test.sh (provjera snimanja bez Androida).
 set -euo pipefail
 cd "$(dirname "$0")"; OUT=$(realpath -m "$1"); B=$(mktemp -d); JAR=/usr/lib/android-sdk/platforms/android-23/android.jar; PKG=io/github/jadrankounetic/kucniekran
 mkdir -p "$B/gen/$PKG" "$B/cls" "$B/stub" "$B/res/drawable-xhdpi" "$B/dex"; cp -r res/values "$B/res/"; cp ../icons/icon-192.png "$B/res/drawable-xhdpi/icon.png"

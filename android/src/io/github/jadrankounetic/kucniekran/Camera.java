@@ -12,11 +12,11 @@ import java.util.List;
 final class Camera extends Thread implements Rtsp.Sink {
   interface Ui { void status(String text); void size(int w, int h); }
   private static final String[] PATHS = { "/0/av0", "/onvif1", "/live/ch00_0", "/live/ch0", "/11", "/stream1", "/live/mpeg4", "/av_stream/ch0", "/" };
-  private final SharedPreferences prefs; private final Surface surface; private final Ui ui;
+  private final SharedPreferences prefs; private final Surface surface; private final Ui ui; private final Recorder rec;
   private volatile boolean stop = false; private volatile Rtsp rtsp;
   private MediaCodec codec; private boolean shown; private int misses = 0; private String now = ""; private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
 
-  Camera(SharedPreferences prefs, Surface surface, Ui ui) { super("kamera"); this.prefs = prefs; this.surface = surface; this.ui = ui; }
+  Camera(SharedPreferences prefs, Surface surface, Ui ui, Recorder rec) { super("kamera"); this.rec = rec; this.prefs = prefs; this.surface = surface; this.ui = ui; }
   void end() { // waits until the surface is no longer used
     stop = true; Rtsp r = rtsp; if (r != null) r.close(); interrupt();
     try { join(3000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
@@ -51,16 +51,17 @@ final class Camera extends Thread implements Rtsp.Sink {
       pause = Math.min(30, pause * 2);
     }
   }
-  private void drop() { if (codec != null) { try { codec.stop(); } catch (RuntimeException e) { /* it had failed */ } try { codec.release(); } catch (RuntimeException e) { /* same */ } codec = null; } }
+  private void drop() { rec.gap(); if (codec != null) { try { codec.stop(); } catch (RuntimeException e) { /* it had failed */ } try { codec.release(); } catch (RuntimeException e) { /* same */ } codec = null; } }
 
   @Override public void start(String mime, int w, int h) throws Exception {
     drop();
     MediaFormat f = MediaFormat.createVideoFormat(mime, w, h);
     f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2 * 1024 * 1024);
-    ui.size(w, h);
+    ui.size(w, h); rec.start(mime, w, h);
     codec = MediaCodec.createDecoderByType(mime); codec.configure(f, surface, null, 0); codec.start();
   }
   @Override public void picture(byte[] data, int size, long timeUs, boolean key) throws Exception {
+    rec.picture(data, timeUs, key); // (each picture has its own array)
     long until = System.nanoTime() + 2000000000L; int i;
     while ((i = codec.dequeueInputBuffer(10000)) < 0) { draw(); if (stop) return; if (System.nanoTime() > until) throw new IllegalStateException("dekoder je zastao"); }
     ByteBuffer b = codec.getInputBuffer(i); b.clear();
