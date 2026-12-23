@@ -44,9 +44,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
     left.addView(view, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
     status = new TextView(this); status.setTextColor(Color.WHITE); status.setTextSize(18); status.setGravity(Gravity.CENTER); int d = dp(16); status.setPadding(d, d, d, d);
     left.addView(status, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-    gear = new Button(this); gear.setText("Postavke kamere"); gear.setVisibility(View.GONE);
+    gear = new Button(this); gear.setText("Postavke kamere"); gear.setTextSize(18); gear.setAllCaps(false); // always there until the camera shows a picture
     FrameLayout.LayoutParams g = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.LEFT); g.setMargins(d, d, d, d); left.addView(gear, g);
     left.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { gear.setVisibility(View.VISIBLE); ui.removeCallbacks(hideGear); ui.postDelayed(hideGear, 6000); } });
+    status.setText("Kamera se pokreće…"); status.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { settings(); } });
     gear.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { settings(); } });
     left.addOnLayoutChangeListener(new View.OnLayoutChangeListener() { @Override public void onLayoutChange(View v, int l, int t, int r, int bo, int ol, int ot, int or, int ob) { if (r - l != or - ol || bo - t != ob - ot) ui.post(fit); } });
     root.addView(left, new LinearLayout.LayoutParams(0, -1, 75));
@@ -56,7 +57,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
     if (prefs.getString("host", "").isEmpty()) settings();
   }
   private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
-  private final Runnable hideGear = new Runnable() { @Override public void run() { gear.setVisibility(View.GONE); } };
+  private final Runnable hideGear = new Runnable() { @Override public void run() { if (status.getVisibility() == View.GONE) gear.setVisibility(View.GONE); } };
 
   // ---- the whole screen, without the bars of Android ----
   @Override public void onWindowFocusChanged(boolean on) {
@@ -91,7 +92,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
   @Override public void surfaceCreated(SurfaceHolder h) { ready = true; startCamera(); }
   @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int he) { }
   @Override public void surfaceDestroyed(SurfaceHolder h) { ready = false; stopCamera(); }
-  @Override public void status(final String t) { ui.post(new Runnable() { @Override public void run() { status.setText(t); status.setVisibility(t.isEmpty() ? View.GONE : View.VISIBLE); } }); }
+  @Override public void status(final String t) { ui.post(new Runnable() { @Override public void run() { status.setText(t); status.setVisibility(t.isEmpty() ? View.GONE : View.VISIBLE); gear.setVisibility(t.isEmpty() ? View.GONE : View.VISIBLE); } }); }
   @Override public void size(final int w, final int h) { ui.post(new Runnable() { @Override public void run() { if (w > 0 && h > 0) { vw = w; vh = h; fit.run(); } } }); }
   private final Runnable fit = new Runnable() { @Override public void run() { // the whole picture, never cut
     int w = left.getWidth(), h = left.getHeight(); if (w == 0 || h == 0) return;

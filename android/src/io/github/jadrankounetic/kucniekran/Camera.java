@@ -23,7 +23,7 @@ final class Camera extends Thread implements Rtsp.Sink {
   }
   @Override public void run() {
     String host = prefs.getString("host", ""), user = prefs.getString("user", ""), pass = prefs.getString("pass", ""), own = prefs.getString("url", "");
-    if (host.isEmpty() && own.isEmpty()) { ui.status("Kamera još nije podešena.\nDodirni ovdje, pa Postavke kamere."); return; }
+    if (host.isEmpty() && own.isEmpty()) { ui.status("Kamera još nije podešena.\nDodirni ovdje i upiši lozinku kamere."); return; }
     int pause = 2;
     while (!stop) {
       String err = null, good = prefs.getString("found", "");
