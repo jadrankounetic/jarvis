@@ -105,6 +105,8 @@ function tablet(hash, saved, query) {
   await waitFor(() => !A('pair').hidden, 'app unpaired');
   pass(html.className === '' && app.location.search === '?app=3', 'Obrazac za kod ne stane u traku: vraća se običan izgled');
   app.ekranIzgled('traka'); pass(html.className === 'traka' && /izgled=traka/.test(app.location.search), 'Aplikacija prebacuje izgled');
+  const slim = tablet('', saved, '?app=3&uski=1');
+  pass(slim.document.documentElement.className === 'uski' && slim.location.search === '?app=3&uski=1', 'Uži desni dio: sve 20 % manje, samo kad to traži aplikacija');
   tap('lampOff'); await waitFor(() => !U('pair').hidden, 'pair again');
   pass(/više nije spojen/.test(U('pairMsg').textContent) && !t2.localStorage.getItem('jarvis_wall'), 'Odspojeno: tablet to pokaže i zaboravi ključ');
   process.exit(0);

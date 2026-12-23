@@ -127,6 +127,6 @@ const callsSince = n => calls.slice(n).map(c => c.p);
   Object.defineProperty(w.navigator, 'onLine', { configurable: true, get: () => true }); netDown = false;
   pass(['A-KEY', 'G-KEY', 'O-KEY'].every((k, i) => w.localStorage.getItem(['jarvis_anthropic_key', 'jarvis_gemini_key', 'jarvis_openai_key'][i]) === k), 'Nijedan ključ nije izgubljen');
   click($('settingsBtn')); await sleep(30);
-  pass($('versionLabel').textContent === 'Verzija 15.27', 'Verzija 15.27');
+  pass($('versionLabel').textContent === 'Verzija 15.28', 'Verzija 15.28');
   process.exit(0);
 })().catch(e => { console.error('TEST ERROR', e); process.exit(1); });

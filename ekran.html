@@ -2,7 +2,7 @@
 <html lang="hr">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-XP8FAd9ZF+0s4PlCeKSxB8t8EuRL0MQcoZXgJ+VPjds='; style-src 'unsafe-inline'; img-src 'self'; connect-src https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-IWItmrw/rt2br6PGj2W9iKg+HWnqGiFiO1V/F7+z1eI='; style-src 'unsafe-inline'; img-src 'self'; connect-src https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111216">
 <meta name="robots" content="noindex">
@@ -74,6 +74,7 @@
     #app { flex-direction: row; } #acBox { margin: 0 8px 0 0; } .box { max-height: 420px; }
   }
   /* "Jedna traka": the Android app shows only a bar over the camera. 1rem = 16 px when the bar is 1300 px wide. */
+  html.uski { zoom: .8; } /* app 1.5: a fifth of the screen, everything 20 % smaller */
   html.traka { font-size: calc(100vw / 81.25); }
   .traka, .traka body { background: transparent; }
   .traka body { font-size: 1.0625rem; }
@@ -143,10 +144,10 @@
   var $ = function (id) { return document.getElementById(id); };
   var cfg = null, S = null, next = 0, loading = false, touched = 0, changes = 0, want = null, timer = null, acBusy = false, lampBusy = false, planBusy = false, msgTimer = null, loaded = Date.now();
   // ---- two looks, only inside the Android app (?app=3): the app places the window, the page changes its form ----
-  var APP = /[?&]app=3\b/.test(location.search), look = 'obicno', DAYS = ['ned', 'pon', 'uto', 'sri', 'čet', 'pet', 'sub'], MONTHS = ['siječnja', 'veljače', 'ožujka', 'travnja', 'svibnja', 'lipnja', 'srpnja', 'kolovoza', 'rujna', 'listopada', 'studenoga', 'prosinca'];
+  var APP = /[?&]app=3\b/.test(location.search), NARROW = /[?&]uski=1\b/.test(location.search), look = 'obicno', DAYS = ['ned', 'pon', 'uto', 'sri', 'čet', 'pet', 'sub'], MONTHS = ['siječnja', 'veljače', 'ožujka', 'travnja', 'svibnja', 'lipnja', 'srpnja', 'kolovoza', 'rujna', 'listopada', 'studenoga', 'prosinca'];
   function setLook(l) {
-    look = APP && l === 'traka' ? l : 'obicno'; document.documentElement.className = look === 'traka' ? 'traka' : ''; $('look').hidden = !APP;
-    if (APP) try { history.replaceState(null, '', location.pathname + '?app=3' + (look === 'traka' ? '&izgled=traka' : '') + location.hash); } catch (e) { /* the app sets it again */ }
+    look = APP && l === 'traka' ? l : 'obicno'; document.documentElement.className = look === 'traka' ? 'traka' : APP && NARROW ? 'uski' : ''; $('look').hidden = !APP;
+    if (APP) try { history.replaceState(null, '', location.pathname + '?app=3' + (NARROW ? '&uski=1' : '') + (look === 'traka' ? '&izgled=traka' : '') + location.hash); } catch (e) { /* the app sets it again */ }
   }
   function askLook(l) { if (APP) location.href = 'ekran-app:' + l; } // the app moves the window and answers with ekranIzgled(…)
   window.ekranIzgled = setLook;

@@ -31,7 +31,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.Calendar;
 
-/** One screen, two looks. "obicno": the camera (75 %) with the clock below it, Jarvis's page with the climate and the lights on the right.
+/** One screen, two looks. "obicno": the camera (80 %) with the clock below it, Jarvis's page with the climate and the lights on the right.
  *  "traka": the camera on the whole screen, the page as one bar over its bottom. The page asks for the other look (ekran-app:…). */
 public class MainActivity extends Activity implements SurfaceHolder.Callback, Camera.Ui {
   private final Handler ui = new Handler();
@@ -84,18 +84,18 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
   } };
   private final Runnable arrange = new Runnable() { @Override public void run() { // where the camera and the page stand
     int w = root.getWidth(), h = root.getHeight(); if (w == 0 || h == 0) return;
-    int cam = bar || full ? w : w * 3 / 4, m = w * 15 / 1000;
+    int cam = bar || full ? w : w * 4 / 5, m = w * 15 / 1000;
     column.setLayoutParams(new FrameLayout.LayoutParams(cam, h, Gravity.LEFT | Gravity.TOP));
-    FrameLayout.LayoutParams p = bar ? new FrameLayout.LayoutParams(w - 2 * m, h * 17 / 100, Gravity.BOTTOM | Gravity.LEFT) : new FrameLayout.LayoutParams(w - w * 3 / 4, h, Gravity.RIGHT | Gravity.TOP);
+    FrameLayout.LayoutParams p = bar ? new FrameLayout.LayoutParams(w - 2 * m, h * 17 / 100, Gravity.BOTTOM | Gravity.LEFT) : new FrameLayout.LayoutParams(w - w * 4 / 5, h, Gravity.RIGHT | Gravity.TOP);
     if (bar) p.setMargins(m, 0, m, m);
     web.setLayoutParams(p); web.setBackgroundColor(bar ? Color.TRANSPARENT : Color.rgb(17, 18, 22));
     split.run(); ui.post(fit);
   } };
   private void look(boolean b) { bar = b; prefs.edit().putString("izgled", b ? "traka" : "obicno").apply(); arrange.run(); tell(); }
   private void tell() { web.evaluateJavascript("window.ekranIzgled&&ekranIzgled('" + (bar ? "traka" : "obicno") + "')", null); }
-  private final Runnable split = new Runnable() { @Override public void run() { // the clock takes 70 % of what a 16 : 9 picture would leave, the camera the rest
+  private final Runnable split = new Runnable() { @Override public void run() { // the clock takes 70 % of what a 16 : 9 picture on three quarters of the screen would leave, the camera the rest
     int w = column.getWidth(), h = column.getHeight(); if (w == 0 || h == 0) return;
-    int room = full || bar ? 0 : (h - w * 9 / 16) * 7 / 10; boolean on = room >= dp(60);
+    int room = full || bar ? 0 : (h - root.getWidth() * 27 / 64) * 7 / 10; boolean on = room >= dp(60);
     LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) clock.getLayoutParams(); p.height = on ? room : 0; clock.setLayoutParams(p); clock.setVisibility(on ? View.VISIBLE : View.GONE);
     if (on) { float s = Math.min(room * 0.66f, w * 0.17f); time.setTextSize(TypedValue.COMPLEX_UNIT_PX, s); day.setTextSize(TypedValue.COMPLEX_UNIT_PX, s * 0.3f); }
   } };
@@ -130,7 +130,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
     open();
   }
   private static boolean own(Uri u) { Uri p = Uri.parse(Config.PAGE); return "https".equals(u.getScheme()) && p.getHost().equals(u.getHost()) && p.getPath().equals(u.getPath()); }
-  private void open() { failed = false; web.loadUrl(Config.PAGE + "?app=3" + (bar ? "&izgled=traka" : "") + (Config.PROXY.isEmpty() ? "" : "#p=" + Uri.encode(Config.PROXY))); }
+  private void open() { failed = false; web.loadUrl(Config.PAGE + "?app=3&uski=1" + (bar ? "&izgled=traka" : "") + (Config.PROXY.isEmpty() ? "" : "#p=" + Uri.encode(Config.PROXY))); }
   private void again() { failed = true; if (!full) web.setVisibility(View.INVISIBLE); ui.removeCallbacks(reopen); ui.postDelayed(reopen, 10000); }
   private final Runnable reopen = new Runnable() { @Override public void run() { web.loadUrl("about:blank"); open(); } };
 

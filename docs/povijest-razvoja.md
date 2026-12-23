@@ -1,6 +1,6 @@
 # J.A.R.V.I.S. — povijest razvoja po verzijama
 
-Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.27**.
+Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.28**.
 
 ## Ukratko: što je Jarvis
 
@@ -102,6 +102,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.25** (23. 12.) — popravak: izbor lampica za kućni ekran bio je prazan (čitalo se krivo polje spremljenih uređaja); ako uređaji nisu učitani, pri spajanju se sami osvježe.
 - **15.26** (23. 12.) — Android aplikacija "Jarvis ekran" 1.2 (`android/`): preko cijelog zaslona, lijevo 75 % kamera sa satom i datumom ispod (dodir na kameru: puni zaslon, tipka Natrag) (vlastiti RTSP klijent, H.264/H.265, adresa preko ONVIF-a), desno `ekran.html` u WebViewu. Gradi se s `android/build.sh`; adrese, lozinke i ključ za potpis nisu u repozitoriju. `ekran.html` prilagođen uskom prikazu.
 - **15.27** (23. 12.) — drugi izgled kućnog ekrana "Jedna traka" (kamera preko cijelog zaslona, sat, klima i lampice u traci na dnu) i tipka dolje desno za prebacivanje; Android aplikacija 1.3 pamti odabrani izgled. Aplikacija 1.4: polje sa satom 30 % niže, kamera dobiva to mjesto.
+- **15.28** (23. 12.) — kućni ekran: dio s klimom i lampicama 20 % uži i sitniji, kamera 80 % širine (Android aplikacija 1.5). Prethodni izgled čuva grana `backup/ekran-1.4`.
 
 ## Kako se klima upravlja (sažetak)
 
