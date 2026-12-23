@@ -22,10 +22,12 @@ import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -43,9 +45,9 @@ final class Clips extends FrameLayout {
   private static final String[] DAYS = { "nedjelja", "ponedjeljak", "utorak", "srijeda", "četvrtak", "petak", "subota" };
   private static final int BG = Color.rgb(17, 18, 22), BOX = Color.rgb(43, 45, 53), ORANGE = Color.rgb(243, 169, 59), TEXT = Color.rgb(245, 243, 238), SOFT = Color.rgb(201, 203, 211);
   private final Activity a; private final Recorder rec; private final SharedPreferences prefs; private final Handler ui = new Handler();
-  private final Button tabRing, tabKept, play, speed, save, delete; private final TextView info, title, clock; private final SeekBar bar; private final FrameLayout stage; private final TextureView view;
+  private final Button tabRing, tabMove, tabKept, play, speed, save, delete; private final TextView info, title, clock; private final SeekBar bar; private final FrameLayout stage; private final TextureView view;
   private final List<Object> rows = new ArrayList<Object>(); private final BaseAdapter adapter; private final ListView list;
-  private boolean kept = false, open = false, prepared = false, dragging = false; private Recorder.Clip now; private MediaPlayer player; private int fast = 1, vw = 16, vh = 9, turn = 0; private long seen = -1;
+  private int tab = 0; private boolean open = false, prepared = false, dragging = false; private final Runnable changed, zones; private Recorder.Clip now; private MediaPlayer player; private int fast = 1, vw = 16, vh = 9, turn = 0; private long seen = -1;
 
   abstract static class Tap implements View.OnClickListener { @Override public void onClick(View v) { tap(); } abstract void tap(); }
 
@@ -54,21 +56,23 @@ final class Clips extends FrameLayout {
     b.setMinWidth(0); b.setMinimumWidth(0); b.setMinHeight(0); b.setMinimumHeight(0); b.setPadding(Math.round(16 * d), 0, Math.round(16 * d), 0); b.setStateListAnimator(null); paint(a, b, color, textColor); b.setOnClickListener(t); return b;
   }
   static void paint(Activity a, Button b, int color, int textColor) { GradientDrawable g = new GradientDrawable(); g.setColor(color); g.setCornerRadius(14 * a.getResources().getDisplayMetrics().density); b.setBackground(g); b.setTextColor(textColor); }
-  static boolean loop(SharedPreferences p) { return p.getBoolean("krug", true); }
+  static int mode(SharedPreferences p) { return p.contains("nacin") ? p.getInt("nacin", Recorder.MOTION) : p.contains("krug") && !p.getBoolean("krug", true) ? Recorder.OFF : Recorder.MOTION; }
+  static int level(SharedPreferences p) { return p.getInt("osjetljivost", 1); }
   static int space(SharedPreferences p) { return p.getInt("prostor", 10); }
-  static void apply(SharedPreferences p, Recorder r) { r.set(loop(p), space(p) * Recorder.GB); }
+  static void apply(SharedPreferences p, Recorder r) { r.set(mode(p), space(p) * Recorder.GB); }
 
-  Clips(Activity act, Recorder r, SharedPreferences p) {
-    super(act); a = act; rec = r; prefs = p; setBackgroundColor(BG); setClickable(true); setVisibility(GONE);
+  Clips(Activity act, Recorder r, SharedPreferences p, Runnable changed, Runnable zones) {
+    super(act); this.changed = changed; this.zones = zones; a = act; rec = r; prefs = p; setBackgroundColor(BG); setClickable(true); setVisibility(GONE);
     LinearLayout all = new LinearLayout(a); addView(all, new LayoutParams(-1, -1));
     // the list
     LinearLayout left = column(all, 30); left.setPadding(dp(12), dp(12), dp(6), dp(12));
     LinearLayout head = row(left);
     head.addView(button(a, "‹  Natrag", BOX, TEXT, new Tap() { @Override void tap() { close(); } }), new LinearLayout.LayoutParams(0, dp(48), 1)); gap(head);
-    head.addView(button(a, "Prostor", BOX, TEXT, new Tap() { @Override void tap() { settings(); } }), new LinearLayout.LayoutParams(0, dp(48), 1));
+    head.addView(button(a, "Postavke", BOX, TEXT, new Tap() { @Override void tap() { settings(); } }), new LinearLayout.LayoutParams(0, dp(48), 1));
     LinearLayout tabs = row(left);
-    tabRing = button(a, "Stalno", BOX, TEXT, new Tap() { @Override void tap() { kept = false; load(true); } }); tabs.addView(tabRing, new LinearLayout.LayoutParams(0, dp(48), 1)); gap(tabs);
-    tabKept = button(a, "Sačuvano", BOX, TEXT, new Tap() { @Override void tap() { kept = true; load(true); } }); tabs.addView(tabKept, new LinearLayout.LayoutParams(0, dp(48), 1));
+    tabMove = button(a, "Pokret", BOX, TEXT, new Tap() { @Override void tap() { tab = 1; load(true); } }); tabRing = button(a, "Stalno", BOX, TEXT, new Tap() { @Override void tap() { tab = 0; load(true); } });
+    tabKept = button(a, "Sačuvano", BOX, TEXT, new Tap() { @Override void tap() { tab = 2; load(true); } });
+    for (Button b : new Button[] { tabMove, tabRing, tabKept }) { if (tabs.getChildCount() > 0) gap(tabs); b.setTextSize(15); b.setPadding(dp(2), 0, dp(2), 0); tabs.addView(b, new LinearLayout.LayoutParams(0, dp(48), b == tabKept ? 1.3f : 1)); }
     list = new ListView(a); list.setDivider(null); list.setFastScrollEnabled(true); left.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
     adapter = new BaseAdapter() {
       @Override public int getCount() { return rows.size(); } @Override public Object getItem(int i) { return rows.get(i); } @Override public long getItemId(int i) { return i; }
@@ -117,7 +121,7 @@ final class Clips extends FrameLayout {
 
   // ---- open and close ----
   boolean isOpen() { return open; }
-  void open() { open = true; seen = -1; setVisibility(VISIBLE); rec.cut(); now = null; load(true); ui.removeCallbacks(tick); ui.post(tick); }
+  void open() { tab = mode(prefs) == Recorder.ALWAYS ? 0 : 1; open = true; seen = -1; setVisibility(VISIBLE); rec.cut(); now = null; load(true); ui.removeCallbacks(tick); ui.post(tick); }
   void close() { open = false; ui.removeCallbacks(tick); release(); now = null; setVisibility(GONE); }
   void pause() { release(); }
 
@@ -127,7 +131,7 @@ final class Clips extends FrameLayout {
     if (player != null && prepared && !dragging) { int p = player.getCurrentPosition(); bar.setProgress(p); times(p); }
     ui.postDelayed(this, 500);
   } };
-  private List<Recorder.Clip> clips() { return Recorder.list(kept ? rec.kept : rec.ring); }
+  private List<Recorder.Clip> clips() { return Recorder.list(tab == 0 ? rec.ring : tab == 1 ? rec.move : rec.kept); }
 
   private static long mark(List<Recorder.Clip> l) { return l.isEmpty() ? 0 : l.size() + l.get(l.size() - 1).start * 1000 + l.get(0).start; }
 
@@ -135,19 +139,21 @@ final class Clips extends FrameLayout {
   private void load(boolean fresh) {
     List<Recorder.Clip> l = clips(); seen = mark(l); rows.clear(); String day = "";
     for (int i = l.size() - 1; i >= 0; i--) { String d = day(l.get(i).start); if (!d.equals(day)) { rows.add(d); day = d; } rows.add(l.get(i)); }
-    paint(a, tabRing, kept ? BOX : ORANGE, kept ? TEXT : Color.rgb(27, 20, 6)); paint(a, tabKept, kept ? ORANGE : BOX, kept ? Color.rgb(27, 20, 6) : TEXT);
-    save.setText(kept ? "U galeriju" : "Sačuvaj"); delete.setVisibility(kept ? VISIBLE : GONE);
+    Button[] tabs = { tabRing, tabMove, tabKept }; for (int i = 0; i < 3; i++) paint(a, tabs[i], i == tab ? ORANGE : BOX, i == tab ? Color.rgb(27, 20, 6) : TEXT);
+    save.setText(tab == 2 ? "U galeriju" : "Sačuvaj"); delete.setVisibility(tab == 2 ? VISIBLE : GONE); int mode = mode(prefs);
+    String none = tab == 2 ? "Još nema sačuvanih snimki.\nTipka Snimi ili Sačuvaj sprema ih ovamo." : tab == 1 ? (mode == Recorder.MOTION ? "Još nema snimki pokreta.\nSnimka nastaje kad se pred kamerom nešto pomakne." : "Snimanje na pokret je isključeno.\nUključi ga pod Postavke.")
+      : mode == Recorder.ALWAYS ? "Još nema snimki.\nPrva stiže čim kamera pošalje sliku." : "Stalno snimanje je isključeno.\nUključi ga pod Postavke.";
     adapter.notifyDataSetChanged();
-    if (fresh) { release(); now = null; list.setSelection(0); bar.setProgress(0); clock.setText(""); say(l.isEmpty() ? (kept ? "Još nema sačuvanih snimki.\nTipka Snimi ili Sačuvaj sprema ih ovamo." : loop(prefs) ? "Još nema snimki.\nPrva stiže čim kamera pošalje sliku." : "Stalno snimanje je isključeno.\nUključi ga pod Prostor.") : "Odaberi snimku s popisa."); }
-    long size = 0, secs = 0; for (Recorder.Clip c : l) { size += c.size; secs += c.secs; }
+    if (fresh) { release(); now = null; list.setSelection(0); bar.setProgress(0); clock.setText(""); say(l.isEmpty() ? none : "Odaberi snimku s popisa."); }
+    long size = 0, secs = 0; for (Recorder.Clip c : tab == 2 ? l : Recorder.list(rec.ring, rec.move)) size += c.size; for (Recorder.Clip c : l) secs += c.secs;
     String prob = rec.problem();
-    info.setText(prob.isEmpty() ? kept ? gb(size) + ", ne briše se samo" : (loop(prefs) ? "" : "Isključeno. ") + gb(size) + " od " + space(prefs) + " GB, " + hours(secs) : prob);
+    info.setText(prob.isEmpty() ? tab == 2 ? gb(size) + ", ne briše se samo" : "Ovdje " + hours(secs) + ". Zauzeto " + gb(size) + " od " + space(prefs) + " GB." : prob);
   }
   private static String gb(long b) { return b < Recorder.GB ? Math.round(b / 1048576f) + " MB" : String.format(Locale.ROOT, "%.1f GB", b / (float) Recorder.GB).replace('.', ','); }
   private static String hours(long s) { return s < 3600 ? s / 60 + " min" : Math.round(s / 3600f) + " h"; }
   private static String hm(long ms) { Calendar c = Calendar.getInstance(); c.setTimeInMillis(ms); int m = c.get(Calendar.MINUTE); return c.get(Calendar.HOUR_OF_DAY) + (m < 10 ? ":0" : ":") + m; }
   private static String ms(int t) { t /= 1000; return t / 60 + (t % 60 < 10 ? ":0" : ":") + t % 60; }
-  private String label(Recorder.Clip c) { return kept ? hm(c.start) + "   (" + ms(c.secs * 1000) + ")" : hm(c.start) + " – " + hm(c.start + c.secs * 1000L); }
+  private String label(Recorder.Clip c) { return tab == 0 ? hm(c.start) + " – " + hm(c.start + c.secs * 1000L) : hm(c.start) + "   (" + ms(c.secs * 1000) + ")"; }
   private static String day(long t) {
     Calendar c = Calendar.getInstance(), n = Calendar.getInstance(); c.setTimeInMillis(t); String date = c.get(Calendar.DAY_OF_MONTH) + ". " + (c.get(Calendar.MONTH) + 1) + ".";
     if (c.get(Calendar.YEAR) == n.get(Calendar.YEAR) && c.get(Calendar.DAY_OF_YEAR) == n.get(Calendar.DAY_OF_YEAR)) return "danas, " + date;
@@ -180,10 +186,10 @@ final class Clips extends FrameLayout {
   private void seek(int t) { if (player != null && prepared) { if (Build.VERSION.SDK_INT >= 26) player.seekTo(Math.max(0, Math.min(t, player.getDuration() - 200))); } }
   private void jump(int d) { if (player != null && prepared) seek(player.getCurrentPosition() + d); }
   private void next() { // the circle plays on into the following piece
-    if (!kept) for (Recorder.Clip c : clips()) if (c.start > now.start) { if (c.start - now.start - now.secs * 1000L < 20000) { show(c); return; } break; }
+    if (tab == 0) for (Recorder.Clip c : clips()) if (c.start > now.start) { if (c.start - now.start - now.secs * 1000L < 20000) { show(c); return; } break; }
     play.setText("Pokreni");
   }
-  private void times(int p) { if (player == null || !prepared) return; clock.setText(kept ? ms(p) + " / " + ms(player.getDuration()) : at(now.start + p)); }
+  private void times(int p) { if (player == null || !prepared) return; clock.setText(tab == 2 ? ms(p) + " / " + ms(player.getDuration()) : at(now.start + p)); }
   private static String at(long t) { Calendar c = Calendar.getInstance(); c.setTimeInMillis(t); return String.format(Locale.ROOT, "%d:%02d:%02d", c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), c.get(Calendar.SECOND)); }
   private final Runnable fit = new Runnable() { @Override public void run() {
     int w = stage.getWidth(), h = stage.getHeight(); if (w == 0 || h == 0) return; int nw = w, nh = Math.round((float) w * vh / vw); if (nh > h) { nh = h; nw = Math.round((float) h * vw / vh); }
@@ -194,7 +200,7 @@ final class Clips extends FrameLayout {
   private void toast(String t) { Toast.makeText(a, t, Toast.LENGTH_LONG).show(); }
   private void save() {
     if (now == null) { toast("Prvo odaberi snimku s popisa."); return; }
-    if (kept) { gallery(now); return; }
+    if (tab == 2) { gallery(now); return; }
     boolean ok = rec.keep(now); toast(ok ? "Snimka je sačuvana i neće se sama obrisati." : "Snimka se nije mogla sačuvati."); if (ok) load(true);
   }
   private void delete() {
@@ -218,23 +224,35 @@ final class Clips extends FrameLayout {
       result = r; ui.post(new Runnable() { @Override public void run() { toast(result); } });
     } }.start();
   }
+  private RadioGroup choice(LinearLayout box, boolean row, int now, int[] values, String... names) {
+    RadioGroup g = new RadioGroup(a); g.setOrientation(row ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+    for (int i = 0; i < names.length; i++) { RadioButton r = new RadioButton(a); r.setText(names[i]); r.setTextSize(17); r.setId(1000 + values[i]); r.setPadding(0, dp(6), dp(20), dp(6)); g.addView(r); }
+    g.check(1000 + now); box.addView(g); return g;
+  }
   private void settings() {
-    long used = 0, secs = 0; for (Recorder.Clip c : Recorder.list(rec.ring)) { used += c.size; secs += c.secs; }
+    long used = 0, secs = 0; for (Recorder.Clip c : Recorder.list(rec.ring, rec.move)) { used += c.size; secs += c.secs; }
     final long perHour = secs > 600 ? used * 3600 / secs : 0; final int most = Math.max(1, (int) ((rec.free() + used - Recorder.RESERVE) / Recorder.GB)); final long free = rec.free();
     final int[] g = { Math.min(space(prefs), most) };
     LinearLayout box = new LinearLayout(a); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(24), dp(12), dp(24), 0);
-    final CheckBox on = new CheckBox(a); on.setText("Snimaj stalno, najstarije se samo briše"); on.setTextSize(17); on.setChecked(loop(prefs)); box.addView(on);
-    LinearLayout l = row(box); l.setPadding(0, dp(16), 0, 0); final TextView big = text(26, 0), hint = text(15, 0); big.setTextColor(on.getCurrentTextColor()); hint.setTextColor(on.getCurrentTextColor()); big.setGravity(Gravity.CENTER);
+    final RadioGroup how = choice(box, false, mode(prefs), new int[] { Recorder.MOTION, Recorder.ALWAYS, Recorder.OFF }, "Snimaj samo kad se nešto miče", "Snimaj stalno", "Ne snimaj samo (ostaje tipka Snimi)");
+    int ink = ((RadioButton) how.getChildAt(0)).getCurrentTextColor();
+    TextView st = text(15, ink); st.setText("Osjetljivost na pokret"); st.setPadding(0, dp(14), 0, 0); box.addView(st);
+    final RadioGroup sens = choice(box, true, level(prefs), new int[] { 0, 1, 2 }, "niska", "srednja", "visoka");
+    final Runnable store = new Runnable() { @Override public void run() {
+      prefs.edit().putInt("nacin", how.getCheckedRadioButtonId() - 1000).putInt("osjetljivost", sens.getCheckedRadioButtonId() - 1000).putInt("prostor", g[0]).apply(); apply(prefs, rec); changed.run();
+      ui.postDelayed(new Runnable() { @Override public void run() { if (open) load(false); } }, 700);
+    } };
+    final AlertDialog[] dialog = new AlertDialog[1];
+    box.addView(button(a, "Područje koje se prati…", BOX, TEXT, new Tap() { @Override void tap() { store.run(); dialog[0].dismiss(); zones.run(); } }), new LinearLayout.LayoutParams(-2, dp(48)));
+    LinearLayout l = row(box); l.setPadding(0, dp(18), 0, 0); final TextView big = text(26, ink), hint = text(15, ink); big.setGravity(Gravity.CENTER);
     final Runnable show = new Runnable() { @Override public void run() {
       big.setText(g[0] + " GB");
-      hint.setText((perHour > 0 ? "Stane oko " + Math.max(1, g[0] * Recorder.GB / perHour) + " h snimke." : "Koliko sati stane vidjet će se nakon prvih snimki.") + "\nNajviše što sada stane: " + most + " GB. Slobodno na tabletu: " + gb(free) + ".\nKad smanjiš prostor, najstarije snimke odmah se brišu. Sačuvane snimke ne ulaze u ovaj prostor.");
+      hint.setText((perHour > 0 ? "Stane oko " + Math.max(1, g[0] * Recorder.GB / perHour) + " h snimke." : "Koliko sati stane vidjet će se nakon prvih snimki.") + "\nNajviše što sada stane: " + most + " GB. Slobodno na tabletu: " + gb(free) + ".\nKad ponestane prostora, najstarije snimke se brišu. Sačuvane snimke ne ulaze u ovaj prostor.");
     } };
     l.addView(button(a, "−", BOX, TEXT, new Tap() { @Override void tap() { g[0] = Math.max(1, g[0] - 1); show.run(); } }), new LinearLayout.LayoutParams(dp(72), dp(56)));
     l.addView(big, new LinearLayout.LayoutParams(0, -2, 1));
     l.addView(button(a, "+", BOX, TEXT, new Tap() { @Override void tap() { g[0] = Math.min(most, g[0] + 1); show.run(); } }), new LinearLayout.LayoutParams(dp(72), dp(56)));
-    box.addView(hint); show.run();
-    new AlertDialog.Builder(a).setTitle("Prostor za stalno snimanje").setView(box).setNegativeButton("Odustani", null).setPositiveButton("Spremi", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface d, int w) {
-      prefs.edit().putBoolean("krug", on.isChecked()).putInt("prostor", g[0]).apply(); apply(prefs, rec); ui.postDelayed(new Runnable() { @Override public void run() { if (open) load(false); } }, 700);
-    } }).show();
+    box.addView(hint); show.run(); ScrollView sc = new ScrollView(a); sc.addView(box);
+    dialog[0] = new AlertDialog.Builder(a).setTitle("Postavke snimanja").setView(sc).setNegativeButton("Odustani", null).setPositiveButton("Spremi", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface d, int w) { store.run(); } }).show();
   }
 }

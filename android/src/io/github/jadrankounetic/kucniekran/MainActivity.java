@@ -4,14 +4,17 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.PixelCopy;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
@@ -40,18 +43,23 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
   private SharedPreferences prefs; private FrameLayout left; private SurfaceView view; private TextView status; private Button gear; private WebView web;
   private LinearLayout column, clock; private TextView time, day; private Button back; private boolean full = false, bar = false; private FrameLayout root;
   private Camera camera; private boolean ready = false, failed = false; private int vw = 16, vh = 9;
-  private Recorder rec; private Clips clips; private LinearLayout keys; private final Button[] shoot = new Button[2]; // "Snimi" beside the clock and over the camera
+  private Recorder rec; private Clips clips; private LinearLayout keys; private final Button[] shoot = new Button[2], lists = new Button[2];
+  private Motion motion; private Zones zones; private TextView hint; private boolean editing = false; private HandlerThread eye; private Handler eyes; private Bitmap snap; private volatile boolean looking = false;
+  private final int[] px = new int[320 * 180], luma = new int[Motion.W * Motion.H]; // "Snimi" beside the clock and over the camera
 
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
     prefs = getSharedPreferences("kamera", MODE_PRIVATE);
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
-    File dir = getExternalFilesDir(null); rec = new Recorder(dir != null ? dir : getFilesDir()); rec.start(); Clips.apply(prefs, rec); clips = new Clips(this, rec, prefs);
+    File dir = getExternalFilesDir(null); rec = new Recorder(dir != null ? dir : getFilesDir()); rec.start(); Clips.apply(prefs, rec); motion = new Motion(Clips.level(prefs), prefs.getString("podrucje", "")); eye = new HandlerThread("pokret"); eye.start(); eyes = new Handler(eye.getLooper()); snap = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888);
+    clips = new Clips(this, rec, prefs, new Runnable() { @Override public void run() { motion.set(Clips.level(prefs), prefs.getString("podrucje", "")); } }, new Runnable() { @Override public void run() { editZones(); } });
     bar = "traka".equals(prefs.getString("izgled", ""));
     root = new FrameLayout(this); root.setBackgroundColor(Color.rgb(17, 18, 22));
     left = new FrameLayout(this); left.setBackgroundColor(Color.BLACK);
     view = new SurfaceView(this); view.getHolder().addCallback(this);
     left.addView(view, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+    zones = new Zones(this); zones.setVisibility(View.GONE); left.addView(zones, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+    hint = new TextView(this); hint.setText("Dodirni polja koja se NE prate. Zatamnjena polja ne pokreću snimanje."); hint.setTextColor(Color.WHITE); hint.setTextSize(17); hint.setBackgroundColor(Color.argb(200, 0, 0, 0)); hint.setPadding(dp(14), dp(8), dp(14), dp(8)); hint.setVisibility(View.GONE);
     status = new TextView(this); status.setTextColor(Color.WHITE); status.setTextSize(18); status.setGravity(Gravity.CENTER); int d = dp(16); status.setPadding(d, d, d, d);
     left.addView(status, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
     gear = new Button(this); gear.setText("Postavke kamere"); gear.setTextSize(18); gear.setAllCaps(false); // always there until the camera shows a picture
@@ -62,6 +70,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
     left.addOnLayoutChangeListener(new View.OnLayoutChangeListener() { @Override public void onLayoutChange(View v, int l, int t, int r, int bo, int ol, int ot, int or, int ob) { if (r - l != or - ol || bo - t != ob - ot) ui.post(fit); } });
     back = new Button(this); back.setText("‹  Natrag"); back.setTextSize(18); back.setAllCaps(false); back.setVisibility(View.GONE);
     FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.RIGHT); bp.setMargins(d, d, d, d); left.addView(back, bp);
+    left.addView(hint, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
     back.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { full(false); } });
     column = new LinearLayout(this); column.setOrientation(LinearLayout.VERTICAL); column.setBackgroundColor(Color.BLACK);
     column.addView(left, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -86,18 +95,38 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
     shoot[i] = Clips.button(this, "● Snimi", back, Color.WHITE, new Clips.Tap() { @Override void tap() { rec.own(!rec.wanted()); shot.run(); } });
     l.addView(shoot[i], new LinearLayout.LayoutParams(-2, dp(52)));
     LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(52)); p.setMargins(dp(10), 0, 0, 0);
-    l.addView(Clips.button(this, "Snimke", back, Color.WHITE, new Clips.Tap() { @Override void tap() { clips.open(); } }), p); return l;
+    lists[i] = Clips.button(this, "Snimke", back, Color.WHITE, new Clips.Tap() { @Override void tap() { clips.open(); } }); l.addView(lists[i], p); return l;
   }
   private int drawn = -1; private boolean ran = false;
   private final Runnable shot = new Runnable() { @Override public void run() { // what the button says is what the recorder does
     long s = rec.since(); boolean on = rec.wanted(); int now = on ? 1 : 0; long t = s > 0 ? (System.currentTimeMillis() - s) / 1000 : 0;
     String text = !on ? "● Snimi" : s > 0 ? "■ Zaustavi " + t / 60 + (t % 60 < 10 ? ":0" : ":") + t % 60 : "■ Čekam kameru";
-    for (int i = 0; i < 2; i++) { shoot[i].setText(text); if (drawn != now) Clips.paint(MainActivity.this, shoot[i], on ? Color.rgb(200, 45, 45) : i == 0 ? Color.rgb(43, 45, 53) : Color.argb(200, 28, 30, 36), Color.WHITE); }
+    String list = rec.moving() ? "Snimke ●" : "Snimke"; // the dot: a movement is being recorded
+    for (int i = 0; i < 2; i++) { shoot[i].setText(text); if (!list.contentEquals(lists[i].getText())) lists[i].setText(list); if (drawn != now) Clips.paint(MainActivity.this, shoot[i], on ? Color.rgb(200, 45, 45) : i == 0 ? Color.rgb(43, 45, 53) : Color.argb(200, 28, 30, 36), Color.WHITE); }
     if (s > 0) ran = true;
     if (drawn == 1 && !on && (ran || !rec.problem().isEmpty())) Toast.makeText(MainActivity.this, rec.problem().isEmpty() ? "Snimka je spremljena: Snimke → Sačuvano." : rec.problem(), Toast.LENGTH_LONG).show();
     if (!on) ran = false;
     drawn = now; ui.removeCallbacks(this); ui.postDelayed(this, 500);
   } };
+
+  // ---- movement: a small copy of the picture a few times a second ----
+  private final Runnable watch = new Runnable() { @Override public void run() {
+    ui.removeCallbacks(this); ui.postDelayed(this, 400);
+    if (!ready || status.getVisibility() != View.GONE) { motion.reset(); return; } // no picture: begin anew when it is back
+    if (Clips.mode(prefs) != Recorder.MOTION || looking) return;
+    looking = true;
+    try { PixelCopy.request(view, snap, new PixelCopy.OnPixelCopyFinishedListener() { @Override public void onPixelCopyFinished(int r) { try { if (r == PixelCopy.SUCCESS) see(); } catch (RuntimeException e) { /* the next one */ } finally { looking = false; } } }, eyes); }
+    catch (RuntimeException e) { looking = false; } // the surface is just going away
+  } };
+  private void see() { // (its own thread) 320 × 180 → 64 × 36 grey cells
+    snap.getPixels(px, 0, 320, 0, 0, 320, 180);
+    for (int y = 0; y < Motion.H; y++) for (int x = 0; x < Motion.W; x++) {
+      int s = 0; for (int j = 0; j < 5; j++) for (int i = 0; i < 5; i++) { int c = px[(y * 5 + j) * 320 + x * 5 + i]; s += (c >> 16 & 255) * 3 + (c >> 8 & 255) * 6 + (c & 255); }
+      luma[y * Motion.W + x] = s / 250;
+    }
+    if (motion.feed(luma)) rec.motion();
+  }
+  private void editZones() { clips.close(); zones.set(prefs.getString("podrucje", "")); editing = true; full(true); }
 
   // ---- the clock under the camera; the camera alone on the whole screen ----
   private static final String[] DAYS = { "nedjelja", "ponedjeljak", "utorak", "srijeda", "četvrtak", "petak", "subota" };
@@ -126,6 +155,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
     if (on) { float s = Math.min(room * 0.7f, w * 0.17f); time.setTextSize(TypedValue.COMPLEX_UNIT_PX, s); day.setTextSize(TypedValue.COMPLEX_UNIT_PX, s * 0.32f); }
   } };
   private void full(boolean on) {
+    if (!on && editing) { editing = false; prefs.edit().putString("podrucje", zones.get()).apply(); motion.set(Clips.level(prefs), zones.get()); Toast.makeText(this, "Područje je spremljeno.", Toast.LENGTH_SHORT).show(); }
+    zones.setVisibility(on && editing ? View.VISIBLE : View.GONE); hint.setVisibility(on && editing ? View.VISIBLE : View.GONE); back.setText(on && editing ? "Gotovo" : "‹  Natrag");
     full = on; web.setVisibility(on ? View.GONE : failed ? View.INVISIBLE : View.VISIBLE); back.setVisibility(on ? View.VISIBLE : View.GONE);
     ui.removeCallbacks(hideGear); gear.setVisibility(on || status.getVisibility() == View.VISIBLE ? View.VISIBLE : View.GONE); if (on) ui.postDelayed(hideGear, 6000);
     arrange.run();
@@ -175,7 +206,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
     int wide = Math.round((float) h * vw / vh); if (!bar && !full && wide > w && wide * 6 <= w * 7) { nw = wide; nh = h; }
     FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) view.getLayoutParams(); int at = bar && !full ? Gravity.TOP | Gravity.CENTER_HORIZONTAL : Gravity.CENTER; // above the bar as much as it can be
     if (p.width == nw && p.height == nh && p.gravity == at) return;
-    p.width = nw; p.height = nh; p.gravity = at; view.setLayoutParams(p);
+    p.width = nw; p.height = nh; p.gravity = at; view.setLayoutParams(p); zones.setLayoutParams(new FrameLayout.LayoutParams(nw, nh, at));
   } };
 
   private EditText field(LinearLayout box, String label, String value, int type) {
@@ -198,7 +229,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
         startCamera();
       } }).show();
   }
-  @Override protected void onResume() { super.onResume(); web.onResume(); tick.run(); shot.run(); }
-  @Override protected void onPause() { ui.removeCallbacks(tick); ui.removeCallbacks(shot); clips.pause(); web.onPause(); super.onPause(); }
-  @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); stopCamera(); clips.close(); rec.end(); web.destroy(); super.onDestroy(); }
+  @Override protected void onResume() { super.onResume(); web.onResume(); tick.run(); shot.run(); watch.run(); }
+  @Override protected void onPause() { ui.removeCallbacks(tick); ui.removeCallbacks(shot); ui.removeCallbacks(watch); clips.pause(); web.onPause(); super.onPause(); }
+  @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); stopCamera(); clips.close(); rec.end(); eye.quitSafely(); web.destroy(); super.onDestroy(); }
 }

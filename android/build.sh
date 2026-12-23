@@ -12,7 +12,7 @@ package io.github.jadrankounetic.kucniekran;
 final class Config { static final String PAGE = "https://jadrankounetic.github.io/jarvis/ekran.html", PROXY = "${PROXY:-}", CAMERA = "${CAMERA:-}"; }
 J
 J="javac -nowarn -encoding UTF-8 -source 8 -target 8 -Xlint:-options"
-$J -bootclasspath "$JAR" -d "$B/stub" stub/android/webkit/*.java
+$J -bootclasspath "$JAR" -d "$B/stub" stub/android/webkit/*.java stub/android/view/*.java
 $J -bootclasspath "$JAR" -cp "$B/stub" -d "$B/cls" src/$PKG/*.java "$B/gen/$PKG/Config.java"
 dalvik-exchange --dex --min-sdk-version=26 --output="$B/dex/classes.dex" "$B/cls"
 aapt package -f -M AndroidManifest.xml -S "$B/res" -I "$JAR" -F "$B/a.apk"
