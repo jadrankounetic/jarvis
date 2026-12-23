@@ -1,6 +1,6 @@
 # J.A.R.V.I.S. — povijest razvoja po verzijama
 
-Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.23**.
+Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.24**.
 
 ## Ukratko: što je Jarvis
 
@@ -98,6 +98,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.21** (22. 12.) — Claude aplikacija kao klijent Jarvisa (posrednik v18): konektor `/mcp` (MCP, OAuth s PKCE) za aplikaciju Claude na korisnikovoj pretplati, bez API ključa. "Spoji Claude" (jaka lozinka) pokaže adresu i jednokratni kod; "odspoji Claude" prekida sve veze. Alati: stanje kuće, raspored (samo čitanje), popis za kupovinu s dućanima, istraživanja; bez paljenja uređaja, vrata i računala. Zajednički popis na posredniku sada pamti i dućan. Dubinsko istraživanje: "dubinski istraži …" pripremi pitanje za aplikaciju Claude, rezultat se spremi u Jarvisa (zadnjih 20), stiže obavijest; "pokaži istraživanja", "pročitaj istraživanje"; alat `deep_research`. Testovi `tests/posrednik-mcp.test.mjs`, `tests/claude-app.test.js`.
 - **15.22** (22. 12.) — nakon simulacije svih područja u pravom Chromeu (116 provjera, vanjski servisi simulirani): "prebaci se na Gemini/GPT/Claude" radi bez AI-ja; kad nema interneta ili AI servis ne odgovara, jedna jasna poruka na hrvatskom umjesto niza engleskih; natpis ANTHROPIC u traci više nije odrezan.
 - **15.23** (23. 12.) — kućni ekran za tablet na zidu (`ekran.html`, posrednik v19): klima (vanjska i podešena temperatura, +/−, način rada) i jedan odabrani prekidač ("Lampice"; bira se u postavkama) s dnevnim rasporedom paljenja i gašenja koji izvršava posrednik. "Spoji kućni ekran" (jaka lozinka) daje jednokratni kod; tablet dobiva vlastiti ključ (`/wall`) koji ne otvara ništa drugo; "odspoji kućni ekran" ukida ključeve i raspored. Kamera je u drugoj aplikaciji u podijeljenom zaslonu. Testovi `tests/ekran.test.js`, `tests/posrednik-ekran.test.mjs`.
+- **15.24** (23. 12.) — "spoji kućni ekran", "spoji Claude" i njihovo odspajanje rade i kad mikrofon čuje "spoj"/"odspoj".
 
 ## Kako se klima upravlja (sažetak)
 

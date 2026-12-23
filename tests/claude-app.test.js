@@ -74,7 +74,7 @@ const last = () => spoken[spoken.length - 1] || '';
   const card = t => [...j.d.querySelectorAll('.card-util')].filter(c => c.querySelector('.card-header').textContent.includes(t)).pop();
   await say('dubinski istraži toplinske pumpe za stan'); await idle();
   pass(/spoji Claude/.test(last()) && X.list.length === 0, 'Bez spojenog Claudea: Jarvis kaže što prvo napraviti');
-  await say('spoji Claude');
+  await say('spoj Claude');
   pass(j.open() && /Jaka lozinka/.test(j.$('pwTitle').textContent), '"spoji Claude" traži jaku lozinku');
   await j.type(STRONG); await idle();
   const c = card('SPOJI CLAUDE');

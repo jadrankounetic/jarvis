@@ -59,11 +59,12 @@ function tablet(hash, saved) {
   const type = async t => { $('textInput').value = t; click(w, $('textSend')); await sleep(100); };
   const card = () => [...d.querySelectorAll('.card-util')].filter(c => c.querySelector('.card-header').textContent.includes('KUĆNI EKRAN')).pop();
   await sleep(300);
-  await type('spoji kućni ekran');
+  await type('spoj kućni ekran'); // the microphone often drops the last letter
+ 
   await waitFor(() => $('pwModal').dataset.open === 'true', 'password'); $('pwInput').value = PW; click(w, $('pwConfirm'));
   await waitFor(card, 'card'); await sleep(100);
   const code = /[A-Z0-9]{4}-[A-Z0-9]{4}/.exec(card().textContent)[0];
-  pass(card().textContent.includes('example.github.io/jarvis/ekran.html') && card().textContent.includes('proxy.example'), '"spoji kućni ekran" → jaka lozinka → adresa i kod');
+  pass(card().textContent.includes('example.github.io/jarvis/ekran.html') && card().textContent.includes('proxy.example'), '"spoj(i) kućni ekran" → jaka lozinka → adresa i kod');
   pass(JSON.parse(kv.get('wall')).lamp.name === 'Lampice', 'Uređaj "Lampice" odabran sam');
   const t = tablet(`#p=${encodeURIComponent('https://proxy.example')}&k=${code}`), T = id => t.document.getElementById(id);
   await waitFor(() => T('temp').textContent === '21°', 'tablet');

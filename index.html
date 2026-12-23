@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-gMZVWBE0LMSaE2+A0VVWXTNj3hnG1PHuHMXQotckSnY=' https://accounts.google.com/gsi/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https: data: blob:; frame-src https://maps.google.com https://www.google.com https://accounts.google.com; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-AGghyIZnaD+7htLUMvXSHGOsDE/lEsG3PmtVvbF+BGk=' https://accounts.google.com/gsi/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https: data: blob:; frame-src https://maps.google.com https://www.google.com https://accounts.google.com; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#000308">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1635,7 +1635,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.23';
+  const JARVIS_VERSION = '15.24';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -6461,8 +6461,8 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(researchCheck, 1500); });
   function matchClaudeIntent(t) {
     const raw = String(t || '').trim(), x = normText(raw).replace(/[.!?]+$/, '').trim();
-    if (/^(spoji|povezi|poveži)( mi)? (aplikaciju )?(claude?a?|klod\w*)( aplikaciju)?( s jarvisom)?$/.test(x)) return { a: 'on' };
-    if (/^(odspoji|otkaci)( mi)? (aplikaciju )?(claude?a?|klod\w*)( aplikaciju)?$/.test(x)) return { a: 'off' };
+    if (/^(spoji?|spojiti|povezi?)( mi)? (aplikaciju )?(claude?a?|klod\w*)( aplikaciju)?( s jarvisom)?$/.test(x)) return { a: 'on' };
+    if (/^(odspoji?|otkaci)( mi)? (aplikaciju )?(claude?a?|klod\w*)( aplikaciju)?$/.test(x)) return { a: 'off' };
     if (/^(pokazi|prikazi)( mi)?( sva| moja)? istrazivanja$|^(moja )?istrazivanja$/.test(x)) return { a: 'list' };
     let m = /^(?:procitaj|otvori|pokazi|prikazi)(?: mi)?(?: zadnje| dubinsko)? istrazivanje(?: broj)?(?: (\d+))?$/.exec(x);
     if (m) return { a: 'read', n: Number(m[1]) || 0 };
@@ -6554,8 +6554,8 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
   }
   function matchWallIntent(t) {
     const x = normText(String(t || '')).replace(/[.!?]+$/, '').trim(), what = '(?:kucni ekran|kucne ekrane|zidni ekran|ekran na zidu|tablet(?: na zid\\w*)?)';
-    if (new RegExp(`^(?:spoji|povezi|dodaj|postavi|napravi)(?: mi)? (?:novi |jos jedan )?${what}$`).test(x)) return { a: 'on' };
-    if (new RegExp(`^odspoji(?: mi)? (?:sve )?${what}$`).test(x) || /^(?:iskljuci|ukloni|makni) (?:sve )?(?:kucni ekran|kucne ekrane)$/.test(x)) return { a: 'off' }; // "isključi tablet" can be a smart plug
+    if (new RegExp(`^(?:spoji?|spojiti|spojimo|povezi?|dodaj|postavi|napravi)(?: mi)? (?:novi |jos jedan )?${what}$`).test(x)) return { a: 'on' };
+    if (new RegExp(`^odspoj(?:i|iti)?(?: mi)? (?:sve )?${what}$`).test(x) || /^(?:iskljuci|ukloni|makni) (?:sve )?(?:kucni ekran|kucne ekrane)$/.test(x)) return { a: 'off' }; // "isključi tablet" can be a smart plug
     return null;
   }
   async function voiceWall(userText, it, lang) {
