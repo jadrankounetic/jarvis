@@ -5,6 +5,8 @@
 // 4) Računala: program "Jarvis PC" na računalu preuzima naredbe i datoteke (/agent/*).
 // 6) Zajednički popis za kupovinu: Jarvis ga usklađuje (/jarvis/shop), a mala stranica shop.html s tajnom
 //    poveznicom smije samo čitati i mijenjati taj popis (/shop?t=…) — ništa drugo.
+// 7) Kućni ekran: tablet na zidu (ekran.html) s vlastitim ključem vidi i mijenja klimu i jedan odabrani prekidač (lampice) s
+//    dnevnim rasporedom (/wall) — ništa drugo.
 // 5) Izmjena koda: pokreće GitHub provjeru izmjene, odobrava je, odbija ili vraća prethodnu verziju (/jarvis/code/*).
 // Potrebno na Cloudflareu: KV veza JARVIS_KV, tajne TUYA_ID, TUYA_SECRET, HON_EMAIL, HON_PASSWORD, Cron "* * * * *".
 // AI agent u pozadini: tajna ANTHROPIC_API_KEY (i TAVILY_API_KEY ako agent smije pretraživati web).
@@ -13,7 +15,7 @@
 const ALLOWED_ORIGINS = ['https://<korisnik>.github.io'];
 const TUYA_HOST = /^https:\/\/openapi(-[a-z]+)?\.tuya(eu|us|cn|in)\.com$/;
 const PASS = ['client_id', 'sign', 't', 'sign_method', 'access_token', 'nonce', 'content-type'];
-const VERSION = 18; // 18: konektor za aplikaciju Claude (/mcp) i dubinsko istraživanje; 17: i zahtjev za izmjenu koda traži jaku lozinku; 16: novi uređaj za obavijesti traži jaku lozinku, popis uređaja; jedan neispravan zapis više ne zaustavlja raspored; 15: računala su isključena dok ih vlasnik ne uključi jakom lozinkom, na ograničeno vrijeme; 14: agent s rokom trajanja ("radi do 19:30") — posrednik ga nakon roka sam obriše i javi; 13: AI agent u pozadini (tajna ANTHROPIC_API_KEY; za web još TAVILY_API_KEY) — zadaci po rasporedu, najviše 20 provjera dnevno; 12: jaka lozinka (tajna JARVIS_PASSWORD) za odobrenje i vraćanje koda te dodavanje i uklanjanje računala, s blokadom nakon 5 pogrešnih pokušaja; 11: pravila čitaju vanjsku temperaturu s klime (prognoza samo ako klima ne javlja); 10: vanjska temperatura s klime (hOn tempOutdoor); 9: pravila preko noći (npr. 22:00–07:00); 8: 8: pravila po vanjskoj temperaturi, obavijesti na mobitel (Web Push), tjedni izvještaj; 7: 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
+const VERSION = 19; // 19: kućni ekran (ekran.html, /wall); 18: konektor za aplikaciju Claude (/mcp) i dubinsko istraživanje; 17: i zahtjev za izmjenu koda traži jaku lozinku; 16: novi uređaj za obavijesti traži jaku lozinku, popis uređaja; jedan neispravan zapis više ne zaustavlja raspored; 15: računala su isključena dok ih vlasnik ne uključi jakom lozinkom, na ograničeno vrijeme; 14: agent s rokom trajanja ("radi do 19:30") — posrednik ga nakon roka sam obriše i javi; 13: AI agent u pozadini (tajna ANTHROPIC_API_KEY; za web još TAVILY_API_KEY) — zadaci po rasporedu, najviše 20 provjera dnevno; 12: jaka lozinka (tajna JARVIS_PASSWORD) za odobrenje i vraćanje koda te dodavanje i uklanjanje računala, s blokadom nakon 5 pogrešnih pokušaja; 11: pravila čitaju vanjsku temperaturu s klime (prognoza samo ako klima ne javlja); 10: vanjska temperatura s klime (hOn tempOutdoor); 9: pravila preko noći (npr. 22:00–07:00); 8: 8: pravila po vanjskoj temperaturi, obavijesti na mobitel (Web Push), tjedni izvještaj; 7: 7: zajednički popis za kupovinu (/jarvis/shop, /shop); 6: 6: izmjena koda preko GitHuba; 5: 5: datoteke za računalo čekaju 24 h dok se ne javi; // 3: Cron writes KV only every ~10 min (free KV: 1000 writes/day); 4: računala (Jarvis PC)
 const MAX_FILE = 20 * 1024 * 1024; // KV value limit is 25 MiB
 
 // hOn (kao službena aplikacija; prema otvorenom projektu pyhOn)
@@ -43,7 +45,7 @@ export default {
     const cors = {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': PASS.join(', ') + ', x-tuya-base, x-jarvis-t, x-jarvis-sign, x-jarvis-pw, x-file-name, x-file-type',
+      'Access-Control-Allow-Headers': PASS.join(', ') + ', x-tuya-base, x-jarvis-t, x-jarvis-sign, x-jarvis-pw, x-file-name, x-file-type, x-wall',
       'Access-Control-Expose-Headers': 'x-file-name, x-file-type',
       'Access-Control-Max-Age': '86400',
       'Vary': 'Origin',
@@ -52,6 +54,10 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === '/shop') {
       try { return json({ success: true, result: await shopPublic(request, env, url) }, 200, cors); }
+      catch (e) { return json({ success: false, msg: String(e && e.message || e) }, e.status || 200, cors); }
+    }
+    if (url.pathname === '/wall' || url.pathname === '/wall/claim') {
+      try { return json({ success: true, result: await wallPublic(request, env, url) }, 200, cors); }
       catch (e) { return json({ success: false, msg: String(e && e.message || e) }, e.status || 200, cors); }
     }
     if (url.pathname.startsWith('/jarvis/')) {
@@ -90,7 +96,7 @@ export default {
 // The strong password: secret JARVIS_PASSWORD on Cloudflare. Whoever steals the Access Secret from a browser can sign
 // requests, but cannot approve code, roll it back, or add and remove computers without this password.
 // Five wrong tries in 15 minutes pause all tries for 15 minutes. Until the secret is set, v12 behaves like v11.
-const ADMIN_PATHS = [['POST', '/jarvis/auth/check'], ['POST', '/jarvis/code/request'], ['POST', '/jarvis/code/approve'], ['POST', '/jarvis/code/rollback'], ['POST', '/jarvis/pc/pair'], ['DELETE', '/jarvis/pc'], ['POST', '/jarvis/pc/access'], ['POST', '/jarvis/mcp/open'], ['POST', '/jarvis/ai/tasks']];
+const ADMIN_PATHS = [['POST', '/jarvis/auth/check'], ['POST', '/jarvis/code/request'], ['POST', '/jarvis/code/approve'], ['POST', '/jarvis/code/rollback'], ['POST', '/jarvis/pc/pair'], ['DELETE', '/jarvis/pc'], ['POST', '/jarvis/pc/access'], ['POST', '/jarvis/mcp/open'], ['POST', '/jarvis/ai/tasks'], ['POST', '/jarvis/wall/open']];
 const ADMIN_TRIES = 5, ADMIN_PAUSE = 15 * 60000;
 async function adminCheck(env, header) {
   if (!env.JARVIS_PASSWORD) return;
@@ -124,6 +130,7 @@ async function jarvisRoute(method, url, body, env, reqOrigin) {
     return { success: true, result: { version: VERSION, kv: !!env.JARVIS_KV, tuya: !!(env.TUYA_ID && env.TUYA_SECRET), hon: !!(env.HON_EMAIL && env.HON_PASSWORD), shop: !!env.JARVIS_KV, code: !!(env.GITHUB_TOKEN && env.GITHUB_REPO),
       ai: !!env.ANTHROPIC_API_KEY, aiWeb: !!env.TAVILY_API_KEY, admin: !!env.JARVIS_PASSWORD, adminShort: !!env.JARVIS_PASSWORD && String(env.JARVIS_PASSWORD).length < 10,
       pcUntil: env.JARVIS_KV ? await pcUntil(env) : 0, mcp: env.JARVIS_KV ? !!(await env.JARVIS_KV.get('mcp_on')) : false,
+      wall: env.JARVIS_KV ? (await kvGet(env, 'wall_keys', [])).length : 0,
       cron: env.JARVIS_KV ? Number(await env.JARVIS_KV.get('cron_at')) || 0 : 0 } };
   }
   if (p === '/jarvis/timers') {
@@ -162,6 +169,7 @@ async function jarvisRoute(method, url, body, env, reqOrigin) {
   if (p.startsWith('/jarvis/mcp')) return { success: true, result: await mcpRoute(method, url, body, env) };
   if (p === '/jarvis/research') return { success: true, result: await researchRoute(method, url, body, env) };
   if (p.startsWith('/jarvis/ai/')) return { success: true, result: await aiRoute(method, url, body, env) };
+  if (p.startsWith('/jarvis/wall')) return { success: true, result: await wallJarvis(method, url, body, env) };
   if (p.startsWith('/jarvis/shop')) return { success: true, result: await shopJarvis(method, url, body, env) };
   if (p.startsWith('/jarvis/code/')) return { success: true, result: await codeRoute(method, url, body, env) };
   if (p.startsWith('/jarvis/pc')) return { success: true, result: await pcRoute(method, url, body, env) };
@@ -756,6 +764,111 @@ async function shopPublic(request, env, url) {
     await env.JARVIS_KV.put('shop', JSON.stringify(list));
   }
   return { items: list.filter(i => !i.del).map(i => ({ id: i.id, text: i.text, done: i.done })) };
+}
+
+// ---------- Kućni ekran (tablet na zidu) ----------
+// wall_keys = [{ h: sha256 of the tablet's key, at }]; wall = { base, lamp: { id, code, name }, from, to }. The tablet never
+// gets the Tuya, hOn or Jarvis secrets: only its own key, which allows the climate and that one switch.
+// The daily schedule is two ordinary timers (wall_on, wall_off), so it runs also when the tablet is off.
+const WALL_MAX = 5, WALL_OPEN = 600, WALL_MODES = [0, 1, 2, 4, 6];
+const wallHash = k => sha256('wall\n' + k);
+const isHm = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || ''));
+async function wallPlan(env, cfg) {
+  const on = (await kvGet(env, 'timers', [])).some(t => t && t.id === 'wall_on');
+  return { on, from: cfg.from || '17:00', to: cfg.to || '23:00' };
+}
+async function wallPlanPut(env, cfg, on) { // both timers are written together, for the switch chosen now
+  const old = await kvGet(env, 'timers', []), rest = old.filter(t => t && !['wall_on', 'wall_off'].includes(t.id)), mine = [];
+  if (on && cfg.lamp) for (const [id, time, value] of [['wall_on', cfg.from, true], ['wall_off', cfg.to, false]])
+    mine.push(timerClean({ id, kind: 'tuya', label: cfg.lamp.name, desc: value ? 'upali (kućni ekran)' : 'ugasi (kućni ekran)', tz: 'Europe/Zagreb', repeat: true, time, loops: '1111111', base: cfg.base, devId: cfg.lamp.id, commands: [{ code: cfg.lamp.code, value }] }));
+  if (mine.length || rest.length !== old.length) await env.JARVIS_KV.put('timers', JSON.stringify([...rest.slice(-98), ...mine]));
+}
+async function wallJarvis(method, url, body, env) { // Jarvis's side (signed requests)
+  needKv(env);
+  const p = url.pathname, b = body || {};
+  if (p === '/jarvis/wall/open' && method === 'POST') { // adminCheck already passed
+    if (!env.JARVIS_PASSWORD) throw new Error('za kućni ekran na Cloudflareu prvo postavi tajnu JARVIS_PASSWORD');
+    const code = [...crypto.getRandomValues(new Uint8Array(8))].map(x => PAIR_ABC[x % PAIR_ABC.length]).join('');
+    await env.JARVIS_KV.put('wall_open:' + (await wallHash(code)).slice(0, 40), String(Date.now() + WALL_OPEN * 1000), { expirationTtl: WALL_OPEN });
+    return { code: code.slice(0, 4) + '-' + code.slice(4) };
+  }
+  if (p === '/jarvis/wall/config' && method === 'POST') { // which switch the tablet may use
+    const l = b.lamp || {};
+    if (!TUYA_HOST.test(b.base || '') || !/^\w{6,40}$/.test(l.id || '') || !/^switch(_led)?(_\d+)?$/.test(l.code || '')) throw new Error('neispravan uređaj');
+    const old = await kvGet(env, 'wall', {}), now = { ...old, base: b.base, lamp: { id: l.id, code: l.code, name: String(l.name || 'Lampice').slice(0, 40) } };
+    if (JSON.stringify(now) !== JSON.stringify(old)) {
+      const on = (await wallPlan(env, old)).on;
+      await env.JARVIS_KV.put('wall', JSON.stringify(now));
+      if (on) await wallPlanPut(env, now, true); // the schedule moves to the new switch
+    }
+    return { lamp: now.lamp };
+  }
+  if (p === '/jarvis/wall' && method === 'GET') { const cfg = await kvGet(env, 'wall', {}); return { screens: (await kvGet(env, 'wall_keys', [])).map(k => ({ at: k.at })), lamp: cfg.lamp || null, plan: await wallPlan(env, cfg) }; }
+  if (p === '/jarvis/wall' && method === 'DELETE') { await wallPlanPut(env, {}, false); await env.JARVIS_KV.delete('wall_keys'); await env.JARVIS_KV.delete('wall'); return { screens: [] }; }
+  throw new Error('nepoznata putanja ' + p);
+}
+async function wallPublic(request, env, url) { // the tablet's side
+  needKv(env);
+  const no = (msg, status) => { const e = new Error(msg); e.status = status; return e; };
+  if (url.pathname === '/wall/claim') {
+    if (request.method !== 'POST') throw no('nepoznata radnja', 405);
+    const code = String((await request.json().catch(() => ({}))).code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const k = 'wall_open:' + (await wallHash(code)).slice(0, 40), until = code.length === 8 ? Number(await env.JARVIS_KV.get(k)) || 0 : 0;
+    if (until < Date.now()) throw no('Kod nije ispravan ili je istekao — zatraži novi u Jarvisu.', 403);
+    await env.JARVIS_KV.delete(k); // one use
+    const key = b64url(crypto.getRandomValues(new Uint8Array(32)));
+    await env.JARVIS_KV.put('wall_keys', JSON.stringify([...await kvGet(env, 'wall_keys', []), { h: await wallHash(key), at: Date.now() }].slice(-WALL_MAX)));
+    return { key };
+  }
+  const key = request.headers.get('x-wall') || '';
+  const h = /^[\w-]{40,64}$/.test(key) ? await wallHash(key) : '';
+  if (!h || !(await kvGet(env, 'wall_keys', [])).some(k => k.h === h)) throw no('Ovaj ekran više nije spojen.', 403);
+  const cfg = await kvGet(env, 'wall', {});
+  if (request.method === 'POST') {
+    const b = await request.json().catch(() => ({}));
+    if (b.op === 'ac') {
+      const c = { mac: String(b.mac || ''), on: b.on !== false };
+      if (!c.mac) throw new Error('nepoznata klima');
+      if (b.temp != null) { const t = Math.round(Number(b.temp)); if (!(t >= 16 && t <= 30)) throw new Error('temperatura mora biti od 16 do 30 °C'); c.temp = t; }
+      if (b.mode != null) { if (!WALL_MODES.includes(b.mode)) throw new Error('nepoznat način rada'); c.mode = b.mode; }
+      return await honSet(env, c);
+    }
+    if (!cfg.lamp) throw new Error('lampice još nisu odabrane u Jarvisu');
+    if (b.op === 'lamp') {
+      await wallTuya(env, cfg.base, 'POST', `/v1.0/iot-03/devices/${cfg.lamp.id}/commands`, { commands: [{ code: cfg.lamp.code, value: !!b.on }] });
+      return { on: !!b.on };
+    }
+    if (b.op === 'plan') {
+      const now = { ...cfg, from: b.from, to: b.to };
+      if (!isHm(b.from) || !isHm(b.to)) throw new Error('neispravno vrijeme');
+      if (b.on && b.from === b.to) throw new Error('paljenje i gašenje ne mogu biti u isto vrijeme');
+      await wallPlanPut(env, now, !!b.on);
+      if (cfg.from !== b.from || cfg.to !== b.to) await env.JARVIS_KV.put('wall', JSON.stringify(now));
+      return { on: !!b.on, from: b.from, to: b.to };
+    }
+    throw new Error('nepoznata radnja');
+  }
+  const [ac, lampOn, plan] = await Promise.all([
+    env.HON_EMAIL && env.HON_PASSWORD ? honDevices(env, false).then(l => { const a = l.find(x => x.type === 'AC'); return a ? { mac: a.mac, limits: a.limits, state: a.state || null } : null; }, () => null) : null,
+    cfg.lamp ? wallTuya(env, cfg.base, 'GET', `/v1.0/iot-03/devices/${cfg.lamp.id}/status`).then(st => { const s = (st || []).find(v => v.code === cfg.lamp.code); return s ? !!s.value : null; }, () => null) : null,
+    wallPlan(env, cfg)]);
+  return { ac, lamp: cfg.lamp ? { name: cfg.lamp.name, on: lampOn } : null, plan };
+}
+// The Tuya token is kept while this copy of the Worker lives: the free Tuya plan has a monthly limit of calls.
+let wallTok = null;
+async function wallTuya(env, base, method, path, body) {
+  if (!base || !env.TUYA_ID || !env.TUYA_SECRET) throw new Error('Smart Life nije podešen');
+  for (let i = 0; i < 2; i++) {
+    if (!wallTok || wallTok.base !== base || wallTok.exp < Date.now()) {
+      const t = await tuyaSigned(env, base, 'GET', '/v1.0/token?grant_type=1');
+      if (!t.success) throw new Error('Smart Life trenutno ne odgovara');
+      wallTok = { base, token: t.result.access_token, exp: Date.now() + Math.max(60, (Number(t.result.expire_time) || 600) - 300) * 1000 };
+    }
+    const j = await tuyaSigned(env, base, method, path, body, wallTok.token);
+    if (j.success) return j.result;
+    if (i || ![1010, 1011, 1012].includes(j.code)) throw new Error('Smart Life nije prihvatio naredbu' + (j.code ? ` (${j.code})` : ''));
+    wallTok = null; // the token expired early
+  }
 }
 
 // ---------- Pravila po vanjskoj temperaturi ----------

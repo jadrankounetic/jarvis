@@ -1,6 +1,6 @@
 # J.A.R.V.I.S. — povijest razvoja po verzijama
 
-Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.22**.
+Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.23**.
 
 ## Ukratko: što je Jarvis
 
@@ -18,7 +18,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - Tekst za korisnika na hrvatskom; sažetak izmjene u `.jarvis-izmjena.md`.
 - Kod izravnog spremanja na `main` (izvan GitHub obrasca) verzija (`JARVIS_VERSION` i "Verzija X" u testovima) podiže se ručno. Od 14. 12. 2026. bez posebne kopije u `backups/` (prethodne verzije su u povijesti GitHuba).
 - Korisnik je 14. 12. 2026. dao trajno dopuštenje: kad svi testovi prođu, nova verzija se sprema na GitHub (`main`) bez traženja potvrde.
-- Nakon izmjene skripte u `index.html`, `shop.html` ili `rollback.html` obavezno `node tools/csp.js`; bez osvježenog otiska preglednik ne pokreće stranicu. Bez `onclick` i sličnih atributa.
+- Nakon izmjene skripte u `index.html`, `shop.html`, `ekran.html` ili `rollback.html` obavezno `node tools/csp.js`; bez osvježenog otiska preglednik ne pokreće stranicu. Bez `onclick` i sličnih atributa.
 - Promjena posrednika (`proxy/`) zahtijeva da korisnik ručno zalijepi novi kod na Cloudflare; u kopiji za Cloudflare `ALLOWED_ORIGINS` mora sadržavati adresu Jarvisove stranice.
 - Dnevnik razgovora s Claudeom: `docs/dnevnik-razgovora.md` (javno, bez lozinki i ključeva).
 
@@ -97,6 +97,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.20** (22. 12.) — i zahtjev za izmjenu koda ("promijeni svoj kod") traži jaku lozinku, koju provjerava posrednik (v17); prije je lozinku tražilo samo odobrenje.
 - **15.21** (22. 12.) — Claude aplikacija kao klijent Jarvisa (posrednik v18): konektor `/mcp` (MCP, OAuth s PKCE) za aplikaciju Claude na korisnikovoj pretplati, bez API ključa. "Spoji Claude" (jaka lozinka) pokaže adresu i jednokratni kod; "odspoji Claude" prekida sve veze. Alati: stanje kuće, raspored (samo čitanje), popis za kupovinu s dućanima, istraživanja; bez paljenja uređaja, vrata i računala. Zajednički popis na posredniku sada pamti i dućan. Dubinsko istraživanje: "dubinski istraži …" pripremi pitanje za aplikaciju Claude, rezultat se spremi u Jarvisa (zadnjih 20), stiže obavijest; "pokaži istraživanja", "pročitaj istraživanje"; alat `deep_research`. Testovi `tests/posrednik-mcp.test.mjs`, `tests/claude-app.test.js`.
 - **15.22** (22. 12.) — nakon simulacije svih područja u pravom Chromeu (116 provjera, vanjski servisi simulirani): "prebaci se na Gemini/GPT/Claude" radi bez AI-ja; kad nema interneta ili AI servis ne odgovara, jedna jasna poruka na hrvatskom umjesto niza engleskih; natpis ANTHROPIC u traci više nije odrezan.
+- **15.23** (23. 12.) — kućni ekran za tablet na zidu (`ekran.html`, posrednik v19): klima (vanjska i podešena temperatura, +/−, način rada) i jedan odabrani prekidač ("Lampice"; bira se u postavkama) s dnevnim rasporedom paljenja i gašenja koji izvršava posrednik. "Spoji kućni ekran" (jaka lozinka) daje jednokratni kod; tablet dobiva vlastiti ključ (`/wall`) koji ne otvara ništa drugo; "odspoji kućni ekran" ukida ključeve i raspored. Kamera je u drugoj aplikaciji u podijeljenom zaslonu. Testovi `tests/ekran.test.js`, `tests/posrednik-ekran.test.mjs`.
 
 ## Kako se klima upravlja (sažetak)
 

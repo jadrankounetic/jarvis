@@ -1,0 +1,17 @@
+{
+  "id": "./ekran.html",
+  "name": "Kućni ekran",
+  "short_name": "Kućni ekran",
+  "description": "Klima i lampice na tabletu",
+  "lang": "hr",
+  "start_url": "./ekran.html",
+  "scope": "./ekran.html",
+  "display": "standalone",
+  "background_color": "#111216",
+  "theme_color": "#111216",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

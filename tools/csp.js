@@ -1,6 +1,6 @@
 // Content-Security-Policy za Jarvisove stranice.
 // Preglednik izvršava samo skriptu čiji je otisak (sha256) upisan u stranici, pa ubačeni kod ne može raditi.
-// Nakon SVAKE izmjene skripte u index.html, shop.html ili rollback.html pokreni:  node tools/csp.js
+// Nakon SVAKE izmjene skripte u index.html, shop.html, ekran.html ili rollback.html pokreni:  node tools/csp.js
 // (GitHub obrazac to radi sam; test tests/csp.test.js pada ako je otisak zastario.)   Samo provjera: node tools/csp.js --check
 const fs = require('fs');
 const path = require('path');
@@ -11,6 +11,7 @@ const GOOGLE = 'https://accounts.google.com';
 const PAGES = {
   'index.html': h => `default-src 'none'; script-src ${h} ${GOOGLE}/gsi/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com ${GOOGLE}/gsi/; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https: data: blob:; frame-src https://maps.google.com https://www.google.com ${GOOGLE}; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'`,
   'shop.html': h => `default-src 'none'; script-src ${h}; style-src 'unsafe-inline'; img-src 'self'; connect-src https:; base-uri 'none'; form-action 'none'`,
+  'ekran.html': h => `default-src 'none'; script-src ${h}; style-src 'unsafe-inline'; img-src 'self'; connect-src https:; manifest-src 'self'; base-uri 'none'; form-action 'none'`,
   'rollback.html': h => `default-src 'none'; script-src ${h}; style-src 'unsafe-inline'; img-src 'self'; connect-src https:; base-uri 'none'; form-action 'none'`,
 };
 const TAG = /<meta http-equiv="Content-Security-Policy" content="[^"]*">\n/;

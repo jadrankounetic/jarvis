@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="hr">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-do1veCPH+hDi5s1rAtOrstUVBIm8rSGOwcR9D+0+RJc='; style-src 'unsafe-inline'; img-src 'self'; connect-src https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111216">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Kućni ekran</title>
+<link rel="manifest" href="ekran.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; }
+  body { background: #111216; color: #f5f3ee; font: 16px/1.2 system-ui, Roboto, "Segoe UI", sans-serif; -webkit-user-select: none; user-select: none; }
+  button, input { font: inherit; color: inherit; }
+  button { border: 0; cursor: pointer; touch-action: manipulation; }
+  button:active { filter: brightness(1.25); }
+  button:focus-visible, input:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  button:disabled, input:disabled { opacity: .5; }
+  [hidden] { display: none !important; }
+  h2 { margin: 0; font-size: 21px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #app { height: 100%; min-height: 384px; padding: 8px; display: flex; flex-direction: column; }
+  .box { flex: 1 1 0; min-height: 0; border-radius: 20px; padding: 12px 14px 14px; display: flex; flex-direction: column; justify-content: space-between; }
+  #acBox { background: #1c1b31; margin-bottom: 8px; }
+  #lampBox { background: #1c1e24; }
+  .row { display: flex; align-items: center; justify-content: space-between; }
+  .soft { color: #c3c3dc; }
+  #out b { font-size: 21px; font-weight: 500; }
+  .switch { width: 54px; height: 44px; padding: 7px 0; background: none; flex: none; }
+  .switch span { display: block; height: 30px; border-radius: 15px; background: #676b78; padding: 3px; }
+  .switch i { display: block; width: 24px; height: 24px; border-radius: 50%; background: #fff; }
+  .switch[aria-checked=true] span { background: #f3a93b; }
+  .switch[aria-checked=true] i { margin-left: 24px; }
+  .round { width: 72px; height: 72px; border-radius: 50%; background: #3c3a68; font-size: 36px; line-height: 1; padding: 0; flex: none; }
+  #temp { font-size: 58px; line-height: 1; font-weight: 300; color: #ffd08a; }
+  .off #temp { color: #b4b3cc; }
+  .center { text-align: center; }
+  #modes { display: flex; margin: 0 -3px; }
+  #modes button { flex: 1; height: 46px; border-radius: 14px; margin: 0 3px; padding: 0; background: #3c3a68; }
+  .pair { display: flex; margin: 0 -4px; }
+  .pair > * { flex: 1 1 0; min-width: 0; margin: 0 4px; }
+  .pair button { height: 56px; border-radius: 16px; background: #363942; font-size: 18px; font-weight: 500; }
+  #modes button.sel, .pair button.sel { background: #f3a93b; color: #1b1406; }
+  #lampState:before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: #676b78; margin-right: 8px; vertical-align: -1px; }
+  #lampState.lit:before { background: #f3a93b; }
+  .time { position: relative; display: flex; align-items: center; justify-content: space-between; height: 48px; border-radius: 14px; background: #2b2d35; padding: 0 12px; }
+  .time span { color: #c9cbd3; }
+  .time b { font-size: 19px; font-weight: 400; }
+  .time input { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; border: 0; opacity: 0; } /* the time itself is shown in 24 hours, whatever the language of the tablet */
+  .time:focus-within { outline: 3px solid #fff; outline-offset: 2px; }
+  #msg { position: fixed; left: 8px; right: 8px; bottom: 8px; padding: 12px 16px; border-radius: 14px; background: #5b2028; color: #fff; }
+  #msg.info { background: #363942; }
+  #pair { max-width: 460px; margin: 0 auto; padding: 24px 20px; }
+  #pair h1 { font-weight: 500; font-size: 25px; margin: 0 0 8px; }
+  #pair label { display: block; margin: 16px 0 6px; }
+  #pair input { width: 100%; height: 52px; padding: 0 14px; border-radius: 14px; border: 1px solid #676b78; background: #1c1e24; -webkit-user-select: text; user-select: text; }
+  #pair button { width: 100%; height: 56px; border-radius: 16px; margin-top: 20px; background: #f3a93b; color: #1b1406; font-weight: 500; }
+  #pairMsg { color: #ffb0ba; min-height: 24px; margin-top: 14px; }
+  @media (max-height: 479px) { /* low window, e.g. with the browser's own bars */
+    .round { width: 56px; height: 56px; font-size: 30px; } #temp { font-size: 42px; } #modes button { height: 40px; }
+    .pair button { height: 44px; } .time { height: 42px; } .box { padding: 6px 14px 10px; } .switch { height: 38px; padding: 4px 0; }
+  }
+  @media (min-width: 680px) { /* the whole screen: side by side */
+    #app { flex-direction: row; } #acBox { margin: 0 8px 0 0; } .box { max-height: 420px; }
+  }
+</style>
+</head>
+<body>
+<div id="pair" hidden>
+  <h1>Kućni ekran</h1>
+  <div class="soft">U Jarvisu na mobitelu reci „spoji kućni ekran“ i ovdje prepiši adresu i kod s kartice.</div>
+  <form id="pairForm" autocomplete="off">
+    <label for="addr">Adresa</label>
+    <input id="addr" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="ime.workers.dev">
+    <label for="code">Kod</label>
+    <input id="code" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="12" placeholder="XXXX-XXXX">
+    <button type="submit">Spoji ekran</button>
+  </form>
+  <div id="pairMsg" role="alert"></div>
+</div>
+<main id="app" hidden>
+  <section class="box" id="acBox" aria-label="Klima">
+    <div class="row"><h2>Klima</h2><span id="out"></span><button type="button" class="switch" id="power" role="switch" aria-label="Klima" aria-checked="false"><span><i></i></span></button></div>
+    <div class="row"><button type="button" class="round" id="down" aria-label="Smanji temperaturu">−</button><div class="center"><div id="temp" aria-live="polite">–</div><div id="mode" class="soft">učitavam…</div></div><button type="button" class="round" id="up" aria-label="Povećaj temperaturu">+</button></div>
+    <div id="modes"><button type="button" data-mode="1">Hladi</button><button type="button" data-mode="4">Grije</button><button type="button" data-mode="2">Suši</button><button type="button" data-mode="0">Auto</button></div>
+  </section>
+  <section class="box" id="lampBox" aria-label="Lampice">
+    <div class="row"><h2 id="lampName">Lampice</h2><span id="lampState" role="status">učitavam…</span></div>
+    <div class="pair"><button type="button" id="lampOn">Upali</button><button type="button" id="lampOff">Ugasi</button></div>
+    <div class="row"><span>Raspored, svaki dan</span><button type="button" class="switch" id="plan" role="switch" aria-label="Raspored" aria-checked="false"><span><i></i></span></button></div>
+    <div class="pair"><label class="time"><span>Pali</span><b id="fromText"></b><input type="time" id="from"></label><label class="time"><span>Gasi</span><b id="toText"></b><input type="time" id="to"></label></div>
+  </section>
+</main>
+<div id="msg" role="alert" hidden></div>
+<script>
+(function () {
+  'use strict';
+  // The tablet holds only its own key; it opens the climate and one switch (lampice), nothing else of Jarvis.
+  // State is read every 5 minutes, and at once when someone comes to the screen: the free Tuya plan limits the calls.
+  var KEY = 'jarvis_wall', POLL = 5 * 60000, RETRY = 60000, MODES = { 0: 'automatski', 1: 'hlađenje', 2: 'sušenje', 3: 'sušenje', 4: 'grijanje', 5: 'ventilator', 6: 'ventilator' };
+  var $ = function (id) { return document.getElementById(id); };
+  var cfg = null, S = null, next = 0, loading = false, touched = 0, changes = 0, want = null, timer = null, acBusy = false, lampBusy = false, planBusy = false, msgTimer = null, loaded = Date.now();
+  function load() { try { cfg = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { cfg = null; } }
+  function save() { try { if (cfg) localStorage.setItem(KEY, JSON.stringify(cfg)); else localStorage.removeItem(KEY); } catch (e) { /* private mode: works until the page is closed */ } }
+  function say(text, info) {
+    clearTimeout(msgTimer); $('msg').textContent = text || ''; $('msg').className = info ? 'info' : ''; $('msg').hidden = !text;
+    if (text) msgTimer = setTimeout(function () { $('msg').hidden = true; }, 7000);
+  }
+  function call(base, path, body, key, done) { // done(error, result)
+    var x = new XMLHttpRequest();
+    x.open(body ? 'POST' : 'GET', base + path, true); x.timeout = 30000;
+    if (key) x.setRequestHeader('x-wall', key);
+    if (body) x.setRequestHeader('Content-Type', 'application/json');
+    x.onload = function () {
+      var j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* below */ }
+      if (j && j.success) return done(null, j.result);
+      done({ status: x.status, msg: (j && j.msg) || 'Posrednik ne odgovara.' });
+    };
+    x.onerror = x.ontimeout = function () { done({ status: 0, msg: 'Nema veze s internetom.' }); };
+    x.send(body ? JSON.stringify(body) : null);
+  }
+  function api(body, done) {
+    var used = cfg;
+    call(cfg.p, '/wall', body, cfg.k, function (e, r) {
+      if (cfg !== used) return;
+      if (e && e.status === 403) { cfg = null; save(); showPair(e.msg); return; } // disconnected in Jarvis
+      done(e, r);
+    });
+  }
+
+  // ---- first start: address + one-time code ----
+  function showPair(msg) { $('app').hidden = true; $('msg').hidden = true; $('pair').hidden = false; $('pairMsg').textContent = msg || ''; }
+  function claim(addr, code) {
+    var p = String(addr || '').trim().replace(/\/+$/, ''); if (p && !/^https?:\/\//i.test(p)) p = 'https://' + p;
+    if (!/^https:\/\/[^\/\s]+$/i.test(p)) { $('pairMsg').textContent = 'Provjeri adresu.'; return; }
+    $('pairMsg').textContent = 'Spajam…';
+    call(p, '/wall/claim', { code: code }, '', function (e, r) {
+      if (e) { $('pairMsg').textContent = e.status ? e.msg : 'Ne mogu do te adrese. Provjeri adresu i internet.'; return; }
+      cfg = { p: p, k: r.key }; save(); $('code').value = ''; start();
+    });
+  }
+  $('pairForm').addEventListener('submit', function (e) { e.preventDefault(); claim($('addr').value, $('code').value); });
+
+  // ---- drawing ----
+  function num(n) { return String(Math.round(n * 10) / 10).replace('.', ','); }
+  function draw() {
+    var a = S && S.ac && S.ac.state, ok = !!(a && a.online), on = ok && a.on, i, b, m = $('modes').children;
+    $('acBox').className = 'box' + (on ? '' : ' off');
+    $('out').innerHTML = ''; if (a && a.outdoor != null) { $('out').appendChild(document.createTextNode('Vani ')); b = document.createElement('b'); b.textContent = num(a.outdoor) + '°'; $('out').appendChild(b); }
+    $('temp').textContent = ok ? (want != null ? want : a.temp != null ? a.temp : '–') + '°' : '–';
+    $('mode').textContent = !S ? 'učitavam…' : !ok ? 'nije dostupna' : on ? MODES[a.mode] || '' : 'ugašena';
+    $('power').setAttribute('aria-checked', String(on));
+    $('power').disabled = $('up').disabled = $('down').disabled = !ok;
+    for (i = 0; i < m.length; i++) { b = on && +m[i].getAttribute('data-mode') === a.mode; m[i].className = b ? 'sel' : ''; m[i].setAttribute('aria-pressed', String(b)); m[i].disabled = !ok; }
+    var l = S && S.lamp, p = S && S.plan, lit = !!(l && l.on);
+    $('lampName').textContent = l ? l.name : 'Lampice';
+    $('lampState').textContent = !S ? 'učitavam…' : !l ? 'nisu odabrane' : l.on === null ? 'nedostupne' : lit ? 'upaljene' : 'ugašene';
+    $('lampState').className = lit ? 'lit' : '';
+    $('lampOn').className = lit ? 'sel' : '';
+    $('lampOn').disabled = $('lampOff').disabled = $('plan').disabled = $('from').disabled = $('to').disabled = !l;
+    $('plan').setAttribute('aria-checked', String(!!(p && p.on)));
+    if (p) { $('fromText').textContent = p.from.replace(/^0/, ''); $('toText').textContent = p.to.replace(/^0/, ''); }
+    if (p && document.activeElement !== $('from')) $('from').value = p.from;
+    if (p && document.activeElement !== $('to')) $('to').value = p.to;
+  }
+
+  // ---- loading ----
+  function busy() { return timer || acBusy || lampBusy || planBusy; }
+  function read() {
+    if (loading) return;
+    loading = true; next = Date.now() + POLL;
+    var n = changes; // an older answer must not undo what was just touched
+    api(null, function (e, r) {
+      loading = false;
+      if (e) { next = Date.now() + RETRY; say(e.msg); return; }
+      if (n !== changes || busy()) { next = Date.now() + 5000; return; }
+      if (!$('msg').className) say('');
+      S = r; draw();
+    });
+  }
+  function tick() { if (cfg && !document.hidden && Date.now() >= next) read(); }
+
+  // ---- touching ----
+  function acSend(body, undo) {
+    changes++; acBusy = true; body.op = 'ac'; body.mac = S.ac.mac;
+    api(body, function (e, r) {
+      acBusy = false;
+      if (e) { S.ac.state = undo; if (!timer) want = null; say(e.msg); }
+      else { ['on', 'temp', 'mode'].forEach(function (k) { if (r[k] != null) S.ac.state[k] = r[k]; }); if (!timer) want = null; }
+      draw();
+    });
+  }
+  function copy(o) { return JSON.parse(JSON.stringify(o)); }
+  function step(d) { // several touches → one command
+    var a = S.ac.state, lim = S.ac.limits || {}, lo = Math.max(16, lim.min || 16), hi = Math.min(30, lim.max || 30);
+    want = Math.max(lo, Math.min(hi, (want != null ? want : a.temp || 22) + d)); draw();
+    if (!a.on) { say('Vrijedit će kad upališ klimu.', true); return; }
+    clearTimeout(timer); timer = setTimeout(function send() {
+      if (acBusy) { timer = setTimeout(send, 500); return; }
+      timer = null; acSend({ on: true, temp: want }, copy(a));
+    }, 1200);
+  }
+  $('up').addEventListener('click', function () { step(1); }); $('down').addEventListener('click', function () { step(-1); });
+  function acSet(on, mode) {
+    if (acBusy) return;
+    var a = S.ac.state, undo = copy(a), body = { on: on };
+    clearTimeout(timer); timer = null;
+    a.on = on; if (mode != null) { a.mode = mode; body.mode = mode; }
+    if (on && want != null) body.temp = want;
+    draw(); acSend(body, undo);
+  }
+  $('power').addEventListener('click', function () { acSet(!S.ac.state.on); });
+  $('modes').addEventListener('click', function (e) { var m = e.target.getAttribute('data-mode'); if (m !== null) acSet(true, +m); });
+  function lamp(on) {
+    if (lampBusy) return;
+    var old = S.lamp.on; changes++; lampBusy = true; S.lamp.on = on; draw();
+    api({ op: 'lamp', on: on }, function (e) { lampBusy = false; if (e) { S.lamp.on = old; say(e.msg); } draw(); });
+  }
+  $('lampOn').addEventListener('click', function () { lamp(true); }); $('lampOff').addEventListener('click', function () { lamp(false); });
+  function plan(on) {
+    var old = S.plan, p = { on: on, from: $('from').value, to: $('to').value };
+    if (planBusy || !p.from || !p.to) { $('from').value = old.from; $('to').value = old.to; return; }
+    changes++; planBusy = true; S.plan = p; draw();
+    api({ op: 'plan', on: p.on, from: p.from, to: p.to }, function (e, r) {
+      planBusy = false;
+      if (e) { S.plan = old; $('from').value = old.from; $('to').value = old.to; say(e.msg); }
+      else S.plan = r;
+      draw();
+    });
+  }
+  ['from', 'to'].forEach(function (id) { $(id).addEventListener('click', function () { try { $(id).showPicker(); } catch (e) { /* the browser opens it by itself */ } }); });
+  $('plan').addEventListener('click', function () { plan(!S.plan.on); });
+  $('from').addEventListener('change', function () { $('from').blur(); plan(S.plan.on); }); $('to').addEventListener('change', function () { $('to').blur(); plan(S.plan.on); });
+  document.addEventListener('pointerdown', function () { // someone came to the screen: show the real state
+    var now = Date.now(); if (cfg && now - touched > 60000 && next - now < POLL - 60000) next = 0;
+    touched = now; keepOn(); setTimeout(tick, 50);
+  }, true);
+
+  // ---- the screen stays on ----
+  var lock = null;
+  function keepOn() {
+    if (lock || !navigator.wakeLock || document.hidden) return;
+    lock = 1;
+    navigator.wakeLock.request('screen').then(function (l) { lock = l; l.addEventListener('release', function () { lock = null; }); }, function () { lock = null; });
+  }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { keepOn(); tick(); } });
+
+  function start() { $('pair').hidden = true; $('app').hidden = false; S = null; next = 0; loading = false; draw(); tick(); keepOn(); }
+  load();
+  var h = {}; location.hash.slice(1).split('&').forEach(function (x) { var i = x.indexOf('='); if (i > 0) try { h[x.slice(0, i)] = decodeURIComponent(x.slice(i + 1)); } catch (e) { /* damaged link */ } });
+  if (h.p) { try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ } $('addr').value = h.p.replace(/^https:\/\//, ''); $('code').value = h.k || ''; }
+  if (cfg && cfg.p && cfg.k && !h.k) start(); else { cfg = null; showPair(''); if (h.p && h.k) claim(h.p, h.k); }
+  setInterval(tick, 5000);
+  setInterval(function () { if (new Date().getHours() === 4 && Date.now() - loaded > 12 * 3600000 && navigator.onLine !== false) location.reload(); }, 10 * 60000); // once a night: the newest version
+}());
+</script>
+</body>
+</html>

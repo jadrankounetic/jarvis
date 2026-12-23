@@ -215,7 +215,7 @@ let downloaded = null; w.HTMLAnchorElement.prototype.click = function () { downl
   await sleep(3800);
   console.log('--- 1. Dodavanje računala ---');
   click($('settingsBtn')); await sleep(40);
-  pass($('versionLabel').textContent === 'Verzija 15.22', 'Verzija 15.22');
+  pass($('versionLabel').textContent === 'Verzija 15.23', 'Verzija 15.23');
   pass($('pcList').textContent.includes('Još nema povezanih računala'), 'Postavke: još nema računala');
   $('pcNameInput').value = 'Staro'; click($('addPcBtn'));
   // adding a computer asks for a password (the simple one here: this fake proxy has no strong password set)

@@ -1,0 +1,104 @@
+// v15.23: kućni ekran — Jarvis spaja tablet (ekran.html) preko pravog koda posrednika (lažni KV, Tuya i hOn).
+const { JSDOM } = require('jsdom');
+const fs = require('fs'), path = require('path'), os = require('os'), nodeCrypto = require('crypto');
+const { pathToFileURL } = require('url');
+const root = path.join(__dirname, '..');
+const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8').replace(/<script src="https:\/\/accounts\.google\.com[^>]*><\/script>/, '');
+const wallHtml = fs.readFileSync(path.join(root, 'ekran.html'), 'utf8');
+const pass = (c, m) => console.log((c ? 'PASS' : 'FAIL') + ' — ' + m);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function waitFor(fn, l, ms = 8000) { const t = Date.now(); while (Date.now() - t < ms) { if (fn()) return true; await sleep(20); } console.log('TIMEOUT: ' + l); return false; }
+const PW = 'Dugacka-Lozinka-2026', kv = new Map(), sent = [], hon = []; let worker, tuyaDown = false;
+const env = { TUYA_ID: 'tid', TUYA_SECRET: 'tsecret', JARVIS_PASSWORD: PW, HON_EMAIL: 'a@b.c', HON_PASSWORD: 'x', JARVIS_KV: { get: async k => kv.get(k) ?? null, put: async (k, v) => { kv.set(k, v); }, delete: async k => { kv.delete(k); } } };
+const light = { lampice001: false };
+const shadow = { onOffStatus: { parNewVal: '0' }, machMode: { parNewVal: '4' }, tempSel: { parNewVal: '21' }, tempIndoor: { parNewVal: '19.5' }, tempOutdoor: { parNewVal: '3' }, windSpeed: { parNewVal: '5' } };
+const E = (v, d) => ({ typology: 'enum', enumValues: v, defaultValue: d, mandatory: 1 });
+const SET = { description: 'x', protocolType: 'y', parameters: { onOffStatus: E(['0', '1'], '0'), machMode: E(['0', '1', '2', '4', '6'], '1'), tempSel: { typology: 'range', minimumValue: '16', maximumValue: '30', incrementValue: '1', defaultValue: '24', mandatory: 1 }, windSpeed: E(['1', '2', '3', '5'], '5') }, ancillaryParameters: {} };
+async function outside(url, init = {}) { // what the proxy reaches
+  const u = new URL(String(url)), R = o => new Response(JSON.stringify(o), { headers: { 'Content-Type': 'application/json' } }), b = init.body && /^\{/.test(init.body) ? JSON.parse(init.body) : null;
+  if (u.host === 'api-iot.he.services') {
+    if (u.pathname === '/ciam/authorize') return R({ session_id: 'S' });
+    if (u.pathname === '/ciam/token') return R({ tokens: { cognito_token: 'C', id_token: 'I' } });
+    if (u.pathname.endsWith('appliance-list')) return R({ modules: { applianceList: { payload: { appliances: [{ macAddress: 'aa-bb', applianceTypeName: 'AC', nickName: 'Klima <b>dnevni</b>', modelName: 'AS', applianceModelId: 1, serialNumber: '1234567890ABCDEFGH' }] } } } });
+    if (u.pathname.endsWith('/retrieve')) return R({ payload: { resultCode: '0', applianceModel: { options: {} }, settings: SET, stopProgram: { description: 'x', protocolType: 'y', parameters: { onOffStatus: { typology: 'fixed', fixedValue: '0', mandatory: 1 } } } } });
+    if (u.pathname.endsWith('/context')) return R({ payload: { shadow: { parameters: shadow }, lastConnEvent: { category: 'CONNECTED' } } });
+    if (u.pathname.endsWith('/send')) { hon.push(b.parameters); for (const [k, v] of Object.entries(b.parameters)) shadow[k] = { parNewVal: v }; return R({ payload: { resultCode: '0' } }); }
+  }
+  if (u.pathname === '/v1.0/token') return R({ success: true, result: { access_token: 'tk', expire_time: 7200 } });
+  if (tuyaDown) return R({ success: false, code: 2001, msg: 'device is offline' });
+  if (u.pathname.endsWith('/lampice001/status')) return R({ success: true, result: [{ code: 'switch_1', value: light.lampice001 }] });
+  const m = /devices\/(\w+)\/commands$/.exec(u.pathname);
+  if (m) { sent.push(m[1]); light[m[1]] = b.commands[0].value; return R({ success: true, result: true }); }
+  throw new Error('unexpected ' + url);
+}
+const proxy = async (url, o = {}) => { const r = await worker.fetch(new Request(String(url), { method: o.method || 'GET', headers: { ...(o.headers || {}), Origin: 'https://example.github.io' }, body: o.body || undefined }), env); const t = await r.text(); return { ok: r.ok, status: r.status, text: async () => t, json: async () => JSON.parse(t) }; };
+const S = { v: true, code: 'switch_1' };
+const devs = [['kuhinja001', 'Kuhinja'], ['lampice001', 'Lampice'], ['bojler0001', 'Bojler'], ['garaza0001', 'Garaža'], ['ograda0001', 'Ograda']].map(([id, name]) => ({ id, name, online: true, category: 'kg', status: [{ code: S.code, value: S.v }] }));
+function jarvis() {
+  const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.github.io/jarvis/', beforeParse(w) {
+    for (const [k, v] of Object.entries({ jarvis_gemini_key: 'g', jarvis_boot_sequence: 'false', jarvis_lang: 'hr-HR', jarvis_text_open: 'true', jarvis_tuya_id: 'tid', jarvis_tuya_secret: 'tsecret', jarvis_tuya_proxy: 'https://proxy.example', jarvis_tuya_devices: JSON.stringify(devs), })) w.localStorage.setItem(k, v);
+    Object.defineProperty(w, 'crypto', { value: nodeCrypto.webcrypto, configurable: true }); w.TextEncoder = TextEncoder;
+    w.fetch = async (url, o) => { url = String(url); if (url.startsWith('https://proxy.example')) return proxy(url, o); const R = x => ({ ok: true, status: 200, json: async () => x, text: async () => JSON.stringify(x), clone() { return this; } });
+      return R({ candidates: [{ content: { parts: [{ text: 'AI' }] } }] }); };
+    w.SpeechSynthesisUtterance = function (t) { this.text = t; }; w.speechSynthesis = { getVoices: () => [], cancel() {}, speak(x) { setTimeout(() => x.onend && x.onend(), 5); } };
+  } });
+  return dom.window;
+}
+function tablet(hash, saved) {
+  const dom = new JSDOM(wallHtml, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.github.io/jarvis/ekran.html' + (hash || ''), beforeParse(w) {
+    if (saved) w.localStorage.setItem('jarvis_wall', saved);
+    w.XMLHttpRequest = function () { const x = this, h = {}; let m, u; x.open = (a, b) => { m = a; u = b; }; x.setRequestHeader = (k, v) => { h[k] = v; }; x.send = body => { w.sentTo = (w.sentTo || []).concat(m + ' ' + u); proxy(u, { method: m, headers: h, body }).then(async r => { x.status = r.status; x.responseText = await r.text(); x.onload(); }, () => x.onerror()); }; };
+  } });
+  return dom.window;
+}
+(async () => {
+  const tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ekran-')), 'w.mjs'); fs.writeFileSync(tmp, fs.readFileSync(path.join(root, 'proxy', 'jarvis-posrednik.js'), 'utf8').replace('https://<korisnik>.github.io', 'https://example.github.io'));
+  worker = (await import(pathToFileURL(tmp).href)).default; globalThis.fetch = outside;
+  const w = jarvis(), d = w.document, $ = id => d.getElementById(id), click = (win, el) => el.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  const lastA = () => { const m = [...d.querySelectorAll('.msg-assistant .msg-text')]; return m.length ? m[m.length - 1].textContent : ''; };
+  const type = async t => { $('textInput').value = t; click(w, $('textSend')); await sleep(100); };
+  const card = () => [...d.querySelectorAll('.card-util')].filter(c => c.querySelector('.card-header').textContent.includes('KUĆNI EKRAN')).pop();
+  await sleep(300);
+  await type('spoji kućni ekran');
+  await waitFor(() => $('pwModal').dataset.open === 'true', 'password'); $('pwInput').value = PW; click(w, $('pwConfirm'));
+  await waitFor(card, 'card'); await sleep(100);
+  const code = /[A-Z0-9]{4}-[A-Z0-9]{4}/.exec(card().textContent)[0];
+  pass(card().textContent.includes('example.github.io/jarvis/ekran.html') && card().textContent.includes('proxy.example'), '"spoji kućni ekran" → jaka lozinka → adresa i kod');
+  pass(JSON.parse(kv.get('wall')).lamp.name === 'Lampice', 'Uređaj "Lampice" odabran sam');
+  const t = tablet(`#p=${encodeURIComponent('https://proxy.example')}&k=${code}`), T = id => t.document.getElementById(id);
+  await waitFor(() => T('temp').textContent === '21°', 'tablet');
+  const saved = t.localStorage.getItem('jarvis_wall');
+  pass(!T('app').hidden && T('pair').hidden && !/tsecret|"k":"[A-Z0-9]{4}-/.test(saved) && !t.location.hash, 'Tablet se spoji poveznicom; čuva samo svoj ključ, kod nestaje iz adrese');
+  await waitFor(() => /tablet je spojen/.test(card().textContent), 'connected', 9000);
+  pass(lastA() === 'Kućni ekran je spojen.', 'Jarvis javi da je tablet spojen');
+  const t2 = tablet('', saved), U = id => t2.document.getElementById(id); await waitFor(() => U('temp').textContent === '21°', 'reopen');
+  pass(/Vani 3°/.test(U('out').textContent) && U('mode').textContent === 'ugašena' && U('lampState').textContent === 'ugašene' && U('from').value === '17:00', 'Ponovno otvaranje: vanjska temperatura, klima, lampice');
+  const tap = id => click(t2, U(id));
+  tap('lampOn'); pass(U('lampState').textContent === 'upaljene', 'Upali: odmah se vidi');
+  await waitFor(() => light.lampice001, 'light'); await sleep(50); pass(sent.join() === 'lampice001', 'Lampice upaljene preko posrednika');
+  tuyaDown = true; tap('lampOff'); await waitFor(() => /nije prihvatio/.test(U('msg').textContent), 'err'); tuyaDown = false;
+  pass(U('lampState').textContent === 'upaljene' && light.lampice001, 'Kad naredba ne prođe, prikaz se vrati i piše greška');
+  tap('up'); tap('up'); await sleep(1500);
+  pass(hon.length === 0 && U('temp').textContent === '23°', 'Ugašena klima: promjena temperature je ne pali');
+  tap('power'); await waitFor(() => hon.length === 1, 'power'); await sleep(100);
+  pass(hon[0].onOffStatus === '1' && hon[0].tempSel === '23' && U('mode').textContent === 'grijanje' && U('power').getAttribute('aria-checked') === 'true', 'Paljenje klime s odabranom temperaturom; piše način rada');
+  tap('down'); tap('down'); tap('down'); await waitFor(() => hon.length === 2, 'temp'); await sleep(300);
+  pass(hon.length === 2 && hon[1].tempSel === '20' && U('temp').textContent === '20°', 'Tri dodira na − šalju jednu naredbu');
+  click(t2, U('modes').querySelector('[data-mode="1"]')); await waitFor(() => hon.length === 3, 'mode'); await sleep(50);
+  pass(hon[2].machMode === '1' && hon[2].tempSel === '20' && U('mode').textContent === 'hlađenje', 'Promjena načina rada');
+  U('from').value = '18:30'; U('from').dispatchEvent(new t2.Event('change')); await waitFor(() => JSON.parse(kv.get('wall')).from === '18:30', 'from'); await sleep(50);
+  pass(!kv.get('timers') || JSON.parse(kv.get('timers')).length === 0, 'Vrijeme se pamti, a ne pali dok raspored nije uključen');
+  tap('plan'); await waitFor(() => JSON.parse(kv.get('timers') || '[]').length === 2, 'plan'); await sleep(50);
+  pass(U('plan').getAttribute('aria-checked') === 'true' && JSON.parse(kv.get('timers'))[0].time === '18:30', 'Raspored uključen');
+  U('to').value = '18:30'; U('to').dispatchEvent(new t2.Event('change')); await waitFor(() => /isto vrijeme/.test(U('msg').textContent), 'same'); pass(U('to').value === '23:00', 'Isto vrijeme paljenja i gašenja se odbija');
+  click(w, $('settingsBtn')); await waitFor(() => /pali 18:30, gasi 23:00/.test($('wallStatus').textContent), 'status');
+  const opts = [...$('wallLampSelect').options].map(o => o.textContent).join();
+  pass(/Spojeno ekrana: 1/.test($('wallStatus').textContent) && opts === 'Kuhinja,Lampice' && $('wallLampSelect').selectedOptions[0].textContent === 'Lampice', 'Postavke: stanje, raspored i izbor; bojler, garaža i ograda se ne nude');
+  $('wallLampSelect').value = 'kuhinja001 switch_1'; $('wallLampSelect').dispatchEvent(new w.Event('change')); await waitFor(() => JSON.parse(kv.get('wall')).lamp.name === 'Kuhinja', 'pick');
+  pass(JSON.parse(kv.get('timers')).every(x => x.devId === 'kuhinja001'), 'Drugi uređaj: raspored ga prati');
+  click(w, $('closeSettings'));
+  await type('odspoji kućni ekran'); await waitFor(() => $('pwModal').dataset.open === 'true', 'pw2'); $('pwInput').value = '1234'; click(w, $('pwConfirm')); await waitFor(() => /odspojen/.test(lastA()), 'off');
+  tap('lampOff'); await waitFor(() => !U('pair').hidden, 'pair again');
+  pass(/više nije spojen/.test(U('pairMsg').textContent) && !t2.localStorage.getItem('jarvis_wall'), 'Odspojeno: tablet to pokaže i zaboravi ključ');
+  process.exit(0);
+})().catch(e => { console.log('FAIL — ' + e.stack); process.exit(1); });

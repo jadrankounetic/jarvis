@@ -37,7 +37,7 @@ const fmt = n => n.toLocaleString('hr-HR');
 (async () => {
   await sleep(300);
   const app = lines('index.html');
-  const total = ['index.html', 'proxy/jarvis-posrednik.js', 'pc/jarvis-pc.js', 'sw.js', 'rollback.html', 'shop.html'].reduce((a, f) => a + lines(f), 0);
+  const total = ['index.html', 'proxy/jarvis-posrednik.js', 'pc/jarvis-pc.js', 'sw.js', 'rollback.html', 'shop.html', 'ekran.html'].reduce((a, f) => a + lines(f), 0);
   await type('koliko linija koda imaš?');
   await waitFor(() => lastA().startsWith('Cijeli sustav'), 'reply');
   pass(lastA().startsWith(`Cijeli sustav ima ${fmt(total)} linija koda. Sama aplikacija ima ${fmt(app)} linija; od verzije 8.4 narasla je s ${fmt(5238)} linija`), 'Odgovor: cijeli sustav i aplikacija, rast od prve zapamćene verzije');
