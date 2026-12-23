@@ -145,6 +145,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
   private void page() {
     WebSettings s = web.getSettings(); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
     s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setGeolocationEnabled(false); s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW); s.setTextZoom(100);
+    s.setCacheMode(WebSettings.LOAD_NO_CACHE); web.clearCache(true); // always the newest page; the pairing is kept elsewhere (DOM storage)
     web.setVerticalScrollBarEnabled(false);
     web.setWebViewClient(new WebViewClient() {
       public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { if ("ekran-app".equals(r.getUrl().getScheme())) { look("traka".equals(r.getUrl().getSchemeSpecificPart())); return true; } return !own(r.getUrl()); } // (Android 7+) nothing but the wall page opens here
@@ -156,7 +157,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
     open();
   }
   private static boolean own(Uri u) { Uri p = Uri.parse(Config.PAGE); return "https".equals(u.getScheme()) && p.getHost().equals(u.getHost()) && p.getPath().equals(u.getPath()); }
-  private void open() { failed = false; web.loadUrl(Config.PAGE + "?app=3&uski=1" + (bar ? "&izgled=traka" : "") + (Config.PROXY.isEmpty() ? "" : "#p=" + Uri.encode(Config.PROXY))); }
+  private void open() { failed = false; web.loadUrl(Config.PAGE + "?app=3&uski=1&t=" + System.currentTimeMillis() / 60000 + (bar ? "&izgled=traka" : "") + (Config.PROXY.isEmpty() ? "" : "#p=" + Uri.encode(Config.PROXY))); }
   private void again() { failed = true; if (!full) web.setVisibility(View.INVISIBLE); ui.removeCallbacks(reopen); ui.postDelayed(reopen, 10000); }
   private final Runnable reopen = new Runnable() { @Override public void run() { web.loadUrl("about:blank"); open(); } };
 
