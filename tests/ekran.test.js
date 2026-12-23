@@ -25,6 +25,7 @@ async function outside(url, init = {}) { // what the proxy reaches
     if (u.pathname.endsWith('/send')) { hon.push(b.parameters); for (const [k, v] of Object.entries(b.parameters)) shadow[k] = { parNewVal: v }; return R({ payload: { resultCode: '0' } }); }
   }
   if (u.pathname === '/v1.0/token') return R({ success: true, result: { access_token: 'tk', expire_time: 7200 } });
+  if (u.pathname.endsWith('associated-users/devices')) return R({ success: true, result: { devices: devs, has_more: false } }); // the list goes the real way: Tuya → proxy → Jarvis
   if (tuyaDown) return R({ success: false, code: 2001, msg: 'device is offline' });
   if (u.pathname.endsWith('/lampice001/status')) return R({ success: true, result: [{ code: 'switch_1', value: light.lampice001 }] });
   const m = /devices\/(\w+)\/commands$/.exec(u.pathname);
@@ -36,7 +37,7 @@ const S = { v: true, code: 'switch_1' };
 const devs = [['kuhinja001', 'Kuhinja'], ['lampice001', 'Lampice'], ['bojler0001', 'Bojler'], ['garaza0001', 'Garaža'], ['ograda0001', 'Ograda']].map(([id, name]) => ({ id, name, online: true, category: 'kg', status: [{ code: S.code, value: S.v }] }));
 function jarvis() {
   const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.github.io/jarvis/', beforeParse(w) {
-    for (const [k, v] of Object.entries({ jarvis_gemini_key: 'g', jarvis_boot_sequence: 'false', jarvis_lang: 'hr-HR', jarvis_text_open: 'true', jarvis_tuya_id: 'tid', jarvis_tuya_secret: 'tsecret', jarvis_tuya_proxy: 'https://proxy.example', jarvis_tuya_devices: JSON.stringify(devs), })) w.localStorage.setItem(k, v);
+    for (const [k, v] of Object.entries({ jarvis_gemini_key: 'g', jarvis_boot_sequence: 'false', jarvis_lang: 'hr-HR', jarvis_text_open: 'true', jarvis_tuya_id: 'tid', jarvis_tuya_secret: 'tsecret', jarvis_tuya_proxy: 'https://proxy.example', })) w.localStorage.setItem(k, v);
     Object.defineProperty(w, 'crypto', { value: nodeCrypto.webcrypto, configurable: true }); w.TextEncoder = TextEncoder;
     w.fetch = async (url, o) => { url = String(url); if (url.startsWith('https://proxy.example')) return proxy(url, o); const R = x => ({ ok: true, status: 200, json: async () => x, text: async () => JSON.stringify(x), clone() { return this; } });
       return R({ candidates: [{ content: { parts: [{ text: 'AI' }] } }] }); };

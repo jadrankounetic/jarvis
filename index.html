@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-AGghyIZnaD+7htLUMvXSHGOsDE/lEsG3PmtVvbF+BGk=' https://accounts.google.com/gsi/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https: data: blob:; frame-src https://maps.google.com https://www.google.com https://accounts.google.com; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-oPj0jCFVRE6snfR8gjuqYLeLOaYM+sE4vyYD0LkkA04=' https://accounts.google.com/gsi/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https: data: blob:; frame-src https://maps.google.com https://www.google.com https://accounts.google.com; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#000308">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1635,7 +1635,7 @@
   // ==================================================================
   // CONFIG
   // ==================================================================
-  const JARVIS_VERSION = '15.24';
+  const JARVIS_VERSION = '15.25';
   const ANTHROPIC_VERSION = '2023-06-01';
   const ELEVEN_API = 'https://api.elevenlabs.io/v1/text-to-speech';
 
@@ -6502,7 +6502,7 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
     const out = [];
     for (const d of tuyaDevices()) {
       if (TUYA_RISKY.test(normText(d.name)) || /ograd|garaz|rampa/.test(normText(d.name))) continue;
-      const sw = tuyaSwitches(d.status);
+      const sw = d.sw || [];
       sw.forEach((s, i) => out.push({ id: d.id, code: s.code, name: sw.length > 1 ? `${d.name} ${i + 1}` : d.name }));
     }
     return out;
@@ -6521,6 +6521,7 @@ Rules: total = the final amount paid (UKUPNO / ZA PLATITI), never a subtotal. At
     await wallNeed();
     const info = await refreshServerInfo();
     if (!info.admin) throw new Error('na Cloudflareu prvo postavi jaku lozinku (tajna JARVIS_PASSWORD).');
+    if (!wallLamp() && tuyaConfigured()) { try { await tuyaRefresh(); renderWallInSettings(); } catch {} }
     if (!wallLamp()) throw new Error('Nisam našao uređaj "Lampice". Reci "osvježi uređaje" ili ga odaberi u Settings → Kućni ekran.');
     const auth = await requireStrongPassword('Spojiti tablet kao kućni ekran? Tko stoji pred njim, moći će upravljati klimom i lampicama.');
     if (!auth) return 'U redu, ekran nije spojen.';

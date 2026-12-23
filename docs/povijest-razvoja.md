@@ -1,6 +1,6 @@
 # J.A.R.V.I.S. — povijest razvoja po verzijama
 
-Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.24**.
+Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.25**.
 
 ## Ukratko: što je Jarvis
 
@@ -99,6 +99,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.22** (22. 12.) — nakon simulacije svih područja u pravom Chromeu (116 provjera, vanjski servisi simulirani): "prebaci se na Gemini/GPT/Claude" radi bez AI-ja; kad nema interneta ili AI servis ne odgovara, jedna jasna poruka na hrvatskom umjesto niza engleskih; natpis ANTHROPIC u traci više nije odrezan.
 - **15.23** (23. 12.) — kućni ekran za tablet na zidu (`ekran.html`, posrednik v19): klima (vanjska i podešena temperatura, +/−, način rada) i jedan odabrani prekidač ("Lampice"; bira se u postavkama) s dnevnim rasporedom paljenja i gašenja koji izvršava posrednik. "Spoji kućni ekran" (jaka lozinka) daje jednokratni kod; tablet dobiva vlastiti ključ (`/wall`) koji ne otvara ništa drugo; "odspoji kućni ekran" ukida ključeve i raspored. Kamera je u drugoj aplikaciji u podijeljenom zaslonu. Testovi `tests/ekran.test.js`, `tests/posrednik-ekran.test.mjs`.
 - **15.24** (23. 12.) — "spoji kućni ekran", "spoji Claude" i njihovo odspajanje rade i kad mikrofon čuje "spoj"/"odspoj".
+- **15.25** (23. 12.) — popravak: izbor lampica za kućni ekran bio je prazan (čitalo se krivo polje spremljenih uređaja); ako uređaji nisu učitani, pri spajanju se sami osvježe.
 
 ## Kako se klima upravlja (sažetak)
 
