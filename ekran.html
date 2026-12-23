@@ -2,7 +2,7 @@
 <html lang="hr">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-do1veCPH+hDi5s1rAtOrstUVBIm8rSGOwcR9D+0+RJc='; style-src 'unsafe-inline'; img-src 'self'; connect-src https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-gKtGeUnQ8BxAp7AT8UOt8PTSh8BHctsl9SvzWhEesp0='; style-src 'unsafe-inline'; img-src 'self'; connect-src https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111216">
 <meta name="robots" content="noindex">
@@ -61,6 +61,11 @@
   @media (max-height: 479px) { /* low window, e.g. with the browser's own bars */
     .round { width: 56px; height: 56px; font-size: 30px; } #temp { font-size: 42px; } #modes button { height: 40px; }
     .pair button { height: 44px; } .time { height: 42px; } .box { padding: 6px 14px 10px; } .switch { height: 38px; padding: 4px 0; }
+  }
+  @media (max-width: 299px) { /* a quarter of the wall app's screen */
+    .box { padding: 12px 12px 14px; } .round { width: 58px; height: 58px; font-size: 32px; } #temp { font-size: 46px; }
+    #modes { flex-wrap: wrap; } #modes button { flex: 1 1 40%; margin: 3px; } .time { padding: 0 9px; } .time span { font-size: 15px; } .time b { font-size: 17px; } .soft, #lampState { font-size: 15px; }
+    #pair { padding: 18px 14px; }
   }
   @media (min-width: 680px) { /* the whole screen: side by side */
     #app { flex-direction: row; } #acBox { margin: 0 8px 0 0; } .box { max-height: 420px; }
@@ -125,7 +130,7 @@
     var used = cfg;
     call(cfg.p, '/wall', body, cfg.k, function (e, r) {
       if (cfg !== used) return;
-      if (e && e.status === 403) { cfg = null; save(); showPair(e.msg); return; } // disconnected in Jarvis
+      if (e && e.status === 403) { $('addr').value = cfg.p.replace(/^https:\/\//, ''); cfg = null; save(); showPair(e.msg); return; } // disconnected in Jarvis
       done(e, r);
     });
   }

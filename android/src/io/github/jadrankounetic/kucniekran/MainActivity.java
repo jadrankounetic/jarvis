@@ -1,0 +1,126 @@
+package io.github.jadrankounetic.kucniekran;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.WindowManager;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+/** One screen: the camera on the left (75 %), Jarvis's page with the climate and the lights on the right. */
+public class MainActivity extends Activity implements SurfaceHolder.Callback, Camera.Ui {
+  private final Handler ui = new Handler();
+  private SharedPreferences prefs; private FrameLayout left; private SurfaceView view; private TextView status; private Button gear; private WebView web;
+  private Camera camera; private boolean ready = false, failed = false; private int vw = 16, vh = 9;
+
+  @Override protected void onCreate(Bundle b) {
+    super.onCreate(b);
+    prefs = getSharedPreferences("kamera", MODE_PRIVATE);
+    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+    LinearLayout root = new LinearLayout(this); root.setBackgroundColor(Color.rgb(17, 18, 22));
+    left = new FrameLayout(this); left.setBackgroundColor(Color.BLACK);
+    view = new SurfaceView(this); view.getHolder().addCallback(this);
+    left.addView(view, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+    status = new TextView(this); status.setTextColor(Color.WHITE); status.setTextSize(18); status.setGravity(Gravity.CENTER); int d = dp(16); status.setPadding(d, d, d, d);
+    left.addView(status, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+    gear = new Button(this); gear.setText("Postavke kamere"); gear.setVisibility(View.GONE);
+    FrameLayout.LayoutParams g = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.LEFT); g.setMargins(d, d, d, d); left.addView(gear, g);
+    left.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { gear.setVisibility(View.VISIBLE); ui.removeCallbacks(hideGear); ui.postDelayed(hideGear, 6000); } });
+    gear.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { settings(); } });
+    left.addOnLayoutChangeListener(new View.OnLayoutChangeListener() { @Override public void onLayoutChange(View v, int l, int t, int r, int bo, int ol, int ot, int or, int ob) { if (r - l != or - ol || bo - t != ob - ot) ui.post(fit); } });
+    root.addView(left, new LinearLayout.LayoutParams(0, -1, 75));
+    web = new WebView(this); web.setBackgroundColor(Color.rgb(17, 18, 22)); page();
+    root.addView(web, new LinearLayout.LayoutParams(0, -1, 25));
+    setContentView(root);
+    if (prefs.getString("host", "").isEmpty()) settings();
+  }
+  private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+  private final Runnable hideGear = new Runnable() { @Override public void run() { gear.setVisibility(View.GONE); } };
+
+  // ---- the whole screen, without the bars of Android ----
+  @Override public void onWindowFocusChanged(boolean on) {
+    super.onWindowFocusChanged(on);
+    if (on) getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+      | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+  }
+  @Override public void onBackPressed() { /* a wall screen: Back must not close it (Home still does) */ }
+
+  // ---- Jarvis's page ----
+  private void page() {
+    WebSettings s = web.getSettings(); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
+    s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setGeolocationEnabled(false); s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW); s.setTextZoom(100);
+    web.setVerticalScrollBarEnabled(false);
+    web.setWebViewClient(new WebViewClient() {
+      public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return !own(r.getUrl()); } // (Android 7+) nothing but the wall page opens here
+      @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) { if (r.isForMainFrame()) again(); }
+      @Override public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse e) { if (r.isForMainFrame()) again(); }
+      @Override public void onPageFinished(WebView v, String url) { if (!failed) v.setVisibility(View.VISIBLE); }
+      public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail x) { ui.post(new Runnable() { @Override public void run() { recreate(); } }); return true; } // low memory: start again instead of closing
+    });
+    open();
+  }
+  private static boolean own(Uri u) { Uri p = Uri.parse(Config.PAGE); return "https".equals(u.getScheme()) && p.getHost().equals(u.getHost()) && p.getPath().equals(u.getPath()); }
+  private void open() { failed = false; web.loadUrl(Config.PAGE + (Config.PROXY.isEmpty() ? "" : "#p=" + Uri.encode(Config.PROXY))); }
+  private void again() { failed = true; web.setVisibility(View.INVISIBLE); ui.removeCallbacks(reopen); ui.postDelayed(reopen, 10000); }
+  private final Runnable reopen = new Runnable() { @Override public void run() { web.loadUrl("about:blank"); open(); } };
+
+  // ---- camera ----
+  private void startCamera() { stopCamera(); if (ready) { camera = new Camera(prefs, view.getHolder().getSurface(), this); camera.start(); } }
+  private void stopCamera() { if (camera != null) { camera.end(); camera = null; } }
+  @Override public void surfaceCreated(SurfaceHolder h) { ready = true; startCamera(); }
+  @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int he) { }
+  @Override public void surfaceDestroyed(SurfaceHolder h) { ready = false; stopCamera(); }
+  @Override public void status(final String t) { ui.post(new Runnable() { @Override public void run() { status.setText(t); status.setVisibility(t.isEmpty() ? View.GONE : View.VISIBLE); } }); }
+  @Override public void size(final int w, final int h) { ui.post(new Runnable() { @Override public void run() { if (w > 0 && h > 0) { vw = w; vh = h; fit.run(); } } }); }
+  private final Runnable fit = new Runnable() { @Override public void run() { // the whole picture, never cut
+    int w = left.getWidth(), h = left.getHeight(); if (w == 0 || h == 0) return;
+    int nw = w, nh = Math.round((float) w * vh / vw); if (nh > h) { nh = h; nw = Math.round((float) h * vw / vh); }
+    FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) view.getLayoutParams(); if (p.width == nw && p.height == nh) return;
+    p.width = nw; p.height = nh; view.setLayoutParams(p);
+  } };
+
+  private EditText field(LinearLayout box, String label, String value, int type) {
+    TextView t = new TextView(this); t.setText(label); t.setPadding(0, dp(10), 0, 0); box.addView(t);
+    EditText e = new EditText(this); e.setText(value); e.setInputType(type); e.setSingleLine(true); box.addView(e); return e;
+  }
+  private void settings() {
+    LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(24), dp(4), dp(24), 0);
+    int text = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+    final EditText host = field(box, "Adresa kamere (kao u tinyCamu)", prefs.getString("host", Config.CAMERA), text | InputType.TYPE_TEXT_VARIATION_URI);
+    final EditText user = field(box, "Korisničko ime", prefs.getString("user", "admin"), text);
+    final EditText pass = field(box, "Lozinka kamere", prefs.getString("pass", ""), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    final EditText url = field(box, "RTSP adresa (ostavi prazno, aplikacija je nađe sama)", prefs.getString("url", ""), text | InputType.TYPE_TEXT_VARIATION_URI);
+    ScrollView sc = new ScrollView(this); sc.addView(box);
+    new AlertDialog.Builder(this).setTitle("Postavke kamere").setView(sc).setNegativeButton("Odustani", null)
+      .setPositiveButton("Spremi", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface d, int w) {
+        String u = url.getText().toString().trim();
+        if (!u.isEmpty() && !u.startsWith("rtsp://")) u = "rtsp://" + u;
+        prefs.edit().putString("host", host.getText().toString().trim()).putString("user", user.getText().toString().trim()).putString("pass", pass.getText().toString()).putString("url", u).remove("found").apply();
+        startCamera();
+      } }).show();
+  }
+  @Override protected void onResume() { super.onResume(); web.onResume(); }
+  @Override protected void onPause() { web.onPause(); super.onPause(); }
+  @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); stopCamera(); web.destroy(); super.onDestroy(); }
+}
