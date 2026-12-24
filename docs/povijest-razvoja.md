@@ -1,6 +1,6 @@
 # J.A.R.V.I.S. — povijest razvoja po verzijama
 
-Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.29**.
+Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.30**.
 
 ## Ukratko: što je Jarvis
 
@@ -104,6 +104,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.27** (23. 12.) — drugi izgled kućnog ekrana "Jedna traka" (kamera preko cijelog zaslona, sat, klima i lampice u traci na dnu) i tipka dolje desno za prebacivanje; Android aplikacija 1.3 pamti odabrani izgled. Aplikacija 1.4: polje sa satom 30 % niže, kamera dobiva to mjesto.
 - **15.28** (23. 12.) — kućni ekran: dio s klimom i lampicama 20 % uži i sitniji, kamera 80 % širine (Android aplikacija 1.5). Prethodni izgled čuva grana `backup/ekran-1.4`. Aplikacija 1.6: polje sa satom još 30 % niže, kamera dobiva to mjesto. Aplikacija 1.7: snimanje kamere na tablet (tipka "Snimi" i stalno snimanje u krug s podesivim prostorom, zadano 10 GB), pregled snimki; provjera `android/test.sh`.
 - **15.29** (23. 12.) — kućni ekran: tipke − i + za klimu veće, okomito ovalne. Android aplikacija 1.8: pri pokretanju uvijek povuče najnoviju stranicu. Aplikacija 1.9: označena za Android 14 (targetSdk 34), jer je Play Protect blokirao instalaciju 1.8. Aplikacija 2.0: snimanje samo na pokret (aplikacija sama prepoznaje pokret na slici; 10 s prije i 20 s nakon; osjetljivost i područje), popis "Pokret".
+- **15.30** (24. 12.) — kućni ekran: tipke − i + za klimu najveće moguće (temperatura iznad, tipke dijele cijelu širinu i visinu polja).
 
 ## Kako se klima upravlja (sažetak)
 

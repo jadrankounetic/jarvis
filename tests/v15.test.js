@@ -40,7 +40,8 @@ async function fakeFetch(url, opts = {}) {
   if (flat.includes('functionResponse')) { lastToolResult = flat; return res({ candidates: [{ content: { parts: [{ text: 'Predložio sam pravilo, recite da.' }] } }] }); }
   return res({ candidates: [{ content: { parts: [{ text: 'U redu.' }] } }] });
 }
-const later = new Date(Date.now() + 2 * 3600000);
+const dayEnd = new Date(); dayEnd.setHours(23, 59, 30, 0);
+const later = new Date(Math.min(Date.now() + 2 * 3600000, dayEnd.getTime())); // still today, also late in the evening
 const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.github.io/jarvis/',
   beforeParse(w) {
     const ls = { jarvis_gemini_key: 'g', jarvis_boot_sequence: 'false', jarvis_lang: 'hr-HR', jarvis_text_open: 'true', jarvis_tuya_id: 'tid', jarvis_tuya_secret: 'ts', jarvis_tuya_region: 'eu', jarvis_tuya_proxy: 'https://proxy.example',
