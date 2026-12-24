@@ -83,7 +83,7 @@ const cardBy = t => [...d.querySelectorAll('.card-util')].filter(c => c.querySel
   // briefing
   await type('Dobro jutro, Jarvis!');
   const b = lastA(), bc = cardBy('PREGLED DANA');
-  pass(/^(Dobro jutro|Dobar dan|Dobra večer)\. Danas je \w+, \d+\. \w+\./.test(b) && b.includes('Vani je 4°') && b.includes('Podsjetnici: u') && b.includes('nazovi zubara'), 'Brifing: pozdrav, datum, vrijeme, podsjetnici');
+  pass(/^(Dobro jutro|Dobar dan|Dobra večer)\. Danas je [^\s,.]+, \d+\. [^\s,.]+\./.test(b) && b.includes('Vani je 4°') && b.includes('Podsjetnici: u') && b.includes('nazovi zubara'), 'Brifing: pozdrav, datum, vrijeme, podsjetnici');
   pass(b.includes('Ana — rođendan za 3 dana') && b.includes('Garancija uskoro ističe: Perilica (za 10 dana)') && b.includes('Na popisu za kupovinu: mlijeko.') && !b.includes('kruh'), 'Brifing: rođendan, garancija, popis (samo nekupljeno)');
   pass(bc && bc.textContent.includes('⏰ Podsjetnici') && bc.textContent.includes('🛒 Popis'), 'Kartica "PREGLED DANA"');
   // rules
