@@ -2,7 +2,7 @@
 <html lang="hr">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-bjZ1I93xntgHGRb1Kf8o28Zs733rQJ5xJpCTFy/xS/Y='; style-src 'unsafe-inline'; img-src 'self'; connect-src https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-kq4ZGDyH7G78ZEgVm68rTkO6hxxXDR/vk37JyoWtH9Q='; style-src 'unsafe-inline'; img-src 'self'; connect-src https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111216">
 <meta name="robots" content="noindex">
@@ -149,7 +149,7 @@
   // State is read every 5 minutes, and at once when someone comes to the screen: the free Tuya plan limits the calls.
   var KEY = 'jarvis_wall', POLL = 5 * 60000, RETRY = 60000, MODES = { 0: 'automatski', 1: 'hlađenje', 2: 'sušenje', 3: 'sušenje', 4: 'grijanje', 5: 'ventilator', 6: 'ventilator' };
   var $ = function (id) { return document.getElementById(id); };
-  var cfg = null, S = null, next = 0, loading = false, touched = 0, changes = 0, want = null, timer = null, acBusy = false, lampBusy = false, planBusy = false, msgTimer = null, loaded = Date.now();
+  var cfg = null, S = null, next = 0, loading = false, touched = 0, changes = 0, want = null, timer = null, acBusy = false, lampBusy = false, planBusy = false, msgTimer = null, loaded = Date.now(), denied = 0;
   // ---- two looks, only inside the Android app (?app=3): the app places the window, the page changes its form ----
   var APP = /[?&]app=3\b/.test(location.search), NARROW = /[?&]uski=1\b/.test(location.search), VOICE = APP && /[?&]glas=1\b/.test(location.search), look = 'obicno', DAYS = ['ned', 'pon', 'uto', 'sri', 'čet', 'pet', 'sub'], MONTHS = ['siječnja', 'veljače', 'ožujka', 'travnja', 'svibnja', 'lipnja', 'srpnja', 'kolovoza', 'rujna', 'listopada', 'studenoga', 'prosinca'];
   function setLook(l) {
@@ -213,8 +213,18 @@
   };
   window.ekranGlasStanje = function (on) { $('voice').setAttribute('aria-pressed', String(!!on)); $('voiceText').textContent = on ? 'Sluša' : 'Glas'; };
   $('voice').hidden = !VOICE; $('voice').addEventListener('click', function () { location.href = 'ekran-app:glas'; }); // the app asks for the microphone and answers with ekranGlasStanje(…)
-  function load() { try { cfg = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { cfg = null; } }
-  function save() { try { if (cfg) localStorage.setItem(KEY, JSON.stringify(cfg)); else localStorage.removeItem(KEY); } catch (e) { /* private mode: works until the page is closed */ } }
+  // The pairing is kept twice: in the page's own memory and, inside the Android app (2.3+), in the app (window.ekranApp),
+  // because tablets lost the page's memory when the app was updated.
+  function valid(c) { return c && /^https:\/\/[^\/\s]+$/i.test(c.p || '') && /^[\w-]{40,64}$/.test(c.k || '') ? { p: c.p, k: c.k } : null; }
+  function kept(text) { try { return valid(JSON.parse(text || 'null')); } catch (e) { return null; } }
+  function appKeep(c) { try { if (window.ekranApp) window.ekranApp.pisi(c ? JSON.stringify(c) : ''); } catch (e) { /* an older app */ } }
+  function load() {
+    try { cfg = kept(localStorage.getItem(KEY)); } catch (e) { cfg = null; }
+    if (cfg) { appKeep(cfg); return; }
+    try { cfg = window.ekranApp ? kept(window.ekranApp.citaj()) : null; } catch (e) { cfg = null; }
+    if (cfg) try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (e) { /* the app still has it */ }
+  }
+  function save() { appKeep(cfg); try { if (cfg) localStorage.setItem(KEY, JSON.stringify(cfg)); else localStorage.removeItem(KEY); } catch (e) { /* private mode: works until the page is closed */ } }
   function say(text, info) {
     clearTimeout(msgTimer); $('msg').textContent = text || ''; $('msg').className = info ? 'info' : ''; $('msg').hidden = !text;
     if (text) msgTimer = setTimeout(function () { $('msg').hidden = true; }, 7000);
@@ -227,7 +237,7 @@
     x.onload = function () {
       var j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* below */ }
       if (j && j.success) return done(null, j.result);
-      done({ status: x.status, msg: (j && j.msg) || 'Posrednik ne odgovara.' });
+      done({ status: x.status, msg: (j && j.msg) || 'Posrednik ne odgovara.', own: !!j });
     };
     x.onerror = x.ontimeout = function () { done({ status: 0, msg: 'Nema veze s internetom.' }); };
     x.send(body ? JSON.stringify(body) : null);
@@ -236,7 +246,12 @@
     var used = cfg;
     call(cfg.p, '/wall', body, cfg.k, function (e, r) {
       if (cfg !== used) return;
-      if (e && e.status === 403) { $('addr').value = cfg.p.replace(/^https:\/\//, ''); cfg = null; save(); showPair(e.msg); return; } // disconnected in Jarvis
+      if (!e) denied = 0;
+      if (e && e.status === 403 && e.own) { // "no longer paired": believed only when the proxy says it twice, a minute apart (its memory can lag, and a lost key means pairing anew)
+        if (!denied) denied = Date.now();
+        if (Date.now() - denied >= 45000) { $('addr').value = cfg.p.replace(/^https:\/\//, ''); cfg = null; denied = 0; save(); showPair(e.msg); return; } // disconnected in Jarvis
+        e = { status: 0, msg: 'Posrednik ne prepoznaje ovaj ekran. Provjeravam još jednom za minutu.' };
+      }
       done(e, r);
     });
   }

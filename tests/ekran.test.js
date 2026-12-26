@@ -45,9 +45,11 @@ function jarvis() {
   } });
   return dom.window;
 }
-function tablet(hash, saved, query) {
+function tablet(hash, saved, query, app) {
   const dom = new JSDOM(wallHtml, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.github.io/jarvis/ekran.html' + (query || '') + (hash || ''), beforeParse(w) {
     if (saved) w.localStorage.setItem('jarvis_wall', saved);
+    if (app) w.ekranApp = app; // the Android app keeps a copy of the pairing
+    const now = w.Date.now; w.ahead = 0; w.Date.now = () => now() + w.ahead; // the test moves the clock
     w.XMLHttpRequest = function () { const x = this, h = {}; let m, u; x.open = (a, b) => { m = a; u = b; }; x.setRequestHeader = (k, v) => { h[k] = v; }; x.send = body => { w.sentTo = (w.sentTo || []).concat(m + ' ' + u); proxy(u, { method: m, headers: h, body }).then(async r => { x.status = r.status; x.responseText = await r.text(); x.onload(); }, () => x.onerror()); }; };
   } });
   return dom.window;
@@ -110,6 +112,14 @@ function tablet(hash, saved, query) {
   pass(tv.ekranGlas(['jarvis kimono 22', 'Jarvis klima na 22', 'jarvis klima na 23']) === 'Klima na 22.', 'Glas: od više čitanja istih riječi uzima se prvo razumljivo'); await waitFor(() => hon.length === h0 + 7, 'voice alt'); await sleep(80); pass(hon.length === h0 + 7 && hon[h0 + 6].tempSel === '22', 'i izvrši se samo jednom');
   const n1 = hon.length, n2 = sent.length; pass(/^Nisam razumio/.test(tv.ekranGlas('Jarvis otvori garažu')) && /^Nisam razumio/.test(tv.ekranGlas('Jarvis')) && hon.length === n1 && sent.length === n2, 'Glas: nepoznata naredba ne radi ništa');
   tv.ekranGlasStanje(true); pass(V('voice').getAttribute('aria-pressed') === 'true' && V('voiceText').textContent === 'Sluša', 'Tipka pokazuje da aplikacija sluša');
+  // the Android app keeps a copy of the pairing: an update that empties the page's memory does not ask for the code again
+  const box = { v: '', citaj() { return this.v; }, pisi(x) { this.v = x; } };
+  const k1 = tablet('', saved, '?app=3&uski=1', box); await waitFor(() => k1.document.getElementById('temp').textContent !== '–', 'keep 1');
+  pass(box.v === saved, 'Aplikacija dobije kopiju spajanja čim se stranica otvori');
+  const k2 = tablet('', '', '?app=3&uski=1', box); await waitFor(() => k2.document.getElementById('temp').textContent !== '–', 'keep 2');
+  pass(k2.document.getElementById('pair').hidden && k2.localStorage.getItem('jarvis_wall') === saved, 'Prazna memorija stranice nakon nadogradnje: spajanje se vrati iz aplikacije, bez koda');
+  const k3 = tablet('', '', '?app=3&uski=1', { citaj: () => '{"p":"http://zlo.example","k":"x"}', pisi() {} }); await sleep(100);
+  pass(!k3.document.getElementById('pair').hidden, 'Neispravna kopija se ne koristi');
   click(w, $('settingsBtn')); await waitFor(() => /pali 18:30, gasi 23:00/.test($('wallStatus').textContent), 'status');
   const opts = [...$('wallLampSelect').options].map(o => o.textContent).join();
   pass(/Spojeno ekrana: 1/.test($('wallStatus').textContent) && opts === 'Kuhinja,Lampice' && $('wallLampSelect').selectedOptions[0].textContent === 'Lampice', 'Postavke: stanje, raspored i izbor; bojler, garaža i ograda se ne nude');
@@ -119,12 +129,16 @@ function tablet(hash, saved, query) {
   await type('odspoji kućni ekran'); await waitFor(() => $('pwModal').dataset.open === 'true', 'pw2'); $('pwInput').value = '1234'; click(w, $('pwConfirm')); await waitFor(() => /odspojen/.test(lastA()), 'off');
   const app = tablet('', saved, '?app=3&izgled=traka'), A = id => app.document.getElementById(id), html = app.document.documentElement;
   pass(U('look').hidden && !A('look').hidden && html.className === 'traka' && /^\d+:\d\d$/.test(A('barTime').textContent), 'Tipka za izgled samo u Android aplikaciji; traka sa satom');
-  await waitFor(() => !A('pair').hidden, 'app unpaired');
+  await waitFor(() => /Provjeravam još jednom/.test(A('msg').textContent), 'first no'); pass(A('pair').hidden && !!app.localStorage.getItem('jarvis_wall'), 'Jedno "nije spojen" još ne briše ključ');
+  app.ahead = 61000; await waitFor(() => !A('pair').hidden, 'app unpaired', 9000);
   pass(html.className === '' && app.location.search === '?app=3', 'Obrazac za kod ne stane u traku: vraća se običan izgled');
   app.ekranIzgled('traka'); pass(html.className === 'traka' && /izgled=traka/.test(app.location.search), 'Aplikacija prebacuje izgled');
   const slim = tablet('', saved, '?app=3&uski=1');
   pass(slim.document.documentElement.className === 'uski' && slim.location.search === '?app=3&uski=1', 'Uži desni dio: sve 20 % manje, samo kad to traži aplikacija');
-  tap('lampOff'); await waitFor(() => !U('pair').hidden, 'pair again');
+  tap('lampOff'); await waitFor(() => /Provjeravam još jednom/.test(U('msg').textContent), 'first no 2'); pass(U('pair').hidden && U('lampState').textContent === 'upaljene', 'Prikaz se vrati, ekran ostaje spojen');
+  t2.ahead = 50000; tap('lampOff'); await waitFor(() => !U('pair').hidden, 'pair again');
   pass(/više nije spojen/.test(U('pairMsg').textContent) && !t2.localStorage.getItem('jarvis_wall'), 'Odspojeno: tablet to pokaže i zaboravi ključ');
+  const k4 = tablet('', saved, '?app=3&uski=1', box); await waitFor(() => /Provjeravam/.test(k4.document.getElementById('msg').textContent), 'k4'); k4.ahead = 61000; await waitFor(() => !k4.document.getElementById('pair').hidden, 'k4 pair', 9000);
+  pass(box.v === '', 'Odspojeno: i kopija u aplikaciji se obriše');
   process.exit(0);
 })().catch(e => { console.log('FAIL — ' + e.stack); process.exit(1); });

@@ -192,7 +192,13 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
   @Override public void onBackPressed() { if (clips.isOpen()) clips.close(); else if (full) full(false); /* a wall screen: Back must not close it (Home still does) */ }
 
   // ---- Jarvis's page ----
+  /** The page keeps its pairing with Jarvis here too: the WebView's own memory did not survive updates of the app. (Called on the WebView's thread.) */
+  private final class Keep {
+    @android.webkit.JavascriptInterface public String citaj() { return prefs.getString("veza", ""); }
+    @android.webkit.JavascriptInterface public void pisi(String v) { if (v != null && v.length() < 600) prefs.edit().putString("veza", v).apply(); }
+  }
   private void page() {
+    web.addJavascriptInterface(new Keep(), "ekranApp"); // only the wall page is ever loaded here (see own())
     WebSettings s = web.getSettings(); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
     s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setGeolocationEnabled(false); s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW); s.setTextZoom(100);
     s.setCacheMode(WebSettings.LOAD_NO_CACHE); web.clearCache(true); // always the newest page; the pairing is kept elsewhere (DOM storage)
