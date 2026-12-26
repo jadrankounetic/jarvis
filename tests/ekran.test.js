@@ -78,7 +78,10 @@ function tablet(hash, saved, query, app) {
   const t2 = tablet('', saved), U = id => t2.document.getElementById(id); await waitFor(() => U('temp').textContent === '21°', 'reopen');
   pass(/Vani 3°/.test(U('out').textContent) && U('mode').textContent === 'ugašena' && U('lampState').textContent === 'ugašene' && U('from').value === '17:00', 'Ponovno otvaranje: vanjska temperatura, klima, lampice');
   const tap = id => click(t2, U(id));
+  const has = (el, c) => (' ' + el.className + ' ').includes(' ' + c + ' ');
+  pass(has(U('lampState'), 'out') && has(U('lampBox'), 'is-off') && has(U('lampOff'), 'sel') && has(U('acBox'), 'is-off') && !has(U('acBox'), 'is-on'), 'Ugašeno je označeno crveno: lampice i klima');
   tap('lampOn'); pass(U('lampState').textContent === 'upaljene', 'Upali: odmah se vidi');
+  pass(has(U('lampState'), 'lit') && has(U('lampBox'), 'is-on') && has(U('lampOn'), 'sel') && !has(U('lampOff'), 'sel'), 'Upaljeno je označeno zeleno');
   await waitFor(() => light.lampice001, 'light'); await sleep(50); pass(sent.join() === 'lampice001', 'Lampice upaljene preko posrednika');
   tuyaDown = true; tap('lampOff'); await waitFor(() => /nije prihvatio/.test(U('msg').textContent), 'err'); tuyaDown = false;
   pass(U('lampState').textContent === 'upaljene' && light.lampice001, 'Kad naredba ne prođe, prikaz se vrati i piše greška');
@@ -86,6 +89,7 @@ function tablet(hash, saved, query, app) {
   pass(hon.length === 0 && U('temp').textContent === '23°', 'Ugašena klima: promjena temperature je ne pali');
   tap('power'); await waitFor(() => hon.length === 1, 'power'); await sleep(100);
   pass(hon[0].onOffStatus === '1' && hon[0].tempSel === '23' && U('mode').textContent === 'grijanje' && U('power').getAttribute('aria-checked') === 'true', 'Paljenje klime s odabranom temperaturom; piše način rada');
+  pass(has(U('acBox'), 'is-on') && !has(U('acBox'), 'is-off'), 'Upaljena klima je označena zeleno');
   tap('down'); tap('down'); tap('down'); await waitFor(() => hon.length === 2, 'temp'); await sleep(300);
   pass(hon.length === 2 && hon[1].tempSel === '20' && U('temp').textContent === '20°', 'Tri dodira na − šalju jednu naredbu');
   click(t2, U('modes').querySelector('[data-mode="1"]')); await waitFor(() => hon.length === 3, 'mode'); await sleep(50);
@@ -110,6 +114,9 @@ function tablet(hash, saved, query, app) {
   pass(tv.ekranGlas('Jarvis ugasi klimu') === 'Gasim klimu.', 'Glas: "Jarvis ugasi klimu"'); await waitFor(() => hon.length === h0 + 5, 'voice off'); await sleep(80); pass(hon[h0 + 4].onOffStatus === '0' && V('mode').textContent === 'ugašena', 'Klima ugašena');
   pass(tv.ekranGlas('Jarvis grijanje') === 'Klima grije.', 'Glas: "Jarvis grijanje" pali i grije'); await waitFor(() => hon.length === h0 + 6, 'voice heat'); await sleep(80); pass(hon[h0 + 5].machMode === '4' && hon[h0 + 5].onOffStatus === '1', 'Klima grije');
   pass(tv.ekranGlas(['jarvis kimono 22', 'Jarvis klima na 22', 'jarvis klima na 23']) === 'Klima na 22.', 'Glas: od više čitanja istih riječi uzima se prvo razumljivo'); await waitFor(() => hon.length === h0 + 7, 'voice alt'); await sleep(80); pass(hon.length === h0 + 7 && hon[h0 + 6].tempSel === '22', 'i izvrši se samo jednom');
+  pass(tv.ekranGlas('Garvis ugasi lampice') === 'Gasim lampice.', 'Glas: krivo čuto ime vrijedi kad slijedi cijela naredba'); await waitFor(() => !light.lampice001, 'loose off'); await sleep(80);
+  pass(tv.ekranGlas('Jarvi upali lampice') === 'Palim lampice.', 'Glas: "Jarvi upali lampice"'); await waitFor(() => light.lampice001, 'loose on'); await sleep(80);
+  const s1 = sent.length; pass(tv.ekranGlas('servis dolazi sutra') === '' && tv.ekranGlas('otvori servis') === '' && tv.ekranGlas('servis za klimu je skup') !== undefined && sent.length === s1, 'Glas: slična riječ bez naredbe ne pali i ne gasi ništa');
   const n1 = hon.length, n2 = sent.length; pass(/^Nisam razumio/.test(tv.ekranGlas('Jarvis otvori garažu')) && /^Nisam razumio/.test(tv.ekranGlas('Jarvis')) && hon.length === n1 && sent.length === n2, 'Glas: nepoznata naredba ne radi ništa');
   tv.ekranGlasStanje(true); pass(V('voice').getAttribute('aria-pressed') === 'true' && V('voiceText').textContent === 'Sluša', 'Tipka pokazuje da aplikacija sluša');
   // the Android app keeps a copy of the pairing: an update that empties the page's memory does not ask for the code again

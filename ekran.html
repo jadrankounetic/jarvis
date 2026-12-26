@@ -2,7 +2,7 @@
 <html lang="hr">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-kq4ZGDyH7G78ZEgVm68rTkO6hxxXDR/vk37JyoWtH9Q='; style-src 'unsafe-inline'; img-src 'self'; connect-src https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-epc0oVZnByzDyZ8p0G7lk48OWLxz8Hhj8iq28X+yjq4='; style-src 'unsafe-inline'; img-src 'self'; connect-src https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111216">
 <meta name="robots" content="noindex">
@@ -43,8 +43,14 @@
   .pair > * { flex: 1 1 0; min-width: 0; margin: 0 4px; }
   .pair button { height: 56px; border-radius: 16px; background: #363942; font-size: 18px; font-weight: 500; }
   #modes button.sel, .pair button.sel { background: #f3a93b; color: #1b1406; }
-  #lampState:before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: #676b78; margin-right: 8px; vertical-align: -1px; }
-  #lampState.lit:before { background: #f3a93b; }
+  /* on = green, off = red, to be seen from across the room; grey while it is not known */
+  #lampState, #mode { display: inline-block; padding: 5px 12px; border-radius: 999px; font-size: 14px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; background: #363942; color: #c9cbd3; }
+  #mode { margin-top: 6px; }
+  #lampState.lit, .is-on #mode { background: #2fcf74; color: #06200f; }
+  #lampState.out, .is-off #mode { background: #d6373c; color: #fff; }
+  .box.is-on { box-shadow: inset 0 7px 0 #2fcf74; } .box.is-off { box-shadow: inset 0 7px 0 #d6373c; }
+  #power[aria-checked=true] span, #plan[aria-checked=true] span { background: #2fcf74; } #power[aria-checked=false]:enabled span { background: #d6373c; }
+  #lampOn.sel { background: #2fcf74; color: #06200f; } #lampOff.sel { background: #d6373c; color: #fff; }
   .time { position: relative; display: flex; align-items: center; justify-content: space-between; height: 48px; border-radius: 14px; background: #2b2d35; padding: 0 12px; }
   .time span { color: #c9cbd3; }
   .time b { font-size: 19px; font-weight: 400; }
@@ -64,7 +70,7 @@
   }
   @media (max-width: 299px) { /* a quarter of the wall app's screen */
     .box { padding: 12px 12px 14px; } .round { width: 58px; height: 58px; font-size: 32px; } #temp { font-size: 46px; }
-    #modes { flex-wrap: wrap; } #modes button { flex: 1 1 40%; margin: 3px; } .time { padding: 0 9px; } .time span { font-size: 15px; } .time b { font-size: 17px; } .soft, #lampState { font-size: 15px; }
+    #modes { flex-wrap: wrap; } #modes button { flex: 1 1 40%; margin: 3px; } .time { padding: 0 9px; } .time span { font-size: 15px; } .time b { font-size: 17px; } #mode, #lampState { font-size: 13px; padding: 5px 10px; }
     #pair { padding: 18px 14px; }
   }
   #clockBar, #lampFlip { display: none; }
@@ -76,6 +82,7 @@
     #app { flex-direction: row; } #acBox { margin: 0 8px 0 0; } .box { max-height: 420px; }
   }
   /* "Jedna traka": the Android app shows only a bar over the camera. 1rem = 16 px when the bar is 1300 px wide. */
+  .uski .is-on #mode:before { content: "Upaljena · "; } /* there the state has the whole width above the buttons */
   html.uski { zoom: .8; } /* app 1.5: a fifth of the screen, everything 20 % smaller */
   .uski #acBox { flex-grow: 1.7; } /* − and + as large as they can be: the temperature above, the two buttons share the whole width and height below it */
   .uski .step { flex: 1; min-height: 0; margin: 4px 0 10px; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto 1fr; gap: 8px; align-items: stretch; }
@@ -92,7 +99,8 @@
   .traka #clockBar span { display: block; margin-top: .4rem; color: #c4cace; }
   .traka #power { order: 2; width: 4rem; height: 4rem; border-radius: 50%; padding: 0; background: #2a3239; display: flex; align-items: center; justify-content: center; }
   .traka #power span { display: none; } #power svg { display: none; } .traka #power svg { display: block; width: 1.7rem; height: 1.7rem; }
-  .traka #power[aria-checked=true] { background: #ffb868; color: #1d1408; }
+  .traka #power[aria-checked=true] { background: #2fcf74; color: #06200f; } .traka #power[aria-checked=false]:enabled { background: #d6373c; color: #fff; }
+  .traka .box, .traka .box.is-on, .traka .box.is-off { box-shadow: none; } .traka #mode { margin-top: .2rem; padding: .15rem .6rem; font-size: .75rem; }
   .traka #acBox > .step { display: flex; order: 3; height: 4.75rem; border-radius: 2.4rem; background: #2a3239; }
   .traka .round { width: 4.75rem; height: 4.75rem; font-size: 2rem; background: none; }
   .traka .step .center { min-width: 5.5rem; } .traka #temp { font-size: 2.4rem; } .traka .soft { font-size: .9rem; }
@@ -102,7 +110,7 @@
   .traka #lampBox { order: 6; flex: none; max-height: none; background: none; padding: 0; margin: 0; display: grid; grid-template-columns: 4rem 5.4rem 3.4rem; column-gap: .9rem; align-items: center; }
   .traka #lampBox > .row { display: contents; }
   .traka #lampFlip { display: flex; align-items: center; justify-content: center; grid-row: 1 / 3; grid-column: 1; width: 4rem; height: 4rem; border-radius: 50%; padding: 0; background: #2a3239; }
-  .traka #lampFlip svg { width: 1.8rem; height: 1.8rem; } .traka #lampFlip.lit { background: #ffe08a; color: #1d1408; }
+  .traka #lampFlip svg { width: 1.8rem; height: 1.8rem; } .traka #lampFlip.lit { background: #2fcf74; color: #06200f; } .traka #lampFlip.out { background: #d6373c; color: #fff; }
   .traka #lampName { grid-row: 1; grid-column: 2; font-size: 1.15rem; margin-right: -.6rem; } .traka #lampState { position: absolute; width: 1px; height: 1px; overflow: hidden; }
   .traka #plan { grid-row: 1; grid-column: 3; justify-self: end; width: 3.4rem; height: 2.9rem; padding: .5rem 0; } .traka .switch span { height: 1.9rem; border-radius: 1rem; padding: .2rem; } .traka .switch i { width: 1.5rem; height: 1.5rem; } .traka .switch[aria-checked=true] i { margin-left: 1.5rem; }
   .traka .pair.times { grid-row: 2; grid-column: 2 / 4; margin: 0; } .traka .time { margin: 0; height: 2.9rem; padding: 0; background: none; justify-content: flex-start; } .traka .time b { font-size: 1.2rem; }
@@ -207,7 +215,11 @@
       t = plain(list[i]); m = /\b(?:j|d|dz|dj|z|c)[ae]rvi[sz]\w*\b/.exec(t); if (!m) continue;
       named = true; t = t.slice(m.index + m[0].length).trim(); if (t) r = command(t);
     }
-    if (!named) return '';
+    for (i = 0; i < list.length && !r; i++) { // the name misheard ("Garvis", "Jarvi", "servis"): only when a whole command follows, never an answer by itself
+      t = plain(list[i]); m = /\b(?:\w{0,2}[aeo]r[vbf]i[szc]\w*|[jdzc]\w?[ae]rvi\w*)\b/.exec(t); if (!m) continue;
+      t = t.slice(m.index + m[0].length).trim(); if (/\b(upali|ukljuci|ugasi|iskljuci|klim\w*|toplije|hladnije)\b/.test(t)) r = command(t);
+    }
+    if (!named && !r) return '';
     if (!r) r = 'Nisam razumio. Reci na primjer: Jarvis, upali lampice. Ili: Jarvis, klima na 23.';
     say(r, true); return r;
   };
@@ -273,18 +285,19 @@
   function num(n) { return String(Math.round(n * 10) / 10).replace('.', ','); }
   function draw() {
     var a = S && S.ac && S.ac.state, ok = !!(a && a.online), on = ok && a.on, i, b, m = $('modes').children;
-    $('acBox').className = 'box' + (on ? '' : ' off');
+    $('acBox').className = 'box' + (on ? ' is-on' : ok ? ' off is-off' : ' off');
     $('out').innerHTML = ''; if (a && a.outdoor != null) { $('out').appendChild(document.createTextNode('Vani ')); b = document.createElement('b'); b.textContent = num(a.outdoor) + '°'; $('out').appendChild(b); }
     $('temp').textContent = ok ? (want != null ? want : a.temp != null ? a.temp : '–') + '°' : '–';
     $('mode').textContent = !S ? 'učitavam…' : !ok ? 'nije dostupna' : on ? MODES[a.mode] || '' : 'ugašena';
     $('power').setAttribute('aria-checked', String(on));
     $('power').disabled = $('up').disabled = $('down').disabled = !ok;
     for (i = 0; i < m.length; i++) { b = on && +m[i].getAttribute('data-mode') === a.mode; m[i].className = b ? 'sel' : ''; m[i].setAttribute('aria-pressed', String(b)); m[i].disabled = !ok; }
-    var l = S && S.lamp, p = S && S.plan, lit = !!(l && l.on);
+    var l = S && S.lamp, p = S && S.plan, lit = !!(l && l.on), out = !!(l && l.on === false);
+    $('lampBox').className = 'box' + (lit ? ' is-on' : out ? ' is-off' : '');
     $('lampName').textContent = l ? l.name : 'Lampice';
     $('lampState').textContent = !S ? 'učitavam…' : !l ? 'nisu odabrane' : l.on === null ? 'nedostupne' : lit ? 'upaljene' : 'ugašene';
-    $('lampState').className = lit ? 'lit' : '';
-    $('lampOn').className = lit ? 'sel' : ''; $('lampFlip').className = lit ? 'lit' : ''; $('lampFlip').setAttribute('aria-pressed', String(lit)); $('lampFlip').disabled = !l;
+    $('lampState').className = lit ? 'lit' : out ? 'out' : '';
+    $('lampOn').className = lit ? 'sel' : ''; $('lampOff').className = out ? 'sel' : ''; $('lampFlip').className = lit ? 'lit' : out ? 'out' : ''; $('lampFlip').setAttribute('aria-pressed', String(lit)); $('lampFlip').disabled = !l;
     $('lampOn').disabled = $('lampOff').disabled = $('plan').disabled = $('from').disabled = $('to').disabled = !l;
     $('plan').setAttribute('aria-checked', String(!!(p && p.on)));
     if (p) { $('fromText').textContent = p.from.replace(/^0/, ''); $('toText').textContent = p.to.replace(/^0/, ''); }
