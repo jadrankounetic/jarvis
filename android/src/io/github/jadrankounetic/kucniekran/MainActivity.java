@@ -256,5 +256,5 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
   }
   @Override protected void onResume() { super.onResume(); web.onResume(); tick.run(); shot.run(); watch.run(); if (prefs.getBoolean("glas", false) && mayListen() && !voice.on()) { voice.start(); tell(); } }
   @Override protected void onPause() { ui.removeCallbacks(tick); ui.removeCallbacks(shot); ui.removeCallbacks(watch); voice.stop(); clips.pause(); web.onPause(); super.onPause(); }
-  @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); stopCamera(); voice.stop(); clips.close(); rec.end(); eye.quitSafely(); web.destroy(); super.onDestroy(); }
+  @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); stopCamera(); voice.end(); clips.close(); rec.end(); eye.quitSafely(); web.destroy(); super.onDestroy(); }
 }
