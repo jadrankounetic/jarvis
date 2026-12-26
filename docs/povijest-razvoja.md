@@ -1,6 +1,6 @@
 # J.A.R.V.I.S. — povijest razvoja po verzijama
 
-Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.30**.
+Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.31**.
 
 ## Ukratko: što je Jarvis
 
@@ -105,6 +105,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.28** (23. 12.) — kućni ekran: dio s klimom i lampicama 20 % uži i sitniji, kamera 80 % širine (Android aplikacija 1.5). Prethodni izgled čuva grana `backup/ekran-1.4`. Aplikacija 1.6: polje sa satom još 30 % niže, kamera dobiva to mjesto. Aplikacija 1.7: snimanje kamere na tablet (tipka "Snimi" i stalno snimanje u krug s podesivim prostorom, zadano 10 GB), pregled snimki; provjera `android/test.sh`.
 - **15.29** (23. 12.) — kućni ekran: tipke − i + za klimu veće, okomito ovalne. Android aplikacija 1.8: pri pokretanju uvijek povuče najnoviju stranicu. Aplikacija 1.9: označena za Android 14 (targetSdk 34), jer je Play Protect blokirao instalaciju 1.8. Aplikacija 2.0: snimanje samo na pokret (aplikacija sama prepoznaje pokret na slici; 10 s prije i 20 s nakon; osjetljivost i područje), popis "Pokret".
 - **15.30** (24. 12.) — kućni ekran: tipke − i + za klimu najveće moguće (temperatura iznad, tipke dijele cijelu širinu i visinu polja).
+- **15.31** (26. 12.) — kamera: izgovoreno pitanje ("što je ovo", "što ovdje piše") otvara kameru koja sama uslika nakon 3 sekunde; tipka "Prevedi" i naredba "prevedi ovaj jelovnik" prevode tekst sa slike; naredbe za kameru rade i s našim slovima ("Što vidiš?"). Kućni ekran: glasovne naredbe na tabletu ("Jarvis, upali lampice", "Jarvis, klima na 23", toplije/hladnije, grijanje/hlađenje) — Android aplikacija 2.2 sluša uslugom za govor na tabletu, stranica razumije i izvršava; tipka "Glas". Aplikacija 2.2 sadrži i popravak veze s kamerom iz 2.1 (`android/test/TestVeze.java`). Test `tests/camera-ask.test.js`.
 
 ## Kako se klima upravlja (sažetak)
 

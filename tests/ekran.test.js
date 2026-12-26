@@ -93,6 +93,23 @@ function tablet(hash, saved, query) {
   tap('plan'); await waitFor(() => JSON.parse(kv.get('timers') || '[]').length === 2, 'plan'); await sleep(50);
   pass(U('plan').getAttribute('aria-checked') === 'true' && JSON.parse(kv.get('timers'))[0].time === '18:30', 'Raspored uključen');
   U('to').value = '18:30'; U('to').dispatchEvent(new t2.Event('change')); await waitFor(() => /isto vrijeme/.test(U('msg').textContent), 'same'); pass(U('to').value === '23:00', 'Isto vrijeme paljenja i gašenja se odbija');
+  // voice in the Android app: the app passes on what it heard
+  const tv = tablet('', saved, '?app=3&uski=1&glas=1'), V = id => tv.document.getElementById(id); await waitFor(() => V('temp').textContent === '20°', 'voice tablet');
+  pass(!V('voice').hidden && U('voice').hidden && tv.location.search === '?app=3&uski=1&glas=1', 'Tipka Glas samo u aplikaciji koja sluša');
+  let h0 = hon.length, s0 = sent.length;
+  pass(tv.ekranGlas('upali lampice u dnevnom') === '' && tv.ekranGlas('') === '' && sent.length === s0 && V('msg').hidden, 'Glas: bez imena "Jarvis" se ne radi ništa');
+  pass(tv.ekranGlas('Jarvis, ugasi lampice') === 'Gasim lampice.' && V('msg').textContent === 'Gasim lampice.', 'Glas: "Jarvis, ugasi lampice"'); await waitFor(() => !light.lampice001, 'voice lamp off');
+  pass(tv.ekranGlas('Džarvis upali svjetlo') === 'Palim lampice.', 'Glas: "Džarvis upali svjetlo"'); await waitFor(() => light.lampice001, 'voice lamp on'); pass(light.lampice001 && sent.length === s0 + 2, 'Lampice stvarno ugašene pa upaljene');
+  pass(tv.ekranGlas('Đarvis klima na 23') === 'Klima na 23.', 'Glas: "Đarvis klima na 23"'); await waitFor(() => hon.length === h0 + 1, 'voice temp'); await sleep(80);
+  pass(hon[h0].tempSel === '23' && hon[h0].onOffStatus === '1' && V('temp').textContent === '23°', 'Klima postavljena na 23');
+  pass(tv.ekranGlas('jarvis stavi temperaturu na dvadeset četiri stupnja') === 'Klima na 24.', 'Glas: broj izgovoren riječima'); await waitFor(() => hon.length === h0 + 2, 'voice words'); await sleep(80); pass(hon[h0 + 1].tempSel === '24', 'Klima na 24');
+  pass(tv.ekranGlas('Jarvis hladnije') === 'Klima na 23.', 'Glas: "hladnije" spušta za jedan'); await waitFor(() => hon.length === h0 + 3, 'voice step', 5000); await sleep(80); pass(hon[h0 + 2].tempSel === '23', 'Klima na 23');
+  pass(tv.ekranGlas('Jarvis klima na 45') === 'Klima na 30.', 'Glas: temperatura ostaje u granicama klime'); await waitFor(() => hon.length === h0 + 4, 'voice max'); await sleep(80);
+  pass(tv.ekranGlas('Jarvis ugasi klimu') === 'Gasim klimu.', 'Glas: "Jarvis ugasi klimu"'); await waitFor(() => hon.length === h0 + 5, 'voice off'); await sleep(80); pass(hon[h0 + 4].onOffStatus === '0' && V('mode').textContent === 'ugašena', 'Klima ugašena');
+  pass(tv.ekranGlas('Jarvis grijanje') === 'Klima grije.', 'Glas: "Jarvis grijanje" pali i grije'); await waitFor(() => hon.length === h0 + 6, 'voice heat'); await sleep(80); pass(hon[h0 + 5].machMode === '4' && hon[h0 + 5].onOffStatus === '1', 'Klima grije');
+  pass(tv.ekranGlas(['jarvis kimono 22', 'Jarvis klima na 22', 'jarvis klima na 23']) === 'Klima na 22.', 'Glas: od više čitanja istih riječi uzima se prvo razumljivo'); await waitFor(() => hon.length === h0 + 7, 'voice alt'); await sleep(80); pass(hon.length === h0 + 7 && hon[h0 + 6].tempSel === '22', 'i izvrši se samo jednom');
+  const n1 = hon.length, n2 = sent.length; pass(/^Nisam razumio/.test(tv.ekranGlas('Jarvis otvori garažu')) && /^Nisam razumio/.test(tv.ekranGlas('Jarvis')) && hon.length === n1 && sent.length === n2, 'Glas: nepoznata naredba ne radi ništa');
+  tv.ekranGlasStanje(true); pass(V('voice').getAttribute('aria-pressed') === 'true' && V('voiceText').textContent === 'Sluša', 'Tipka pokazuje da aplikacija sluša');
   click(w, $('settingsBtn')); await waitFor(() => /pali 18:30, gasi 23:00/.test($('wallStatus').textContent), 'status');
   const opts = [...$('wallLampSelect').options].map(o => o.textContent).join();
   pass(/Spojeno ekrana: 1/.test($('wallStatus').textContent) && opts === 'Kuhinja,Lampice' && $('wallLampSelect').selectedOptions[0].textContent === 'Lampice', 'Postavke: stanje, raspored i izbor; bojler, garaža i ograda se ne nude');

@@ -44,6 +44,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
   private LinearLayout column, clock; private TextView time, day; private Button back; private boolean full = false, bar = false; private FrameLayout root;
   private Camera camera; private boolean ready = false, failed = false; private int vw = 16, vh = 9;
   private Recorder rec; private Clips clips; private LinearLayout keys; private final Button[] shoot = new Button[2], lists = new Button[2];
+  private Voice voice;
   private Motion motion; private Zones zones; private TextView hint; private boolean editing = false; private HandlerThread eye; private Handler eyes; private Bitmap snap; private volatile boolean looking = false;
   private final int[] px = new int[320 * 180], luma = new int[Motion.W * Motion.H]; // "Snimi" beside the clock and over the camera
 
@@ -53,6 +54,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
     File dir = getExternalFilesDir(null); rec = new Recorder(dir != null ? dir : getFilesDir()); rec.start(); Clips.apply(prefs, rec); motion = new Motion(Clips.level(prefs), prefs.getString("podrucje", "")); eye = new HandlerThread("pokret"); eye.start(); eyes = new Handler(eye.getLooper()); snap = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888);
     clips = new Clips(this, rec, prefs, new Runnable() { @Override public void run() { motion.set(Clips.level(prefs), prefs.getString("podrucje", "")); } }, new Runnable() { @Override public void run() { editZones(); } });
+    voice = new Voice(this, new Voice.Out() {
+      @Override public void heard(java.util.ArrayList<String> said) { web.evaluateJavascript("window.ekranGlas&&ekranGlas(" + new org.json.JSONArray(said) + ")", null); } // the page looks for "Jarvis" and acts
+      @Override public void stopped(String why) { prefs.edit().putBoolean("glas", false).apply(); tell(); Toast.makeText(MainActivity.this, why, Toast.LENGTH_LONG).show(); }
+    });
     bar = "traka".equals(prefs.getString("izgled", ""));
     root = new FrameLayout(this); root.setBackgroundColor(Color.rgb(17, 18, 22));
     left = new FrameLayout(this); left.setBackgroundColor(Color.BLACK);
@@ -147,7 +152,21 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
     split.run(); ui.post(fit);
   } };
   private void look(boolean b) { bar = b; prefs.edit().putString("izgled", b ? "traka" : "obicno").apply(); arrange.run(); tell(); }
-  private void tell() { web.evaluateJavascript("window.ekranIzgled&&ekranIzgled('" + (bar ? "traka" : "obicno") + "')", null); }
+  private void tell() { web.evaluateJavascript("window.ekranIzgled&&ekranIzgled('" + (bar ? "traka" : "obicno") + "');window.ekranGlasStanje&&ekranGlasStanje(" + voice.on() + ")", null); }
+  // ---- voice: "Jarvis, upali lampice" ----
+  private boolean mayListen() { return checkSelfPermission("android.permission.RECORD_AUDIO") == android.content.pm.PackageManager.PERMISSION_GRANTED; }
+  private void voice(boolean on) {
+    if (on && !mayListen()) { requestPermissions(new String[] { "android.permission.RECORD_AUDIO" }, 7); return; } // the answer comes below
+    if (on && !voice.start()) { on = false; Toast.makeText(this, "Na tabletu nema usluge za prepoznavanje govora (aplikacija Google).", Toast.LENGTH_LONG).show(); }
+    if (!on) voice.stop();
+    prefs.edit().putBoolean("glas", on).apply(); tell();
+    if (on) Toast.makeText(this, "Slušam. Reci: Jarvis, upali lampice.", Toast.LENGTH_LONG).show();
+  }
+  @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+    if (code != 7) return;
+    if (results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) voice(true);
+    else Toast.makeText(this, "Bez dopuštenja za mikrofon glas ne radi. Dopusti ga u postavkama tableta, pod Aplikacije.", Toast.LENGTH_LONG).show();
+  }
   private final Runnable split = new Runnable() { @Override public void run() { // the clock takes half of what a 16 : 9 picture on three quarters of the screen would leave, the camera the rest
     int w = column.getWidth(), h = column.getHeight(); if (w == 0 || h == 0) return;
     int room = full || bar ? 0 : (h - root.getWidth() * 27 / 64) / 2; boolean on = room >= dp(60);
@@ -179,7 +198,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
     s.setCacheMode(WebSettings.LOAD_NO_CACHE); web.clearCache(true); // always the newest page; the pairing is kept elsewhere (DOM storage)
     web.setVerticalScrollBarEnabled(false);
     web.setWebViewClient(new WebViewClient() {
-      public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { if ("ekran-app".equals(r.getUrl().getScheme())) { look("traka".equals(r.getUrl().getSchemeSpecificPart())); return true; } return !own(r.getUrl()); } // (Android 7+) nothing but the wall page opens here
+      public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { if ("ekran-app".equals(r.getUrl().getScheme())) { String what = r.getUrl().getSchemeSpecificPart(); if ("glas".equals(what)) voice(!voice.on()); else look("traka".equals(what)); return true; } return !own(r.getUrl()); } // (Android 7+) nothing but the wall page opens here
       @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) { if (r.isForMainFrame()) again(); }
       @Override public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse e) { if (r.isForMainFrame()) again(); }
       @Override public void onPageFinished(WebView v, String url) { if (!failed && !full) v.setVisibility(View.VISIBLE); tell(); }
@@ -188,7 +207,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
     open();
   }
   private static boolean own(Uri u) { Uri p = Uri.parse(Config.PAGE); return "https".equals(u.getScheme()) && p.getHost().equals(u.getHost()) && p.getPath().equals(u.getPath()); }
-  private void open() { failed = false; web.loadUrl(Config.PAGE + "?app=3&uski=1&t=" + System.currentTimeMillis() / 60000 + (bar ? "&izgled=traka" : "") + (Config.PROXY.isEmpty() ? "" : "#p=" + Uri.encode(Config.PROXY))); }
+  private void open() { failed = false; web.loadUrl(Config.PAGE + "?app=3&uski=1&glas=1&t=" + System.currentTimeMillis() / 60000 + (bar ? "&izgled=traka" : "") + (Config.PROXY.isEmpty() ? "" : "#p=" + Uri.encode(Config.PROXY))); }
   private void again() { failed = true; if (!full) web.setVisibility(View.INVISIBLE); ui.removeCallbacks(reopen); ui.postDelayed(reopen, 10000); }
   private final Runnable reopen = new Runnable() { @Override public void run() { web.loadUrl("about:blank"); open(); } };
 
@@ -229,7 +248,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
         startCamera();
       } }).show();
   }
-  @Override protected void onResume() { super.onResume(); web.onResume(); tick.run(); shot.run(); watch.run(); }
-  @Override protected void onPause() { ui.removeCallbacks(tick); ui.removeCallbacks(shot); ui.removeCallbacks(watch); clips.pause(); web.onPause(); super.onPause(); }
-  @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); stopCamera(); clips.close(); rec.end(); eye.quitSafely(); web.destroy(); super.onDestroy(); }
+  @Override protected void onResume() { super.onResume(); web.onResume(); tick.run(); shot.run(); watch.run(); if (prefs.getBoolean("glas", false) && mayListen() && !voice.on()) { voice.start(); tell(); } }
+  @Override protected void onPause() { ui.removeCallbacks(tick); ui.removeCallbacks(shot); ui.removeCallbacks(watch); voice.stop(); clips.pause(); web.onPause(); super.onPause(); }
+  @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); stopCamera(); voice.stop(); clips.close(); rec.end(); eye.quitSafely(); web.destroy(); super.onDestroy(); }
 }

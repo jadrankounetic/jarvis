@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jadrankounetic.kucniekran"
-    android:versionCode="12" android:versionName="2.0">
+    android:versionCode="14" android:versionName="2.2">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
   <uses-permission android:name="android.permission.INTERNET" />
+  <!-- only while "Glas" is switched on: the tablet's own speech service listens for "Jarvis, …" -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <queries><intent><action android:name="android.speech.RecognitionService" /></intent></queries>
   <!-- cleartext: only for asking the camera on the home network (ONVIF is plain http); the web part opens https only -->
   <application android:label="@string/app" android:icon="@drawable/icon" android:allowBackup="false" android:usesCleartextTraffic="true"
       android:theme="@android:style/Theme.DeviceDefault.NoActionBar">

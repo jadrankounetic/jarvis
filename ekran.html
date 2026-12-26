@@ -2,7 +2,7 @@
 <html lang="hr">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-IWItmrw/rt2br6PGj2W9iKg+HWnqGiFiO1V/F7+z1eI='; style-src 'unsafe-inline'; img-src 'self'; connect-src https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-bjZ1I93xntgHGRb1Kf8o28Zs733rQJ5xJpCTFy/xS/Y='; style-src 'unsafe-inline'; img-src 'self'; connect-src https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111216">
 <meta name="robots" content="noindex">
@@ -68,7 +68,9 @@
     #pair { padding: 18px 14px; }
   }
   #clockBar, #lampFlip { display: none; }
-  #look { align-self: flex-end; flex: none; height: 44px; margin-top: 8px; padding: 0 14px; border-radius: 14px; background: #1c1e24; color: #c9cbd3; display: flex; align-items: center; }
+  #foot { flex: none; display: flex; justify-content: flex-end; margin-top: 8px; }
+  #look, #voice { flex: none; height: 44px; padding: 0 14px; border-radius: 14px; background: #1c1e24; color: #c9cbd3; display: flex; align-items: center; }
+  #voice { margin-right: auto; } #voice svg { margin-right: 8px; } #voice[aria-pressed=true] { background: #f3a93b; color: #1b1406; } #voice[hidden], #look[hidden] { display: none; }
   #look svg { margin-left: 10px; }
   @media (min-width: 680px) { /* the whole screen: side by side */
     #app { flex-direction: row; } #acBox { margin: 0 8px 0 0; } .box { max-height: 420px; }
@@ -105,6 +107,7 @@
   .traka #plan { grid-row: 1; grid-column: 3; justify-self: end; width: 3.4rem; height: 2.9rem; padding: .5rem 0; } .traka .switch span { height: 1.9rem; border-radius: 1rem; padding: .2rem; } .traka .switch i { width: 1.5rem; height: 1.5rem; } .traka .switch[aria-checked=true] i { margin-left: 1.5rem; }
   .traka .pair.times { grid-row: 2; grid-column: 2 / 4; margin: 0; } .traka .time { margin: 0; height: 2.9rem; padding: 0; background: none; justify-content: flex-start; } .traka .time b { font-size: 1.2rem; }
   .traka .time + .time { justify-content: flex-end; } .traka .time + .time:before { content: "–"; position: absolute; left: -.6rem; color: #c4cace; }
+  .traka #foot { display: contents; } .traka #voice { display: none; }
   .traka #look { order: 7; align-self: center; width: 3.5rem; height: 3.5rem; margin: 0; padding: 0; justify-content: center; border-radius: 50%; background: #2a3239; } .traka #look svg { margin: 0; width: 1.5rem; height: 1.5rem; }
   .traka #msg { left: 2rem; right: 2rem; bottom: 50%; transform: translateY(50%); font-size: 1.2rem; text-align: center; }
 </style>
@@ -136,7 +139,7 @@
     <div class="row"><span id="planText">Raspored, svaki dan</span><button type="button" class="switch" id="plan" role="switch" aria-label="Raspored" aria-checked="false"><span><i></i></span></button></div>
     <div class="pair times"><label class="time"><span>Pali</span><b id="fromText"></b><input type="time" id="from"></label><label class="time"><span>Gasi</span><b id="toText"></b><input type="time" id="to"></label></div>
   </section>
-  <button type="button" id="look" aria-label="Promijeni izgled" hidden><span id="lookText">Drugi izgled</span><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h14l-4-4M20 16H6l4 4"/></svg></button>
+  <div id="foot"><button type="button" id="voice" aria-pressed="false" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span id="voiceText">Glas</span></button><button type="button" id="look" aria-label="Promijeni izgled" hidden><span id="lookText">Drugi izgled</span><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h14l-4-4M20 16H6l4 4"/></svg></button></div>
 </main>
 <div id="msg" role="alert" hidden></div>
 <script>
@@ -148,16 +151,68 @@
   var $ = function (id) { return document.getElementById(id); };
   var cfg = null, S = null, next = 0, loading = false, touched = 0, changes = 0, want = null, timer = null, acBusy = false, lampBusy = false, planBusy = false, msgTimer = null, loaded = Date.now();
   // ---- two looks, only inside the Android app (?app=3): the app places the window, the page changes its form ----
-  var APP = /[?&]app=3\b/.test(location.search), NARROW = /[?&]uski=1\b/.test(location.search), look = 'obicno', DAYS = ['ned', 'pon', 'uto', 'sri', 'čet', 'pet', 'sub'], MONTHS = ['siječnja', 'veljače', 'ožujka', 'travnja', 'svibnja', 'lipnja', 'srpnja', 'kolovoza', 'rujna', 'listopada', 'studenoga', 'prosinca'];
+  var APP = /[?&]app=3\b/.test(location.search), NARROW = /[?&]uski=1\b/.test(location.search), VOICE = APP && /[?&]glas=1\b/.test(location.search), look = 'obicno', DAYS = ['ned', 'pon', 'uto', 'sri', 'čet', 'pet', 'sub'], MONTHS = ['siječnja', 'veljače', 'ožujka', 'travnja', 'svibnja', 'lipnja', 'srpnja', 'kolovoza', 'rujna', 'listopada', 'studenoga', 'prosinca'];
   function setLook(l) {
     look = APP && l === 'traka' ? l : 'obicno'; document.documentElement.className = look === 'traka' ? 'traka' : APP && NARROW ? 'uski' : ''; $('look').hidden = !APP;
-    if (APP) try { history.replaceState(null, '', location.pathname + '?app=3' + (NARROW ? '&uski=1' : '') + (look === 'traka' ? '&izgled=traka' : '') + location.hash); } catch (e) { /* the app sets it again */ }
+    if (APP) try { history.replaceState(null, '', location.pathname + '?app=3' + (NARROW ? '&uski=1' : '') + (VOICE ? '&glas=1' : '') + (look === 'traka' ? '&izgled=traka' : '') + location.hash); } catch (e) { /* the app sets it again */ }
   }
   function askLook(l) { if (APP) location.href = 'ekran-app:' + l; } // the app moves the window and answers with ekranIzgled(…)
   window.ekranIzgled = setLook;
   $('look').addEventListener('click', function () { askLook(look === 'traka' ? 'obicno' : 'traka'); });
   function clock() { var d = new Date(), m = d.getMinutes(); $('barTime').textContent = d.getHours() + (m < 10 ? ':0' : ':') + m; $('barDay').textContent = DAYS[d.getDay()] + ', ' + d.getDate() + '. ' + MONTHS[d.getMonth()]; }
   setLook(/[?&]izgled=traka\b/.test(location.search) ? 'traka' : 'obicno'); clock(); setInterval(clock, 1000);
+  // ---- voice, only inside the Android app 2.2+ (?glas=1): the app listens and passes on what it heard, the page understands and acts ----
+  var ONES = { jedan: 1, jedna: 1, dva: 2, dvije: 2, tri: 3, cetiri: 4, pet: 5, sest: 6, sedam: 7, osam: 8, devet: 9 }, TEENS = { sesnaest: 16, sedamnaest: 17, osamnaest: 18, devetnaest: 19 };
+  function plain(s) { return String(s || '').toLowerCase().replace(/đ/g, 'd').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); }
+  function spokenTemp(c) { // "23", "dvadeset tri", "dvadeset i tri", "osamnaest"
+    var m = /\b(\d{2})\b/.exec(c), k; if (m) return +m[1];
+    for (k in TEENS) if (new RegExp('\\b' + k + '\\b').test(c)) return TEENS[k];
+    m = /\b(dvadeset|trideset)(?: i)?(?: (\w+))?/.exec(c); if (!m) return null;
+    return (m[1] === 'trideset' ? 30 : 20) + (m[1] === 'dvadeset' && ONES[m[2]] ? ONES[m[2]] : 0);
+  }
+  function setTemp(n) {
+    var a = S.ac.state, lim = S.ac.limits || {}; n = Math.max(Math.max(16, lim.min || 16), Math.min(Math.min(30, lim.max || 30), n));
+    clearTimeout(timer); timer = null; want = n;
+    if (a.on) { a.temp = n; draw(); acSend({ on: true, temp: n }, copy(a)); } else acSet(true);
+    return n;
+  }
+  function command(c) {
+    if (!cfg) return 'Tablet nije spojen s Jarvisom.';
+    if (!S) return 'Još učitavam, pokušaj za koji trenutak.';
+    var on = /\b(upali|ukljuci|pali)\b/.test(c), off = /\b(ugasi|iskljuci|gasi)\b/.test(c), a = S.ac && S.ac.state, n;
+    if (/\b(lampic\w*|lamp\w*|svjetl\w*|svijetl\w*|rasvjet\w*)\b/.test(c) && on !== off) {
+      if (!S.lamp) return 'Lampice nisu odabrane u Jarvisu.';
+      if (lampBusy) return 'Samo trenutak.';
+      lamp(on); return on ? 'Palim lampice.' : 'Gasim lampice.';
+    }
+    var temp = /\b(toplij\w*|hladnij\w*|stupnj\w*|temperatur\w*)\b/.test(c) || /\bna (\d{2}|\w+naest|dvadeset|trideset)\b/.test(c);
+    if (!/\bklim\w*\b/.test(c) && !temp && !/\b(grij\w*|hlad\w*|susi\w*|susenj\w*)\b/.test(c)) return '';
+    if (!a || !a.online) return 'Klima trenutno nije dostupna.';
+    if (acBusy) return 'Samo trenutak.';
+    if (off && !on) { acSet(false); return 'Gasim klimu.'; }
+    if (/\btoplij\w*\b/.test(c)) { step(1); return 'Klima na ' + want + '.'; }
+    if (/\bhladnij\w*\b/.test(c)) { step(-1); return 'Klima na ' + want + '.'; }
+    n = spokenTemp(c); if (n != null) return 'Klima na ' + setTemp(n) + '.';
+    if (/\b(grij\w*)\b/.test(c)) { acSet(true, 4); return 'Klima grije.'; }
+    if (/\b(hladi\w*|hladenj\w*)\b/.test(c)) { acSet(true, 1); return 'Klima hladi.'; }
+    if (/\b(susi\w*|susenj\w*)\b/.test(c)) { acSet(true, 2); return 'Klima suši.'; }
+    if (on) { acSet(true); return 'Palim klimu.'; }
+    return '';
+  }
+  // What the app heard. Answers only when it begins with the name (also as the phone writes it: "Džarvis", "Đarvis"); '' otherwise.
+  // The app may give several readings of the same words: the first one that makes sense is taken.
+  window.ekranGlas = function (text) {
+    var list = [].concat(text || []), named = false, i, t, m, r = '';
+    for (i = 0; i < list.length && !r; i++) {
+      t = plain(list[i]); m = /\b(?:j|d|dz|dj|z|c)[ae]rvi[sz]\w*\b/.exec(t); if (!m) continue;
+      named = true; t = t.slice(m.index + m[0].length).trim(); if (t) r = command(t);
+    }
+    if (!named) return '';
+    if (!r) r = 'Nisam razumio. Reci na primjer: Jarvis, upali lampice. Ili: Jarvis, klima na 23.';
+    say(r, true); return r;
+  };
+  window.ekranGlasStanje = function (on) { $('voice').setAttribute('aria-pressed', String(!!on)); $('voiceText').textContent = on ? 'Sluša' : 'Glas'; };
+  $('voice').hidden = !VOICE; $('voice').addEventListener('click', function () { location.href = 'ekran-app:glas'; }); // the app asks for the microphone and answers with ekranGlasStanje(…)
   function load() { try { cfg = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { cfg = null; } }
   function save() { try { if (cfg) localStorage.setItem(KEY, JSON.stringify(cfg)); else localStorage.removeItem(KEY); } catch (e) { /* private mode: works until the page is closed */ } }
   function say(text, info) {

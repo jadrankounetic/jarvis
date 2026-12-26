@@ -61,18 +61,13 @@ final class Rtsp {
       session = r.head("session"); int alive = 60;
       Matcher m = Pattern.compile("timeout=(\\d+)").matcher(session); if (m.find()) alive = Integer.parseInt(m.group(1));
       session = session.split(";")[0].trim();
-      int channel = 0; m = Pattern.compile("interleaved=(\\d+)").matcher(r.head("transport")); if (m.find()) channel = Integer.parseInt(m.group(1));
+      m = Pattern.compile("interleaved=(\\d+)").matcher(r.head("transport")); if (m.find()) channel = Integer.parseInt(m.group(1));
       String all = track[1].isEmpty() || track[1].equals("*") ? base : join(base, track[1]);
       ask("PLAY", all, "Range: npt=0.000-\r\n");
-      long next = System.nanoTime(), every = Math.max(5, Math.min(25, alive / 2)) * 1000000000L; next += every;
-      byte[] buf = new byte[65536 + 4];
+      long due = System.nanoTime(), every = Math.max(5, Math.min(25, alive / 2)) * 1000000000L; due += every;
       while (!closed) {
-        int c = in.read(); if (c < 0) throw new EOFException("kamera je prekinula vezu");
-        if (c == '$') {
-          int ch = one(), len = one() << 8 | one(); full(buf, len);
-          if (ch == channel) rtp(buf, len, sink);
-        } else if (c == 'R') reply(c); // the answer to a keep-alive
-        if (System.nanoTime() > next) { next += every; send(getParam ? "GET_PARAMETER" : "OPTIONS", all, null); }
+        if (next() == null && packet > 0) rtp(buf, packet, sink); // else: the answer to a keep-alive
+        if (System.nanoTime() > due) { due += every; send(getParam ? "GET_PARAMETER" : "OPTIONS", all, null); }
       }
     } catch (Exception e) { if (!closed) throw e; }
     finally { close(); }
@@ -104,8 +99,7 @@ final class Rtsp {
   private Reply ask(String method, String uri, String extra) throws Exception {
     for (int i = 0; ; i++) {
       send(method, uri, extra);
-      int c; while ((c = in.read()) != 'R') { if (c < 0) throw new EOFException("kamera je prekinula vezu"); if (c == '$') { one(); int len = one() << 8 | one(); full(new byte[len], len); } }
-      Reply r = reply(c);
+      Reply r; while ((r = next()) == null) { /* pictures that came before the answer */ }
       if (r.code == 401 && i < 2) { // the second time only when the camera sent a new nonce
         String w = r.head("www-authenticate"), old = nonce;
         realm = part(w, "realm"); nonce = part(w, "nonce"); opaque = part(w, "opaque"); String q = part(w, "qop"); qop = q != null && q.contains("auth") ? "auth" : null;
@@ -118,26 +112,60 @@ final class Rtsp {
       return r;
     }
   }
+  // Cheap cameras lose a part of a packet when the Wi-Fi is slow, or put an answer in the middle of one. Then the next packet is looked for; the connection stays.
+  private static final int LOST = 4 << 20; private static final byte[] ANSWER = { 'R', 'T', 'S', 'P', '/', '1', '.' };
+  private final byte[] buf = new byte[65536 + 4]; private int channel = 0, packet = 0; private long skipped = 0;
+  /** The next answer, or null when a packet came: its length is in "packet" (0: not a picture). */
+  private Reply next() throws IOException {
+    while (true) {
+      int c = one(); in.mark(16);
+      if (c == '$') {
+        int ch = one(), len = one() << 8 | one();
+        if ((ch == channel || ch == channel + 1) && len >= 8) {
+          int a = one(), b = one();
+          if ((a & 0xC0) == 0x80 && (ch != channel || (b & 127) == payload)) {
+            buf[0] = (byte) a; buf[1] = (byte) b; full(buf, 2, len); unmix(len); skipped = 0; packet = ch == channel ? len : 0; return null;
+          }
+        }
+      } else if (c == 'R') {
+        int i = 1; while (i < ANSWER.length && one() == ANSWER[i]) i++;
+        if (i == ANSWER.length) { in.reset(); try { Reply r = reply(c); skipped = 0; return r; } catch (Broken e) { in.mark(16); } }
+      }
+      in.reset(); if (++skipped > LOST) throw new Broken();
+    }
+  }
+  /** Takes an answer out of the middle of a packet and reads the rest of the packet. */
+  private void unmix(int len) throws IOException {
+    for (int i = 2; i + ANSWER.length <= len; i++) {
+      int k = 0; while (k < ANSWER.length && buf[i + k] == ANSWER[k]) k++;
+      if (k < ANSWER.length) continue;
+      int e = i; while (e + 4 <= len && !(buf[e] == 13 && buf[e + 1] == 10 && buf[e + 2] == 13 && buf[e + 3] == 10)) e++;
+      if (e + 4 > len) return; // not whole: the next packet is looked for
+      e += 4; System.arraycopy(buf, e, buf, i, len - e); full(buf, len - (e - i), len); return;
+    }
+  }
+  private static final class Broken extends IOException { Broken() { super("neispravan odgovor kamere"); } }
   private Reply reply(int first) throws IOException {
     Reply r = new Reply(); String l = (char) first + line();
-    Matcher m = Pattern.compile("RTSP/\\d\\.\\d\\s+(\\d+)").matcher(l); if (!m.find()) throw new IOException("neispravan odgovor kamere");
+    Matcher m = Pattern.compile("^RTSP/\\d\\.\\d\\s+(\\d{3})(?: [ -~]*)?$").matcher(l); if (!m.find()) throw new Broken();
     r.code = Integer.parseInt(m.group(1));
     while (!(l = line()).isEmpty()) {
+      for (int j = 0; j < l.length(); j++) if (l.charAt(j) < 9) throw new Broken(); // a picture, not a header
       int i = l.indexOf(':'); if (i <= 0) continue;
       String k = l.substring(0, i).trim().toLowerCase(Locale.ROOT), v = l.substring(i + 1).trim(), old = r.heads.get(k);
       if (old == null || (k.equals("www-authenticate") && v.toLowerCase(Locale.ROOT).startsWith("digest"))) r.heads.put(k, v); // Digest is preferred to Basic
     }
     int n = 0; try { n = Integer.parseInt(r.head("content-length")); } catch (NumberFormatException e) { /* no body */ }
-    if (n > 0 && n < 1 << 20) { byte[] b = new byte[n]; full(b, n); r.body = new String(b, "UTF-8"); }
+    if (n > 0 && n < 1 << 20) { byte[] b = new byte[n]; full(b, 0, n); r.body = new String(b, "UTF-8"); }
     return r;
   }
   private String line() throws IOException {
     StringBuilder s = new StringBuilder(); int c;
-    while ((c = in.read()) != '\n') { if (c < 0) throw new EOFException("kamera je prekinula vezu"); if (c != '\r') s.append((char) c); if (s.length() > 8192) throw new IOException("neispravan odgovor kamere"); }
+    while ((c = in.read()) != '\n') { if (c < 0) throw new EOFException("kamera je prekinula vezu"); if (c != '\r') s.append((char) c); if (s.length() > 8192) throw new Broken(); }
     return s.toString();
   }
   private int one() throws IOException { int c = in.read(); if (c < 0) throw new EOFException("kamera je prekinula vezu"); return c; }
-  private void full(byte[] b, int n) throws IOException { int o = 0; while (o < n) { int k = in.read(b, o, n - o); if (k < 0) throw new EOFException("kamera je prekinula vezu"); o += k; } }
+  private void full(byte[] b, int o, int n) throws IOException { while (o < n) { int k = in.read(b, o, n - o); if (k < 0) throw new EOFException("kamera je prekinula vezu"); o += k; } }
   private static String part(String h, String k) { Matcher m = Pattern.compile("(?i)\\b" + k + "=(?:\"([^\"]*)\"|([^,\\s]+))").matcher(h); return m.find() ? (m.group(1) != null ? m.group(1) : m.group(2)) : null; }
   static String md5(String s) throws Exception { StringBuilder o = new StringBuilder(); for (byte b : MessageDigest.getInstance("MD5").digest(s.getBytes("UTF-8"))) o.append(String.format("%02x", b & 255)); return o.toString(); }
 
