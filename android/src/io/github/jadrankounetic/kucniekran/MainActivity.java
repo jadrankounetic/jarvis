@@ -44,7 +44,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
   private LinearLayout column, clock; private TextView time, day; private Button back; private boolean full = false, bar = false; private FrameLayout root;
   private Camera camera; private boolean ready = false, failed = false; private int vw = 16, vh = 9;
   private Recorder rec; private Clips clips; private LinearLayout keys; private final Button[] shoot = new Button[2], lists = new Button[2];
-  private Voice voice;
+  private Voice voice; private boolean wide = false;
   private Motion motion; private Zones zones; private TextView hint; private boolean editing = false; private HandlerThread eye; private Handler eyes; private Bitmap snap; private volatile boolean looking = false;
   private final int[] px = new int[320 * 180], luma = new int[Motion.W * Motion.H]; // "Snimi" beside the clock and over the camera
 
@@ -148,7 +148,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
     column.setLayoutParams(new FrameLayout.LayoutParams(cam, h, Gravity.LEFT | Gravity.TOP));
     FrameLayout.LayoutParams p = bar ? new FrameLayout.LayoutParams(w - 2 * m, h * 17 / 100, Gravity.BOTTOM | Gravity.LEFT) : new FrameLayout.LayoutParams(w - w * 4 / 5, h, Gravity.RIGHT | Gravity.TOP);
     if (bar) p.setMargins(m, 0, m, m);
-    web.setLayoutParams(p); web.setBackgroundColor(bar ? Color.TRANSPARENT : Color.rgb(17, 18, 22));
+    if (wide) p = new FrameLayout.LayoutParams(w, h); // the weather covers the camera (which goes on recording underneath)
+    web.setLayoutParams(p); web.setBackgroundColor(bar && !wide ? Color.TRANSPARENT : Color.rgb(17, 18, 22));
     split.run(); ui.post(fit);
   } };
   private void look(boolean b) { bar = b; prefs.edit().putString("izgled", b ? "traka" : "obicno").apply(); arrange.run(); tell(); }
@@ -196,6 +197,13 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Ca
   private final class Keep {
     @android.webkit.JavascriptInterface public String citaj() { return prefs.getString("veza", ""); }
     @android.webkit.JavascriptInterface public void pisi(String v) { if (v != null && v.length() < 600) prefs.edit().putString("veza", v).apply(); }
+    /** The place of the weather forecast, given when the app is built ("name;latitude;longitude"). */
+    @android.webkit.JavascriptInterface public String mjesto() {
+      String[] p = Config.PLACE.split(";"); if (p.length != 3) return "";
+      try { return new org.json.JSONObject().put("n", p[0]).put("lat", Double.parseDouble(p[1])).put("lon", Double.parseDouble(p[2])).toString(); } catch (Exception e) { return ""; }
+    }
+    /** The page over the whole screen (the weather) or back in its place. */
+    @android.webkit.JavascriptInterface public void cijeli(final boolean on) { ui.post(new Runnable() { @Override public void run() { if (wide != on) { wide = on; arrange.run(); } } }); }
   }
   private void page() {
     web.addJavascriptInterface(new Keep(), "ekranApp"); // only the wall page is ever loaded here (see own())

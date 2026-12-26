@@ -45,12 +45,15 @@ function jarvis() {
   } });
   return dom.window;
 }
+const FORECAST = { current: { time: '2026-12-26T13:15', temperature_2m: 4.4, apparent_temperature: 1.2, weather_code: 3, wind_speed_10m: 11.6 },
+  hourly: { time: Array.from({ length: 144 }, (_, i) => `2026-12-${26 + Math.floor(i / 24)}T${String(i % 24).padStart(2, '0')}:00`), temperature_2m: Array.from({ length: 144 }, (_, i) => i % 24 - 5), precipitation_probability: Array.from({ length: 144 }, (_, i) => i === 16 ? 70 : 0), weather_code: Array.from({ length: 144 }, (_, i) => i === 16 ? 61 : 2) },
+  daily: { time: ['2026-12-26', '2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31'], weather_code: [3, 61, 0, 71, 2, 95], temperature_2m_max: [6.4, 8, 3, 1, 5, 9], temperature_2m_min: [-1.6, 2, -3, -4, 0, 4], precipitation_probability_max: [10, 80, 0, 60, 15, 90] } };
 function tablet(hash, saved, query, app) {
   const dom = new JSDOM(wallHtml, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.github.io/jarvis/ekran.html' + (query || '') + (hash || ''), beforeParse(w) {
     if (saved) w.localStorage.setItem('jarvis_wall', saved);
     if (app) w.ekranApp = app; // the Android app keeps a copy of the pairing
     const now = w.Date.now; w.ahead = 0; w.Date.now = () => now() + w.ahead; // the test moves the clock
-    w.XMLHttpRequest = function () { const x = this, h = {}; let m, u; x.open = (a, b) => { m = a; u = b; }; x.setRequestHeader = (k, v) => { h[k] = v; }; x.send = body => { w.sentTo = (w.sentTo || []).concat(m + ' ' + u); proxy(u, { method: m, headers: h, body }).then(async r => { x.status = r.status; x.responseText = await r.text(); x.onload(); }, () => x.onerror()); }; };
+    w.XMLHttpRequest = function () { const x = this, h = {}; let m, u; x.open = (a, b) => { m = a; u = b; }; x.setRequestHeader = (k, v) => { h[k] = v; }; x.send = body => { w.sentTo = (w.sentTo || []).concat(m + ' ' + u); if (/open-meteo/.test(u)) { x.status = 200; x.responseText = JSON.stringify(FORECAST); setTimeout(() => x.onload(), 5); return; } proxy(u, { method: m, headers: h, body }).then(async r => { x.status = r.status; x.responseText = await r.text(); x.onload(); }, () => x.onerror()); }; };
   } });
   return dom.window;
 }
@@ -127,6 +130,19 @@ function tablet(hash, saved, query, app) {
   pass(k2.document.getElementById('pair').hidden && k2.localStorage.getItem('jarvis_wall') === saved, 'Prazna memorija stranice nakon nadogradnje: spajanje se vrati iz aplikacije, bez koda');
   const k3 = tablet('', '', '?app=3&uski=1', { citaj: () => '{"p":"http://zlo.example","k":"x"}', pisi() {} }); await sleep(100);
   pass(!k3.document.getElementById('pair').hidden, 'Neispravna kopija se ne koristi');
+  // the weather on "Jarvis, vremenska prognoza", the usual screen on "Jarvis, kamera"
+  const wideLog = [], wxApp = { v: saved, citaj() { return this.v; }, pisi(x) { this.v = x; }, mjesto: () => '{"n":"Mjesto","lat":45.5,"lon":16.5}', cijeli: on => wideLog.push(on) };
+  const tw = tablet('', saved, '?app=3&uski=1&glas=1', wxApp), W = id => tw.document.getElementById(id); await waitFor(() => W('temp').textContent !== '–', 'wx tablet');
+  pass(W('wx').hidden && !(tw.sentTo || []).some(u => /open-meteo/.test(u)) && wideLog.join() === 'false', 'Prognoza se sama ne prikazuje i ne učitava');
+  pass(tw.ekranGlas('Jarvis vremenska prognoza') === 'Prognoza za Mjesto.' && !W('wx').hidden && wideLog.join() === 'false,true' && tw.document.documentElement.className === 'vrijeme', 'Glas: "Jarvis vremenska prognoza" otvara prognozu preko cijelog zaslona');
+  await waitFor(() => W('wxTemp').textContent === '4°', 'forecast');
+  pass((tw.sentTo || []).some(u => /open-meteo.*latitude=45\.5&longitude=16\.5/.test(u)) && W('wxPlace').textContent === 'Mjesto' && W('wxText').textContent === 'oblačno' && /osjećaj 1° · vjetar 12 km\/h · danas -2° do 6°/.test(W('wxMore').textContent), 'Prognoza za mjesto iz aplikacije: sada, osjećaj, vjetar');
+  const hours = [...W('wxHours').children].map(c => c.textContent), days = [...W('wxDays').children].map(c => c.querySelector('span').textContent + ' ' + c.querySelector('b').textContent);
+  pass(hours.length === 8 && /^16 h.*11°.*70 %$/.test(hours[0]) && /^19 h/.test(hours[1]) && days.length === 6 && days[0] === 'danas -2° / 6°' && days[1] === 'sutra 2° / 8°' && days[2] === 'pon -3° / 3°', 'Sljedeća 24 sata i šest dana');
+  const asked = tw.sentTo.filter(u => /open-meteo/.test(u)).length;
+  pass(tw.ekranGlas('Jarvis, vrati se na kameru') === 'Vraćam kameru.' && W('wx').hidden && wideLog.join() === 'false,true,false' && tw.document.documentElement.className === 'uski', 'Glas: "Jarvis, vrati se na kameru" vraća kameru, klimu i lampice');
+  tw.ekranGlas('Jarvis prognoza'); pass(!W('wx').hidden && tw.sentTo.filter(u => /open-meteo/.test(u)).length === asked, 'Ponovno otvaranje unutar 10 minuta ne pita iznova');
+  pass(tw.ekranGlas('Jarvis kamera') === 'Vraćam kameru.' && W('wx').hidden, 'Glas: "Jarvis kamera"'); tw.ekranGlas('Jarvis prognoza'); click(tw, W('wxBack')); pass(W('wx').hidden && wideLog.slice(-1)[0] === false, 'Tipka "Kamera" radi isto');
   click(w, $('settingsBtn')); await waitFor(() => /pali 18:30, gasi 23:00/.test($('wallStatus').textContent), 'status');
   const opts = [...$('wallLampSelect').options].map(o => o.textContent).join();
   pass(/Spojeno ekrana: 1/.test($('wallStatus').textContent) && opts === 'Kuhinja,Lampice' && $('wallLampSelect').selectedOptions[0].textContent === 'Lampice', 'Postavke: stanje, raspored i izbor; bojler, garaža i ograda se ne nude');

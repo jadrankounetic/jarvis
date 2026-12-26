@@ -1,6 +1,6 @@
 # J.A.R.V.I.S. — povijest razvoja po verzijama
 
-Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.33**.
+Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadrankounetic/jarvis`, grana `main`, 80 izmjena od 5. 5. 2026.). Trenutna verzija: **15.34**.
 
 ## Ukratko: što je Jarvis
 
@@ -108,6 +108,7 @@ Sastavljeno 14. 12. 2026. iz povijesti izmjena na GitHubu (repozitorij `jadranko
 - **15.31** (26. 12.) — kamera: izgovoreno pitanje ("što je ovo", "što ovdje piše") otvara kameru koja sama uslika nakon 3 sekunde; tipka "Prevedi" i naredba "prevedi ovaj jelovnik" prevode tekst sa slike; naredbe za kameru rade i s našim slovima ("Što vidiš?"). Kućni ekran: glasovne naredbe na tabletu ("Jarvis, upali lampice", "Jarvis, klima na 23", toplije/hladnije, grijanje/hlađenje) — Android aplikacija 2.2 sluša uslugom za govor na tabletu, stranica razumije i izvršava; tipka "Glas". Aplikacija 2.2 sadrži i popravak veze s kamerom iz 2.1 (`android/test/TestVeze.java`). Test `tests/camera-ask.test.js`.
 - **15.32** (26. 12.) — kućni ekran više ne traži kod nakon nadogradnje aplikacije: spajanje se čuva i u samoj aplikaciji (Android 2.3) i vraća se ako stranica ostane bez memorije; "ekran više nije spojen" briše ključ tek kad posrednik to potvrdi dvaput u razmaku od minute. Aplikacija 2.4: dok Glas sluša, zvukovi tableta su utišani (usluga za govor je pištala pri svakom slušanju).
 - **15.33** (26. 12.) — kućni ekran: jasna oznaka stanja lampica i klime (upaljeno zeleno, ugašeno crveno: natpis, rub polja, prekidač i tipke); glas prihvaća i krivo čuto ime ("Garvis", "servis") kad iza njega slijedi cijela naredba.
+- **15.34** (26. 12.) — kućni ekran: vremenska prognoza na glas. "Jarvis, vremenska prognoza" prikaže prognozu preko cijelog zaslona (sada, sljedeća 24 sata, šest dana; Open-Meteo), "Jarvis, kamera" ili "Jarvis, vrati se na kameru" vraća uobičajeni prikaz. Mjesto prognoze daje se pri izradi aplikacije (Android 2.5), nije u repozitoriju.
 
 ## Kako se klima upravlja (sažetak)
 

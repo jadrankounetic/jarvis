@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.jadrankounetic.kucniekran"
-    android:versionCode="16" android:versionName="2.4">
+    android:versionCode="17" android:versionName="2.5">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
   <uses-permission android:name="android.permission.INTERNET" />
   <!-- only while "Glas" is switched on: the tablet's own speech service listens for "Jarvis, …" -->

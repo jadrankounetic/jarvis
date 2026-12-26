@@ -2,7 +2,7 @@
 <html lang="hr">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-epc0oVZnByzDyZ8p0G7lk48OWLxz8Hhj8iq28X+yjq4='; style-src 'unsafe-inline'; img-src 'self'; connect-src https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-RMTjiS6PKZ95jTnUcWbVpAH5oBy6O4VCM+KC+ug3Vl4='; style-src 'unsafe-inline'; img-src 'self'; connect-src https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111216">
 <meta name="robots" content="noindex">
@@ -72,6 +72,23 @@
     .box { padding: 12px 12px 14px; } .round { width: 58px; height: 58px; font-size: 32px; } #temp { font-size: 46px; }
     #modes { flex-wrap: wrap; } #modes button { flex: 1 1 40%; margin: 3px; } .time { padding: 0 9px; } .time span { font-size: 15px; } .time b { font-size: 17px; } #mode, #lampState { font-size: 13px; padding: 5px 10px; }
     #pair { padding: 18px 14px; }
+  }
+  /* the weather: over the whole screen (the Android app widens the page), only while it is asked for */
+  #wx { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 5; background: #111216; padding: 20px 28px 24px; display: flex; flex-direction: column; overflow: hidden; }
+  #msg { z-index: 6; }
+  #wxTop { display: flex; justify-content: space-between; align-items: flex-start; flex: none; }
+  #wx h1 { margin: 0; font-size: 32px; font-weight: 500; } #wxWhen { margin-top: 4px; }
+  #wxBack { height: 60px; padding: 0 24px; border-radius: 16px; background: #2b2d35; font-size: 20px; flex: none; }
+  #wxNow { display: flex; align-items: center; flex: none; margin: 6px 0 18px; }
+  #wxIcon { font-size: 96px; line-height: 1; margin-right: 24px; } #wxTemp { font-size: 124px; line-height: 1; font-weight: 300; color: #ffd08a; margin-right: 32px; }
+  #wxText { font-size: 32px; } #wxMore { font-size: 20px; margin-top: 8px; }
+  #wxHours, #wxDays { display: flex; margin: 0 -6px 12px; } #wxHours { flex: none; } #wxDays { flex: 1 1 0; min-height: 0; margin-bottom: 0; }
+  .wxCell { flex: 1 1 0; min-width: 0; margin: 0 6px; border-radius: 16px; background: #1c1e24; padding: 12px 4px; text-align: center; display: flex; flex-direction: column; justify-content: center; }
+  .wxCell span { color: #c9cbd3; font-size: 17px; } .wxCell i { font-style: normal; font-size: 36px; line-height: 1.25; } .wxCell b { font-size: 25px; font-weight: 500; } .wxCell em { font-style: normal; color: #8fc7ff; font-size: 16px; min-height: 20px; }
+  #wxDays .wxCell { background: #1c1b31; } #wxDays .wxCell span { font-size: 20px; text-transform: uppercase; letter-spacing: .04em; } #wxDays .wxCell i { font-size: 52px; } #wxDays .wxCell b { font-size: 28px; } #wxDays .wxCell small { color: #c3c3dc; font-size: 17px; margin: 2px 0; }
+  @media (max-width: 699px) { /* not widened (a browser, an older app): a short list */
+    #wx { padding: 10px; } #wx h1 { font-size: 22px; } #wxBack { height: 48px; padding: 0 14px; font-size: 16px; } #wxNow { flex-wrap: wrap; } #wxIcon { font-size: 44px; margin-right: 10px; } #wxTemp { font-size: 60px; margin-right: 0; } #wxText { font-size: 20px; margin-top: 6px; } #wxMore { font-size: 15px; }
+    #wxHours { display: none; } #wxDays { flex-direction: column; margin: 0; } #wxDays .wxCell { margin: 0 0 6px; flex-direction: row; align-items: center; justify-content: space-between; padding: 0 10px; } #wxDays .wxCell i { font-size: 28px; } #wxDays .wxCell b { font-size: 18px; } #wxDays .wxCell span { font-size: 15px; } #wxDays .wxCell small, #wxDays .wxCell em { display: none; }
   }
   #clockBar, #lampFlip { display: none; }
   #foot { flex: none; display: flex; justify-content: flex-end; margin-top: 8px; }
@@ -149,6 +166,12 @@
   </section>
   <div id="foot"><button type="button" id="voice" aria-pressed="false" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span id="voiceText">Glas</span></button><button type="button" id="look" aria-label="Promijeni izgled" hidden><span id="lookText">Drugi izgled</span><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h14l-4-4M20 16H6l4 4"/></svg></button></div>
 </main>
+<section id="wx" aria-label="Vremenska prognoza" hidden>
+  <div id="wxTop"><div><h1 id="wxPlace"></h1><div id="wxWhen" class="soft"></div></div><button type="button" id="wxBack">‹  Kamera</button></div>
+  <div id="wxNow"><span id="wxIcon" aria-hidden="true"></span><b id="wxTemp"></b><div><div id="wxText"></div><div id="wxMore" class="soft"></div></div></div>
+  <div id="wxHours"></div>
+  <div id="wxDays"></div>
+</section>
 <div id="msg" role="alert" hidden></div>
 <script>
 (function () {
@@ -157,11 +180,11 @@
   // State is read every 5 minutes, and at once when someone comes to the screen: the free Tuya plan limits the calls.
   var KEY = 'jarvis_wall', POLL = 5 * 60000, RETRY = 60000, MODES = { 0: 'automatski', 1: 'hlađenje', 2: 'sušenje', 3: 'sušenje', 4: 'grijanje', 5: 'ventilator', 6: 'ventilator' };
   var $ = function (id) { return document.getElementById(id); };
-  var cfg = null, S = null, next = 0, loading = false, touched = 0, changes = 0, want = null, timer = null, acBusy = false, lampBusy = false, planBusy = false, msgTimer = null, loaded = Date.now(), denied = 0;
+  var cfg = null, S = null, next = 0, loading = false, touched = 0, changes = 0, want = null, timer = null, acBusy = false, lampBusy = false, planBusy = false, msgTimer = null, loaded = Date.now(), denied = 0, wxShown = false, wxData = null, wxAt = 0;
   // ---- two looks, only inside the Android app (?app=3): the app places the window, the page changes its form ----
   var APP = /[?&]app=3\b/.test(location.search), NARROW = /[?&]uski=1\b/.test(location.search), VOICE = APP && /[?&]glas=1\b/.test(location.search), look = 'obicno', DAYS = ['ned', 'pon', 'uto', 'sri', 'čet', 'pet', 'sub'], MONTHS = ['siječnja', 'veljače', 'ožujka', 'travnja', 'svibnja', 'lipnja', 'srpnja', 'kolovoza', 'rujna', 'listopada', 'studenoga', 'prosinca'];
   function setLook(l) {
-    look = APP && l === 'traka' ? l : 'obicno'; document.documentElement.className = look === 'traka' ? 'traka' : APP && NARROW ? 'uski' : ''; $('look').hidden = !APP;
+    look = APP && l === 'traka' ? l : 'obicno'; document.documentElement.className = wxShown ? 'vrijeme' : look === 'traka' ? 'traka' : APP && NARROW ? 'uski' : ''; $('look').hidden = !APP;
     if (APP) try { history.replaceState(null, '', location.pathname + '?app=3' + (NARROW ? '&uski=1' : '') + (VOICE ? '&glas=1' : '') + (look === 'traka' ? '&izgled=traka' : '') + location.hash); } catch (e) { /* the app sets it again */ }
   }
   function askLook(l) { if (APP) location.href = 'ekran-app:' + l; } // the app moves the window and answers with ekranIzgled(…)
@@ -185,6 +208,8 @@
     return n;
   }
   function command(c) {
+    if (/\b(prognoz\w*|vrijeme|vremensk\w*)\b/.test(c)) { wxShow(); return 'Prognoza za ' + PLACE.n + '.'; }
+    if (/\b(kamer\w*|natrag)\b/.test(c)) { wxHide(); return 'Vraćam kameru.'; }
     if (!cfg) return 'Tablet nije spojen s Jarvisom.';
     if (!S) return 'Još učitavam, pokušaj za koji trenutak.';
     var on = /\b(upali|ukljuci|pali)\b/.test(c), off = /\b(ugasi|iskljuci|gasi)\b/.test(c), a = S.ac && S.ac.state, n;
@@ -217,7 +242,7 @@
     }
     for (i = 0; i < list.length && !r; i++) { // the name misheard ("Garvis", "Jarvi", "servis"): only when a whole command follows, never an answer by itself
       t = plain(list[i]); m = /\b(?:\w{0,2}[aeo]r[vbf]i[szc]\w*|[jdzc]\w?[ae]rvi\w*)\b/.exec(t); if (!m) continue;
-      t = t.slice(m.index + m[0].length).trim(); if (/\b(upali|ukljuci|ugasi|iskljuci|klim\w*|toplije|hladnije)\b/.test(t)) r = command(t);
+      t = t.slice(m.index + m[0].length).trim(); if (/\b(upali|ukljuci|ugasi|iskljuci|klim\w*|toplije|hladnije|prognoz\w*|kamer\w*)\b/.test(t)) r = command(t);
     }
     if (!named && !r) return '';
     if (!r) r = 'Nisam razumio. Reci na primjer: Jarvis, upali lampice. Ili: Jarvis, klima na 23.';
@@ -319,7 +344,55 @@
       S = r; draw();
     });
   }
-  function tick() { if (cfg && !document.hidden && Date.now() >= next) read(); }
+  function tick() { if (cfg && !document.hidden && Date.now() >= next) read(); if (wxShown && Date.now() - wxAt > WX_EVERY) wxLoad(); }
+
+  // ---- the weather: "Jarvis, vremenska prognoza" shows it over the whole screen, "Jarvis, kamera" brings the usual screen back ----
+  var WX_EVERY = 10 * 60000, WX = { 0: ['☀️', 'vedro'], 1: ['🌤️', 'pretežno vedro'], 2: ['⛅', 'djelomično oblačno'], 3: ['☁️', 'oblačno'], 45: ['🌫️', 'magla'], 48: ['🌫️', 'magla s injem'], 51: ['🌦️', 'slaba rosulja'], 53: ['🌦️', 'rosulja'], 55: ['🌧️', 'jaka rosulja'],
+    56: ['🌧️', 'ledena rosulja'], 57: ['🌧️', 'ledena rosulja'], 61: ['🌧️', 'slaba kiša'], 63: ['🌧️', 'kiša'], 65: ['🌧️', 'jaka kiša'], 66: ['🌧️', 'ledena kiša'], 67: ['🌧️', 'ledena kiša'], 71: ['🌨️', 'slab snijeg'], 73: ['🌨️', 'snijeg'], 75: ['❄️', 'jak snijeg'],
+    77: ['🌨️', 'snježna zrnca'], 80: ['🌦️', 'pljuskovi'], 81: ['🌦️', 'pljuskovi'], 82: ['🌧️', 'jaki pljuskovi'], 85: ['🌨️', 'snježni pljuskovi'], 86: ['🌨️', 'snježni pljuskovi'], 95: ['⛈️', 'grmljavina'], 96: ['⛈️', 'grmljavina s tučom'], 99: ['⛈️', 'grmljavina s tučom'] };
+  var PLACE = (function () { // the place comes from the app (it is not written in this page); elsewhere the town centre
+    var p = null; try { p = window.ekranApp && window.ekranApp.mjesto ? JSON.parse(window.ekranApp.mjesto() || 'null') : null; } catch (e) { p = null; }
+    return p && p.n && isFinite(p.lat) && isFinite(p.lon) ? { n: String(p.n).slice(0, 40), lat: +p.lat, lon: +p.lon } : { n: 'Zagreb', lat: 45.81, lon: 15.98 };
+  }());
+  function wide(on) { try { if (window.ekranApp && window.ekranApp.cijeli) window.ekranApp.cijeli(!!on); } catch (e) { /* a browser or an older app: the page stays as wide as it is */ } }
+  function el(tag, text, into) { var e = document.createElement(tag); e.textContent = text; into.appendChild(e); return e; }
+  function wx(code) { return WX[code] || ['🌡️', 'promjenjivo']; }
+  function deg(n) { return Math.round(n) + '°'; }
+  function wxDraw() {
+    $('wxPlace').textContent = PLACE.n;
+    if (!wxData) { $('wxWhen').textContent = 'učitavam…'; $('wxIcon').textContent = ''; $('wxTemp').textContent = ''; $('wxText').textContent = ''; $('wxMore').textContent = ''; $('wxHours').textContent = ''; $('wxDays').textContent = ''; return; }
+    var j = wxData, c = j.current, h = j.hourly, d = j.daily, now = wx(c.weather_code), t = new Date(wxAt), i, k, cell, w;
+    $('wxWhen').textContent = 'stanje u ' + t.getHours() + (t.getMinutes() < 10 ? ':0' : ':') + t.getMinutes();
+    $('wxIcon').textContent = now[0]; $('wxTemp').textContent = deg(c.temperature_2m); $('wxText').textContent = now[1];
+    $('wxMore').textContent = 'osjećaj ' + deg(c.apparent_temperature) + ' · vjetar ' + Math.round(c.wind_speed_10m) + ' km/h · danas ' + deg(d.temperature_2m_min[0]) + ' do ' + deg(d.temperature_2m_max[0]);
+    $('wxHours').textContent = ''; k = h.time.indexOf(String(c.time).slice(0, 13) + ':00'); if (k < 0) k = 0;
+    for (i = k + 3; i < h.time.length && $('wxHours').children.length < 8; i += 3) { // the next 24 hours, every third
+      cell = el('div', '', $('wxHours')); cell.className = 'wxCell'; w = wx(h.weather_code[i]);
+      el('span', +h.time[i].slice(11, 13) + ' h', cell); el('i', w[0], cell); el('b', deg(h.temperature_2m[i]), cell); el('em', h.precipitation_probability[i] >= 20 ? '💧 ' + h.precipitation_probability[i] + ' %' : '', cell);
+    }
+    $('wxDays').textContent = '';
+    for (i = 0; i < d.time.length && i < 6; i++) {
+      cell = el('div', '', $('wxDays')); cell.className = 'wxCell'; w = wx(d.weather_code[i]);
+      el('span', i === 0 ? 'danas' : i === 1 ? 'sutra' : DAYS[new Date(d.time[i] + 'T12:00:00').getDay()], cell); el('i', w[0], cell); el('small', w[1], cell);
+      el('b', deg(d.temperature_2m_min[i]) + ' / ' + deg(d.temperature_2m_max[i]), cell); el('em', d.precipitation_probability_max[i] >= 20 ? '💧 ' + d.precipitation_probability_max[i] + ' %' : '', cell);
+    }
+  }
+  function wxLoad() {
+    var x = new XMLHttpRequest(); wxAt = Date.now(); // (also when it fails: the next try in ten minutes)
+    x.open('GET', 'https://api.open-meteo.com/v1/forecast?latitude=' + PLACE.lat + '&longitude=' + PLACE.lon + '&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=temperature_2m,precipitation_probability,weather_code'
+      + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Europe%2FZagreb&forecast_days=6', true); x.timeout = 20000;
+    x.onload = function () {
+      var j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* below */ }
+      if (!j || !j.current || !j.hourly || !j.daily) { if (wxShown) say('Prognoza trenutno nije dostupna.'); return; }
+      wxData = j; wxAt = Date.now(); if (wxShown) wxDraw();
+    };
+    x.onerror = x.ontimeout = function () { if (wxShown) say('Nema veze s internetom, prognoza nije osvježena.'); };
+    x.send();
+  }
+  function wxShow() { var fresh = wxData && Date.now() - wxAt < WX_EVERY; wxShown = true; setLook(look); wide(true); $('wx').hidden = false; wxDraw(); if (!fresh) wxLoad(); }
+  function wxHide() { if (!wxShown) return; wxShown = false; $('wx').hidden = true; wide(false); setLook(look); }
+  $('wxBack').addEventListener('click', wxHide); wide(false); // (a reloaded page is never left wide)
+
 
   // ---- touching ----
   function acSend(body, undo) {
